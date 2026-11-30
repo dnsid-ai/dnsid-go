@@ -153,7 +153,7 @@ transport, cache, and error guidance are in **[OPERATIONS.md](OPERATIONS.md)**.
 
 **Official sources.** Source: `github.com/dnsid-ai/dnsid-go`. Package: `github.com/dnsid-ai/dnsid-go` on the Go module proxy (`pkg.go.dev/github.com/dnsid-ai/dnsid-go`). Releases: GitHub Releases on
 this repository, each with a CycloneDX SBOM attached. Forks, mirrors, and similarly named packages
-are not maintained by us. Report vulnerabilities per [SECURITY.md](SECURITY.md); never in a public issue.
+are not maintained by us. Report vulnerabilities per [SECURITY.md](https://github.com/dnsid-ai/dnsid-go/security/policy); never in a public issue.
 
 **Software is not identity.** This SDK ships no private keys or credentials; its optional embedded
 log trust profiles do not grant an identity. A DNSid identity is proven by control of a DNS zone,
