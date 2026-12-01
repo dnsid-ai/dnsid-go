@@ -31,6 +31,7 @@ type ManagedIssuanceState struct {
 	TerminalFailure       bool                    `json:"terminal_failure"`
 	Complete              bool                    `json:"complete"`
 	ActivationBlocked     bool                    `json:"activation_blocked"`
+	ConfirmByPolling      bool                    `json:"confirm_by_polling,omitempty"`
 }
 
 // ManagedIssuanceStore provides exclusive durable state for one identity
@@ -71,6 +72,8 @@ type ManagedIssuanceOptions struct {
 	IdempotencyKey    string
 	Store             ManagedIssuanceStore
 	ActivationControl ManagedIssuanceActivationController
+	// Confirmation is required for v2 and across unresolved polling resumes.
+	Confirmation *ManagedSubmissionConfirmation
 }
 
 // ResumeManagedIssuanceOptions identifies the authoritative persisted
@@ -84,6 +87,8 @@ type ResumeManagedIssuanceOptions struct {
 	RegistryClient    dnsid.RegistryPreparedEventClient
 	Store             ManagedIssuanceStore
 	ActivationControl ManagedIssuanceActivationController
+	// Confirmation must be restored for an unresolved polling operation.
+	Confirmation *ManagedSubmissionConfirmation
 }
 
 // ManagedIssuanceInProgressError reports that durable state already owns the
@@ -133,6 +138,9 @@ func (e *ManagedIssuanceOperationError) ShouldRetrySameBytes() bool {
 // BeginManagedIssuance starts one durable split ISSUANCE. Any existing state
 // for the domain blocks preparation, including a completed issuance.
 func BeginManagedIssuance(ctx context.Context, opts ManagedIssuanceOptions) (*ManagedIssuanceState, error) {
+	if err := validateManagedConfirmation(ctx, opts.RegistryClient, opts.Confirmation, false); err != nil {
+		return nil, err
+	}
 	if err := validateManagedIssuanceDependencies(opts.Client, opts.EntityPublicKey, opts.KeyProvider, opts.RegistryClient, opts.Store, opts.ActivationControl); err != nil {
 		return nil, err
 	}
@@ -161,7 +169,7 @@ func BeginManagedIssuance(ctx context.Context, opts ManagedIssuanceOptions) (*Ma
 	issuance := &ManagedIssuanceState{
 		Domain: domain, GovernanceID: governanceID, LogReference: opts.Client.ref.String(),
 		EntityThumbprint: entityThumb, OperationalKid: operationalKid, OperationalThumbprint: operationalThumb,
-		IdempotencyKey: opts.IdempotencyKey, ActivationBlocked: true,
+		IdempotencyKey: opts.IdempotencyKey, ActivationBlocked: true, ConfirmByPolling: opts.Confirmation != nil,
 	}
 	existing, err := opts.Store.CreateManagedIssuance(ctx, cloneManagedIssuance(issuance))
 	if err != nil {
@@ -173,11 +181,12 @@ func BeginManagedIssuance(ctx context.Context, opts ManagedIssuanceOptions) (*Ma
 	if err := opts.ActivationControl.SetManagedIssuanceActivationBlocked(ctx, true); err != nil {
 		return issuance, err
 	}
-	return prepareAndSubmitManagedIssuance(ctx, opts.Client, opts.EntityPublicKey, opts.KeyProvider, opts.RegistryClient, issuance, opts.Store)
+	return prepareAndSubmitManagedIssuance(ctx, opts.Client, opts.EntityPublicKey, opts.KeyProvider, opts.RegistryClient, issuance, opts.Store, opts.Confirmation)
 }
 
 // ResumeManagedIssuance resumes preparation with the same idempotency key when
-// no completed bytes exist, or resubmits the exact persisted bytes otherwise.
+// no completed bytes exist. Otherwise it resubmits the exact persisted bytes,
+// or polls proof-backed confirmation when that mode was selected.
 func ResumeManagedIssuance(ctx context.Context, opts ResumeManagedIssuanceOptions) (*ManagedIssuanceState, error) {
 	if err := validateManagedIssuanceDependencies(opts.Client, opts.EntityPublicKey, opts.KeyProvider, opts.RegistryClient, opts.Store, opts.ActivationControl); err != nil {
 		return nil, err
@@ -214,10 +223,13 @@ func ResumeManagedIssuance(ctx context.Context, opts ResumeManagedIssuanceOption
 	if issuance.TerminalFailure {
 		return issuance, &ManagedIssuanceOperationError{Issuance: cloneManagedIssuance(issuance), State: dnsid.SubmissionStateRejected, Err: fmt.Errorf("managed ISSUANCE preparation failed terminally: %s", issuance.LastErrorCode)}
 	}
-	if len(issuance.EntryBytes) == 0 {
-		return prepareAndSubmitManagedIssuance(ctx, opts.Client, opts.EntityPublicKey, opts.KeyProvider, opts.RegistryClient, issuance, opts.Store)
+	if err := validateManagedConfirmation(ctx, opts.RegistryClient, opts.Confirmation, issuance.ConfirmByPolling); err != nil {
+		return issuance, err
 	}
-	return submitManagedIssuance(ctx, opts.RegistryClient, issuance, opts.Store)
+	if len(issuance.EntryBytes) == 0 {
+		return prepareAndSubmitManagedIssuance(ctx, opts.Client, opts.EntityPublicKey, opts.KeyProvider, opts.RegistryClient, issuance, opts.Store, opts.Confirmation)
+	}
+	return submitManagedIssuance(ctx, opts.RegistryClient, issuance, opts.Store, opts.Confirmation)
 }
 
 // CompleteManagedIssuance marks publication/setup convergence complete and
@@ -260,7 +272,7 @@ func CompleteManagedIssuance(ctx context.Context, domain string, store ManagedIs
 	return next, nil
 }
 
-func prepareAndSubmitManagedIssuance(ctx context.Context, client *Client, entityKey jwk.Key, provider dnsid.KeyProvider, registry dnsid.RegistryPreparedEventClient, issuance *ManagedIssuanceState, store ManagedIssuanceStore) (*ManagedIssuanceState, error) {
+func prepareAndSubmitManagedIssuance(ctx context.Context, client *Client, entityKey jwk.Key, provider dnsid.KeyProvider, registry dnsid.RegistryPreparedEventClient, issuance *ManagedIssuanceState, store ManagedIssuanceStore, confirmation *ManagedSubmissionConfirmation) (*ManagedIssuanceState, error) {
 	raw, err := registry.PrepareIssuance(ctx, issuance.Domain, issuance.IdempotencyKey)
 	if err != nil {
 		operationErr := normalizeManagedPreparationError("issuance", issuance, err)
@@ -296,6 +308,7 @@ func prepareAndSubmitManagedIssuance(ctx context.Context, client *Client, entity
 		return issuance, err
 	}
 	next := cloneManagedIssuance(issuance)
+	next.ConfirmByPolling = confirmation != nil
 	next.EntryBytes = append([]byte(nil), entryBytes...)
 	sum := sha256.Sum256(entryBytes)
 	next.EntryHash = hex.EncodeToString(sum[:])
@@ -304,14 +317,15 @@ func prepareAndSubmitManagedIssuance(ctx context.Context, client *Client, entity
 	if err := persistManagedIssuance(ctx, store, next); err != nil {
 		return issuance, err
 	}
-	return submitManagedIssuance(ctx, registry, next, store)
+	return submitManagedIssuance(ctx, registry, next, store, confirmation)
 }
 
-func submitManagedIssuance(ctx context.Context, registry dnsid.RegistryPreparedEventClient, issuance *ManagedIssuanceState, store ManagedIssuanceStore) (*ManagedIssuanceState, error) {
-	result, err := registry.SubmitPreparedEvent(ctx, issuance.Domain, append([]byte(nil), issuance.EntryBytes...), issuance.IdempotencyKey)
+func submitManagedIssuance(ctx context.Context, registry dnsid.RegistryPreparedEventClient, issuance *ManagedIssuanceState, store ManagedIssuanceStore, confirmation *ManagedSubmissionConfirmation) (*ManagedIssuanceState, error) {
+	result, err := submitOrConfirmManagedEvent(ctx, registry, confirmation, issuance.Domain, issuance.EntryBytes, issuance.IdempotencyKey, issuance.Submission)
 	if err != nil {
 		state, transient, retry := managedSubmissionFailure(err)
 		next := cloneManagedIssuance(issuance)
+		next.ConfirmByPolling = confirmation != nil
 		next.Submission = &dnsid.SubmissionResult{State: state, EntryHash: issuance.EntryHash, ErrorCode: managedSubmissionErrorCode(err)}
 		next.LastErrorCode = next.Submission.ErrorCode
 		next.TerminalFailure = state == dnsid.SubmissionStateRejected
@@ -324,6 +338,7 @@ func submitManagedIssuance(ctx context.Context, registry dnsid.RegistryPreparedE
 		return issuance, &ManagedIssuanceOperationError{Issuance: cloneManagedIssuance(issuance), State: dnsid.SubmissionStateRejected, Err: err}
 	}
 	next := cloneManagedIssuance(issuance)
+	next.ConfirmByPolling = confirmation != nil
 	next.Submission = cloneSubmission(result)
 	next.LastErrorCode = result.ErrorCode
 	next.TerminalFailure = result.State == dnsid.SubmissionStateRejected

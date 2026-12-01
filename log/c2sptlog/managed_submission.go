@@ -10,6 +10,10 @@ import (
 // An unknown error after submission begins is indeterminate and may only be
 // retried with the exact persisted bytes and idempotency key.
 func managedSubmissionFailure(err error) (dnsid.SubmissionState, bool, bool) {
+	var confirmationErr *managedConfirmationError
+	if errors.As(err, &confirmationErr) {
+		return confirmationErr.state, true, false
+	}
 	var apiErr *dnsid.RegistryAPIError
 	if errors.As(err, &apiErr) {
 		return apiErr.SubmissionState(), apiErr.Transient(), apiErr.RetrySameEntry()

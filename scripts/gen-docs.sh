@@ -115,6 +115,8 @@ OperationsAgentListResponse dnsid-registry
 PreparedRegistryEvent dnsid-registry
 PublicationAuthority dnsid-registry
 PublishedRecord dnsid-registry
+RegistryAPI dnsid-registry
+RegistryChainHead dnsid-registry
 RegistryClient dnsid-registry
 RegistryClientControlledPublisher dnsid-registry
 RegistryClientOption dnsid-registry
@@ -140,6 +142,7 @@ AgentError dnsid-errors
 ArgumentError dnsid-errors
 ParseError dnsid-errors
 RegistryAPIError dnsid-errors
+RegistryUnsupportedError dnsid-errors
 RegistrationError dnsid-errors
 RegistryWorkflowError dnsid-errors
 ValidationError dnsid-errors

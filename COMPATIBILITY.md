@@ -70,6 +70,20 @@ failed attempts from `RegistrationError` with the same request and key; a failur
 does not establish that no agent exists. Publication configuration is not trust
 policy. Managed Live remains the separate HTTP 202 operation.
 
+### Alternate registry management
+
+Existing callers retain the original `/api/v1` contract. Select
+`WithRegistryAPI(RegistryAPIV2)` or `DNSID_REGISTRY_API=v2` for the alternate
+server's `/v2` contract. This selection is not protocol negotiation.
+
+Alternate creation has no keyed replay and rejects ignored selectors/metadata.
+Its FQDN IDs are reusable, so revoke, retire, cancel, and unregister fail locally
+until the server provides atomic instance protection. Foundry/Live/proof and
+client signature-publication workflows are unavailable, and no OIDC issuer is
+inferred. Managed issuance/rotation require proof-backed confirmation.
+See [registry recovery](OPERATIONS.md#registry-contracts-and-recovery) for
+supported operations and unresolved-outcome handling.
+
 ### Since v0.36.0: breaking C2SP logical-identity correction
 
 This SDK targets DNSid C2SP method revision

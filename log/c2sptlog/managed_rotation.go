@@ -30,6 +30,7 @@ type ManagedKeyRotationState struct {
 	Submission               *dnsid.SubmissionResult `json:"submission,omitempty"`
 	Activated                bool                    `json:"activated"`
 	ApplicationSigningPaused bool                    `json:"application_signing_paused"`
+	ConfirmByPolling         bool                    `json:"confirm_by_polling,omitempty"`
 }
 
 // ManagedKeyRotationStore durably saves each recoverable rotation state.
@@ -77,6 +78,8 @@ type ManagedKeyRotationOptions struct {
 	// Publication confirms the new key's publication before activation.
 	// Pass the identity's *dnsid.IdentityManager.
 	Publication LocalPublicationVerifier
+	// Confirmation is required for v2 and across unresolved polling resumes.
+	Confirmation *ManagedSubmissionConfirmation
 }
 
 // ResumeManagedKeyRotationOptions resumes a previously persisted rotation.
@@ -89,6 +92,8 @@ type ResumeManagedKeyRotationOptions struct {
 	// Publication confirms the new key's publication before activation.
 	// Pass the identity's *dnsid.IdentityManager.
 	Publication LocalPublicationVerifier
+	// Confirmation is required for v2 and across unresolved polling resumes.
+	Confirmation *ManagedSubmissionConfirmation
 }
 
 // LocalPublicationVerifier fully verifies new evidence for the local
@@ -157,6 +162,9 @@ func (e *ManagedKeyRotationActivationError) Unwrap() error {
 // this function activates locally only after an accepted result is bound to the
 // exact persisted bytes and final event reference.
 func RotateManagedOperationalKey(ctx context.Context, opts ManagedKeyRotationOptions) (*ManagedKeyRotationState, error) {
+	if err := validateManagedConfirmation(ctx, opts.RegistryClient, opts.Confirmation, false); err != nil {
+		return nil, err
+	}
 	if err := validateManagedRotationDependencies(opts.KeyProvider, opts.RegistryClient, opts.Store, opts.ApplicationSigning); err != nil {
 		return nil, err
 	}
@@ -232,6 +240,7 @@ func RotateManagedOperationalKey(ctx context.Context, opts ManagedKeyRotationOpt
 		EntryHash:                hex.EncodeToString(entryHash[:]),
 		IdempotencyKey:           opts.IdempotencyKey,
 		ApplicationSigningPaused: true,
+		ConfirmByPolling:         opts.Confirmation != nil,
 	}
 	if err := persistManagedRotation(ctx, opts.Store, rotation); err != nil {
 		return rotation, &ManagedKeyRotationSubmissionError{Rotation: cloneManagedRotation(rotation), State: dnsid.SubmissionStatePrepared, TransientFailure: true, RetrySameBytes: true, Err: err}
@@ -239,13 +248,13 @@ func RotateManagedOperationalKey(ctx context.Context, opts ManagedKeyRotationOpt
 	if err := opts.ApplicationSigning.SetApplicationSigningPaused(ctx, true); err != nil {
 		return rotation, &ManagedKeyRotationSubmissionError{Rotation: cloneManagedRotation(rotation), State: dnsid.SubmissionStatePrepared, TransientFailure: true, RetrySameBytes: true, Err: err}
 	}
-	return submitManagedRotation(ctx, opts.KeyProvider, opts.RegistryClient, rotation, opts.Store, opts.ApplicationSigning, opts.Publication)
+	return submitManagedRotation(ctx, opts.KeyProvider, opts.RegistryClient, rotation, opts.Store, opts.ApplicationSigning, opts.Publication, opts.Confirmation)
 }
 
 // ResumeManagedOperationalKeyRotation continues a persisted rotation from its
 // saved state:
 //   - not accepted: pause signing and resubmit the exact saved bytes with the
-//     same idempotency key;
+//     same idempotency key, or poll the selected proof-backed Confirmation;
 //   - accepted, not activated: pause signing, verify the new publication, then
 //     activate the new key and resume signing;
 //   - activated, signing paused: resume signing without network calls;
@@ -294,14 +303,18 @@ func ResumeManagedOperationalKeyRotation(ctx context.Context, opts ResumeManaged
 	if rotation.Submission != nil && rotation.Submission.State == dnsid.SubmissionStateAccepted {
 		return finishManagedRotation(ctx, opts.KeyProvider, rotation, opts.Store, opts.ApplicationSigning, opts.Publication)
 	}
-	return submitManagedRotation(ctx, opts.KeyProvider, opts.RegistryClient, rotation, opts.Store, opts.ApplicationSigning, opts.Publication)
+	if err := validateManagedConfirmation(ctx, opts.RegistryClient, opts.Confirmation, rotation.ConfirmByPolling); err != nil {
+		return rotation, err
+	}
+	return submitManagedRotation(ctx, opts.KeyProvider, opts.RegistryClient, rotation, opts.Store, opts.ApplicationSigning, opts.Publication, opts.Confirmation)
 }
 
-func submitManagedRotation(ctx context.Context, provider dnsid.KeyProvider, registry dnsid.RegistryPreparedEventClient, rotation *ManagedKeyRotationState, store ManagedKeyRotationStore, signing ApplicationSigningController, publication LocalPublicationVerifier) (*ManagedKeyRotationState, error) {
-	result, err := registry.SubmitPreparedEvent(ctx, rotation.Domain, append([]byte(nil), rotation.EntryBytes...), rotation.IdempotencyKey)
+func submitManagedRotation(ctx context.Context, provider dnsid.KeyProvider, registry dnsid.RegistryPreparedEventClient, rotation *ManagedKeyRotationState, store ManagedKeyRotationStore, signing ApplicationSigningController, publication LocalPublicationVerifier, confirmation *ManagedSubmissionConfirmation) (*ManagedKeyRotationState, error) {
+	result, err := submitOrConfirmManagedEvent(ctx, registry, confirmation, rotation.Domain, rotation.EntryBytes, rotation.IdempotencyKey, rotation.Submission)
 	if err != nil {
 		state, transient, retry := managedSubmissionFailure(err)
 		next := cloneManagedRotation(rotation)
+		next.ConfirmByPolling = confirmation != nil
 		next.Submission = &dnsid.SubmissionResult{State: state, EntryHash: rotation.EntryHash, ErrorCode: managedSubmissionErrorCode(err)}
 		if persistErr := persistManagedRotation(ctx, store, next); persistErr != nil {
 			return rotation, &ManagedKeyRotationSubmissionError{Rotation: cloneManagedRotation(rotation), State: state, TransientFailure: transient, RetrySameBytes: retry, Err: errors.Join(err, persistErr)}
@@ -312,6 +325,7 @@ func submitManagedRotation(ctx context.Context, provider dnsid.KeyProvider, regi
 		return rotation, &ManagedKeyRotationSubmissionError{Rotation: cloneManagedRotation(rotation), State: dnsid.SubmissionStateRejected, RetrySameBytes: false, Err: err}
 	}
 	next := cloneManagedRotation(rotation)
+	next.ConfirmByPolling = confirmation != nil
 	next.Submission = cloneSubmission(result)
 	if err := persistManagedRotation(ctx, store, next); err != nil {
 		return next, &ManagedKeyRotationSubmissionError{Rotation: cloneManagedRotation(next), State: result.State, TransientFailure: true, RetrySameBytes: true, Err: err}

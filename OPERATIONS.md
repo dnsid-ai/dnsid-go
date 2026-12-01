@@ -5,8 +5,98 @@ This guide documents the production behavior of `github.com/dnsid-ai/dnsid-go` a
 ## Compatibility and API versioning
 
 - The SDK publishes new `_dnsid` records with `v=dnsid-draft-01` and verifies both `v=dnsid-draft-01` and the pre-RFC `v=DNSid1` selector. Unknown, dated, or future TXT record selectors fail verification.
-- Registry control-plane calls use `/api/v1/...` paths. Both registry constructors accept HTTPS or HTTP on loopback (the local default); non-loopback HTTP requires `WithInsecureHTTP` through `NewRegistryClientWithOptions` and is intended only for testing.
+- Registry control-plane calls default to `/api/v1/...`. Select `RegistryAPIV2` explicitly for the alternate registry under `/v2`; see [Registry contracts and recovery](#registry-contracts-and-recovery). Both registry constructors accept HTTPS or HTTP on loopback (the local default); non-loopback HTTP requires `WithInsecureHTTP` and is intended only for testing.
 - Go, platform, dependency, DNSSEC, and FIPS support are defined in [COMPATIBILITY.md](COMPATIBILITY.md). Until the module reaches v1.0.0, breaking public API changes increment the minor version.
+
+## Registry contracts and recovery
+
+The original registry and [alternate server](https://github.com/dnsid-ai/server)
+have separate management contracts. Selection is explicit:
+
+```go
+client, err := dnsid.NewRegistryClientWithOptions(registryURL,
+    dnsid.WithRegistryAPI(dnsid.RegistryAPIV2),
+    dnsid.WithAuthToken(token),
+)
+```
+
+The zero selection and `RegistryAPIV1` retain `/api/v1`.
+`RegistryAPIV2` selects `/v2`. Constructors do not probe either route or
+retry another prefix after an error. Registry requests reject redirects.
+Selection does not change public document URLs, the signed log reference,
+OIDC issuer URLs, or counterparty trust. Keep the registry base URL separate
+from its management prefix.
+
+| Operation | Original registry | Alternate `RegistryAPIV2` |
+|---|---|---|
+| Ordinary registration | Optional keyed replay | Unkeyed only; an omitted domain allocates a name |
+| GI/root/zone/tier/environment selectors and metadata | Preserved | Rejected before creation because the server ignores them |
+| Name and capabilities URL | Supported | Supported |
+| Registration authority | Management detail | Management detail; anonymous registration allowed only on loopback |
+| Revoke, retire, cancel, unregister | Existing behavior | Rejected locally: reusable FQDN IDs cannot protect replacement registrations |
+| Client signature publication, Foundry/Live/proofs, reject and operational administration | Existing supported methods | Unsupported; no fallback to ordinary creation |
+| OIDC federation | Separate issuer/profile | No alternate issuer; never derive one from its management URL |
+| Log submission | Exact-byte replay | Exact-byte recovery before acknowledgment; proof-backed polling after journaling |
+
+Persist `RegistryURL` and `RegistryAPI` with every operation's recovery
+configuration. Ordinary creation errors retain the normalized request and any
+decoded response in `RegistrationError`. A timeout, invalid response, or failed
+detail read can leave an identity allocated. Never interpret failure as permission
+to create another identity, drop a selector, or turn an assigned name into a new
+creation request.
+
+For the original registry, retry within its replay contract with the same request
+and key. For the alternate, a nonempty creation key fails locally rather than
+claiming replay safety. If a domain survived, reconcile by read-only management
+and verified issuance/log evidence, including the original operational key and
+stream binding. The same FQDN or key alone does not identify a registration
+instance. If an assigned-domain response was lost completely, the outcome remains
+unresolved; do not automatically create a replacement or infer ownership from a
+display name or list position. Caller-owned HTTP retry middleware must not
+automatically replay alternate creation.
+
+The alternate needs an atomic expected-instance condition or immutable lifecycle
+ID before SDK lifecycle mutations can be enabled. A preflight read does not
+remove that race. The SDK does not implement a substitute REVOCATION or RETIREMENT
+append.
+
+### Proof-backed log confirmation
+
+Supply `Confirmation` to managed issuance/rotation begin and resume options:
+
+```go
+confirmation := &c2sptlog.ManagedSubmissionConfirmation{
+    Client: boundLogClient, // Proof-verifying client from independently configured trust.
+    Registry: client,
+    Timeout: time.Minute,
+}
+```
+
+The client must be bound to the saved registration's exact `lr`. A timeout or
+context deadline is required. Alternate managed workflows require confirmation
+before preparing or generating keys. Durable state records this mode; restore
+the confirmation dependency on unresolved resumes.
+
+After `submitting`, the registry owns journal recovery. Resume polls without
+posting again. The management `chain_head` is only a hint: acceptance requires
+verified inclusion and authorized lifecycle history for the exact saved entry
+bytes. An equal logical event ID with different signatures is not acceptance of
+those bytes. If the head advances or the name is reused, confirmation still reads
+the original stream. The alternate can reject an already logged entry's
+resubmission with `wrong_state`; that response alone is not proof of rejection.
+
+Before acknowledgment, an unknown outcome can require an exact-byte resubmission;
+the SDK first reconciles saved outcomes where available. It never regenerates
+signed bytes. Missing or invalid evidence leaves recovery unresolved and signing
+blocked. Rotation still verifies current publication and persists activation
+before releasing its signing pause. Issuance completion still requires the caller
+to verify public DNS, JWKS, and status first.
+
+Run `bash scripts/test-server.sh ~/server` for a separate TLS/SQLite/Tessera
+interoperability check against a local server checkout. It uses a temporary Go
+module with local replacements and does not add a server dependency to this SDK.
+The test supplies explicit local transports and DNS fixtures; it does not test
+public DNS delegation or production PKI.
 
 ## HTTP transport, timeouts, redirects, and retries
 

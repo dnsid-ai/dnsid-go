@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	dnsid "github.com/dnsid-ai/dnsid-go"
 	"github.com/dnsid-ai/dnsid-go/config"
@@ -24,14 +25,19 @@ type demo struct {
 	provider     *dnsid.LocalKeyProvider
 	manager      *dnsid.IdentityManager
 	registry     *dnsid.HTTPRegistryClient
+	registryURL  string
+	registryAPI  dnsid.RegistryAPI
+	confirmation *c2sptlog.ManagedSubmissionConfirmation
 	profile      *jose.Profile
 	publication  *dnsid.VerifiedDomain
 	paused       bool
 }
 
 type journal struct {
-	KeyPath string                            `json:"key_path"`
-	State   *c2sptlog.ManagedKeyRotationState `json:"state"`
+	KeyPath     string                            `json:"key_path"`
+	State       *c2sptlog.ManagedKeyRotationState `json:"state"`
+	RegistryURL string                            `json:"registry_url,omitempty"`
+	RegistryAPI dnsid.RegistryAPI                 `json:"registry_api,omitempty"`
 }
 
 func openDemo(ctx context.Context) (*demo, error) {
@@ -92,6 +98,20 @@ func openDemo(ctx context.Context) (*demo, error) {
 		return nil, fmt.Errorf("saved identity binding changed")
 	}
 	d.logReference = identity.LogRef
+	d.registryURL = strings.TrimRight(loaded.Registry.RegistryURL, "/")
+	if d.registryURL == "" {
+		d.registryURL = dnsid.DefaultRegistryURL
+	}
+	d.registryAPI = loaded.Registry.API
+	if d.registryAPI == "" {
+		d.registryAPI = dnsid.RegistryAPIV1
+	}
+	if saved.RegistryAPI == "" {
+		saved.RegistryAPI = dnsid.RegistryAPIV1
+	}
+	if d.rotation != nil && (saved.RegistryAPI != d.registryAPI || (saved.RegistryURL != "" && saved.RegistryURL != d.registryURL)) {
+		return nil, fmt.Errorf("saved registry contract or URL changed")
+	}
 	// Terminal recovery must not run network-backed configuration discovery.
 	if d.rotation != nil && d.rotation.Activated {
 		d.manager, err = dnsid.NewIdentityManager(loaded.Dnsid, d.provider)
@@ -101,12 +121,24 @@ func openDemo(ctx context.Context) (*demo, error) {
 	if err != nil {
 		return nil, err
 	}
-	d.registry, err = dnsid.NewRegistryClient(loaded.Registry.RegistryURL)
+	d.registry, err = config.RegistryClientFromEnvironment(nil)
 	if err != nil {
 		return nil, err
 	}
-	if err := d.registry.SetAuthToken(os.Getenv("DNSID_API_KEY")); err != nil {
-		return nil, err
+	if d.registryAPI == dnsid.RegistryAPIV2 && (d.rotation == nil || !d.rotation.Activated) {
+		logs, err := config.LogRegistryFromTrust(ctx, loaded.LogTrust, loaded.Dnsid.Transport)
+		if err != nil {
+			return nil, err
+		}
+		reader, err := logs.NewReader(d.logReference)
+		if err != nil {
+			return nil, err
+		}
+		client, ok := reader.(*c2sptlog.Client)
+		if !ok {
+			return nil, fmt.Errorf("proof-backed c2sp-tlog client is required")
+		}
+		d.confirmation = &c2sptlog.ManagedSubmissionConfirmation{Client: client, Registry: d.registry, Timeout: time.Minute}
 	}
 	// shortcut: one process owns this store; add locking and request draining before sharing it.
 	d.paused = d.rotation != nil
@@ -115,7 +147,7 @@ func openDemo(ctx context.Context) (*demo, error) {
 }
 
 func (d *demo) PersistManagedKeyRotation(_ context.Context, state *c2sptlog.ManagedKeyRotationState) error {
-	if err := save(filepath.Join(d.directory, "rotation.json"), journal{KeyPath: d.keyPath, State: state}); err != nil {
+	if err := save(filepath.Join(d.directory, "rotation.json"), journal{KeyPath: d.keyPath, State: state, RegistryURL: d.registryURL, RegistryAPI: d.registryAPI}); err != nil {
 		return err
 	}
 	d.rotation = state

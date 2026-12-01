@@ -30,7 +30,7 @@ func run() error {
 		// Resume the saved operation, never prepare a replacement.
 		rotation, err = c2sptlog.ResumeManagedOperationalKeyRotation(ctx, c2sptlog.ResumeManagedKeyRotationOptions{
 			Rotation: demo.rotation, KeyProvider: demo.provider, RegistryClient: demo.registry,
-			Store: demo, ApplicationSigning: demo, Publication: demo.manager,
+			Store: demo, ApplicationSigning: demo, Publication: demo.manager, Confirmation: demo.confirmation,
 		})
 	} else {
 		// Show that the current key works before rotating it.
@@ -58,7 +58,7 @@ func run() error {
 		rotation, err = c2sptlog.RotateManagedOperationalKey(ctx, c2sptlog.ManagedKeyRotationOptions{
 			Domain: demo.manager.Domain(), Client: client, KeyProvider: demo.provider,
 			RegistryClient: demo.registry, IdempotencyKey: hex.EncodeToString(nonce[:]),
-			Store: demo, ApplicationSigning: demo, Publication: demo.manager,
+			Store: demo, ApplicationSigning: demo, Publication: demo.manager, Confirmation: demo.confirmation,
 		})
 		if err != nil {
 			return err

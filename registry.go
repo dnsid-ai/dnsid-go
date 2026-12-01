@@ -26,6 +26,7 @@ import (
 // RegistryConfig contains DNSid registry control-plane settings.
 type RegistryConfig struct {
 	RegistryURL string
+	API         RegistryAPI
 }
 
 // Registry workflow statuses reported by the registry API, alongside the
@@ -123,6 +124,7 @@ type AgentRegistration struct {
 	// OIDCIssuerURL is the exact issuer returned by the registry at creation.
 	OIDCIssuerURL string          `json:"oidcIssuerUrl,omitempty"`
 	RegistryURL   string          `json:"registryUrl"`
+	RegistryAPI   RegistryAPI     `json:"registryApi,omitempty"`
 	Raw           json.RawMessage `json:"raw,omitempty"`
 }
 
@@ -243,31 +245,32 @@ type AgentError struct {
 
 // AgentDetail matches the OpenAPI AgentDetail schema.
 type AgentDetail struct {
-	ID                      string            `json:"id"`
-	Domain                  string            `json:"domain"`
-	DomainDisplay           string            `json:"domain_display"`
-	Name                    string            `json:"name,omitempty"`
-	Environment             string            `json:"environment"`
-	Status                  string            `json:"status"`
-	StatusURL               string            `json:"status_url"`
-	Managed                 string            `json:"managed"`
-	ProtocolStatus          *AgentStatus      `json:"protocolStatus,omitempty"`
-	ServerStatus            string            `json:"serverStatus,omitempty"`
-	DNSPublished            bool              `json:"dns_published"`
-	DNSPublishedAt          *time.Time        `json:"dns_published_at,omitempty"`
-	Challenge               string            `json:"challenge,omitempty"`
-	ChallengeExpiresAt      *time.Time        `json:"challenge_expires_at,omitempty"`
-	ChainRecordStatus       string            `json:"chain_record_status,omitempty"`
-	TransactionID           string            `json:"transaction_id,omitempty"`
-	RevocationReason        string            `json:"revocation_reason,omitempty"`
-	RevokedAt               *time.Time        `json:"revoked_at,omitempty"`
-	IdentityRecordExpiresAt *time.Time        `json:"identity_record_expires_at,omitempty"`
-	IdentityRecordExpiring  *bool             `json:"identity_record_expiring,omitempty"`
-	Error                   *AgentError       `json:"error,omitempty"`
-	PublicationConfig       PublicationConfig `json:"publication_config"`
-	OIDCIssuerURL           string            `json:"oidc_issuer_url,omitempty"`
-	CreatedAt               time.Time         `json:"created_at"`
-	UpdatedAt               time.Time         `json:"updated_at"`
+	ID                      string             `json:"id"`
+	Domain                  string             `json:"domain"`
+	DomainDisplay           string             `json:"domain_display"`
+	Name                    string             `json:"name,omitempty"`
+	Environment             string             `json:"environment"`
+	Status                  string             `json:"status"`
+	StatusURL               string             `json:"status_url"`
+	Managed                 string             `json:"managed"`
+	ProtocolStatus          *AgentStatus       `json:"protocolStatus,omitempty"`
+	ServerStatus            string             `json:"serverStatus,omitempty"`
+	DNSPublished            bool               `json:"dns_published"`
+	DNSPublishedAt          *time.Time         `json:"dns_published_at,omitempty"`
+	Challenge               string             `json:"challenge,omitempty"`
+	ChallengeExpiresAt      *time.Time         `json:"challenge_expires_at,omitempty"`
+	ChainRecordStatus       string             `json:"chain_record_status,omitempty"`
+	ChainHead               *RegistryChainHead `json:"chain_head,omitempty"`
+	TransactionID           string             `json:"transaction_id,omitempty"`
+	RevocationReason        string             `json:"revocation_reason,omitempty"`
+	RevokedAt               *time.Time         `json:"revoked_at,omitempty"`
+	IdentityRecordExpiresAt *time.Time         `json:"identity_record_expires_at,omitempty"`
+	IdentityRecordExpiring  *bool              `json:"identity_record_expiring,omitempty"`
+	Error                   *AgentError        `json:"error,omitempty"`
+	PublicationConfig       PublicationConfig  `json:"publication_config"`
+	OIDCIssuerURL           string             `json:"oidc_issuer_url,omitempty"`
+	CreatedAt               time.Time          `json:"created_at"`
+	UpdatedAt               time.Time          `json:"updated_at"`
 }
 
 // IdentityRecordRequest matches the OpenAPI IdentityRecordRequest schema.
@@ -358,7 +361,8 @@ type RegistryRevocationReason string
 // Owner-authorized registry revocation reasons. The registry publishes them
 // as the protocol reasons cessationOfOperation, keyCompromise and
 // policyViolation. policy_violation permanently blocks re-registration of the
-// domain and needs an org admin.
+// domain and needs an org admin in the original registry. RegistryAPIV2 does
+// not support this reason or instance-safe lifecycle mutations.
 const (
 	RegistryRevocationReasonOwnerRequest    RegistryRevocationReason = "owner_request"
 	RegistryRevocationReasonKeyCompromise   RegistryRevocationReason = "key_compromise"
@@ -538,9 +542,11 @@ func (c *HTTPRegistryClient) plaintextAllowed(u *url.URL) bool {
 	return u.Scheme == "https" || c.allowInsecure || (u.Scheme == "http" && isLoopbackHost(u.Hostname()))
 }
 
-// HTTPRegistryClient implements RegistryClient against the standard DNSid registry endpoints.
+// HTTPRegistryClient implements registry management transport. The default is
+// the original /api/v1 contract; WithRegistryAPI selects the alternate /v2 contract.
 type HTTPRegistryClient struct {
 	baseURL       string
+	api           RegistryAPI
 	client        *http.Client
 	token         string
 	allowInsecure bool // allow HTTP transport (for testing only)
@@ -629,6 +635,9 @@ func NewRegistryClientWithOptions(baseURL string, opts ...RegistryClientOption) 
 	for _, opt := range opts {
 		opt(c)
 	}
+	if err := c.api.Validate(); err != nil {
+		return nil, err
+	}
 	if c.client == nil {
 		if u.Scheme == "http" && isLoopbackHost(u.Hostname()) {
 			// The SSRF-safe default transport refuses loopback; the operator
@@ -711,10 +720,26 @@ func (c *HTTPRegistryClient) CreateAgent(ctx context.Context, req *CreateAgentRe
 }
 
 // CreateAgentWithIdempotencyKey creates an ordinary HTTP 201 registration.
-// Retry only with the same request and non-empty key. No automatic retry occurs.
+// Retry only with the same request and non-empty key on the original registry.
+// RegistryAPIV2 rejects non-empty creation keys. No SDK retry loop occurs.
 func (c *HTTPRegistryClient) CreateAgentWithIdempotencyKey(ctx context.Context, req *CreateAgentRequest, idempotencyKey string) (*CreateAgentResponse, error) {
+	return c.createAgent(ctx, req, idempotencyKey, nil)
+}
+
+func (c *HTTPRegistryClient) createAgent(ctx context.Context, req *CreateAgentRequest, idempotencyKey string, snapshot *json.RawMessage) (*CreateAgentResponse, error) {
 	if req == nil {
 		return nil, NewArgumentError("dnsid: create agent request is required", nil)
+	}
+	if c.api == RegistryAPIV2 {
+		if idempotencyKey != "" {
+			return nil, c.unsupported("keyed creation replay")
+		}
+		if req.GovernanceDomain != "" || req.RootDomain != "" || req.ZoneID != "" || req.Tier != "" || req.Environment != "" || len(req.Metadata) != 0 {
+			return nil, c.unsupported("registration selectors and metadata")
+		}
+		if req.PublicKey == nil {
+			return nil, NewArgumentError("dnsid: v2 registration requires an operational public key", nil)
+		}
 	}
 	normalized := *req
 	if normalized.Environment != "" && normalized.Environment != "production" && normalized.Environment != "sandbox" {
@@ -774,12 +799,15 @@ func (c *HTTPRegistryClient) CreateAgentWithIdempotencyKey(ctx context.Context, 
 	if err != nil {
 		return nil, NewArgumentError("dnsid: encoding registration request", err)
 	}
+	if snapshot != nil {
+		*snapshot = append(json.RawMessage(nil), request...)
+	}
 	var response CreateAgentResponse
 	headers := map[string]string{}
 	if idempotencyKey != "" {
 		headers["Idempotency-Key"] = idempotencyKey
 	}
-	status, err := c.doJSONStatus(ctx, http.MethodPost, "/api/v1/agent", json.RawMessage(request), &response, headers)
+	status, err := c.doJSONStatus(ctx, http.MethodPost, "/agent", json.RawMessage(request), &response, headers)
 	if err == nil && status != http.StatusCreated {
 		err = NewValidationError(fmt.Sprintf("dnsid: registry returned HTTP %d, want HTTP 201", status), nil)
 	}
@@ -787,7 +815,7 @@ func (c *HTTPRegistryClient) CreateAgentWithIdempotencyKey(ctx context.Context, 
 		err = validateRegistrationCreation(&normalized, &response)
 	}
 	if err != nil {
-		return &response, &RegistrationError{Request: request, IdempotencyKey: idempotencyKey, Creation: &response, Cause: err}
+		return &response, &RegistrationError{Request: request, IdempotencyKey: idempotencyKey, Creation: &response, RegistryURL: c.baseURL, RegistryAPI: c.api, Cause: err}
 	}
 	return &response, nil
 }
@@ -797,6 +825,9 @@ func (c *HTTPRegistryClient) CreateAgentWithIdempotencyKey(ctx context.Context, 
 // is required and must be reused for retries. Response validation failures return
 // the decoded response together with an error; callers must check the error.
 func (c *HTTPRegistryClient) CreateLiveAgent(ctx context.Context, req *LiveAgentRegistrationInput, idempotencyKey string) (*LiveProvisioningResponse, error) {
+	if c.api == RegistryAPIV2 {
+		return nil, c.unsupported("CreateLiveAgent")
+	}
 	if req == nil || req.PublicKey == nil {
 		return nil, NewArgumentError("dnsid: Live create agent request and public key are required", nil)
 	}
@@ -817,7 +848,7 @@ func (c *HTTPRegistryClient) CreateLiveAgent(ctx context.Context, req *LiveAgent
 		Tier    string `json:"tier"`
 		Managed bool   `json:"managed"`
 	}{LiveAgentRegistrationInput: &normalized, Tier: "live", Managed: true}
-	response, err := registryJSONStatus[LiveProvisioningResponse](c, ctx, http.MethodPost, "/api/v1/agent", &body, http.StatusAccepted, map[string]string{"Idempotency-Key": idempotencyKey})
+	response, err := registryJSONStatus[LiveProvisioningResponse](c, ctx, http.MethodPost, "/agent", &body, http.StatusAccepted, map[string]string{"Idempotency-Key": idempotencyKey})
 	if err != nil {
 		return nil, err
 	}
@@ -843,7 +874,10 @@ func (c *HTTPRegistryClient) CreateLiveAgent(ctx context.Context, req *LiveAgent
 // compatibility: an already-absent agent or a registry without DELETE support
 // is treated as a successful no-op.
 func (c *HTTPRegistryClient) UnregisterAgent(ctx context.Context, fqdn string) error {
-	err := c.doJSON(ctx, http.MethodDelete, "/api/v1/agent/"+url.PathEscape(fqdn), nil, nil)
+	if c.api == RegistryAPIV2 {
+		return c.unsupported("UnregisterAgent")
+	}
+	err := c.doJSON(ctx, http.MethodDelete, "/agent/"+url.PathEscape(fqdn), nil, nil)
 	var apiErr *RegistryAPIError
 	if errors.As(err, &apiErr) && (apiErr.StatusCode == http.StatusNotFound || apiErr.StatusCode == http.StatusMethodNotAllowed) {
 		return nil
@@ -854,7 +888,7 @@ func (c *HTTPRegistryClient) UnregisterAgent(ctx context.Context, fqdn string) e
 // ListAgents lists the caller's agents. A nil opts requests the first page
 // with the server's default limit; use the response's NextCursor to page.
 func (c *HTTPRegistryClient) ListAgents(ctx context.Context, opts *ListAgentsOptions) (*AgentListResponse, error) {
-	path := "/api/v1/agent"
+	path := "/agent"
 	if opts != nil {
 		params := url.Values{}
 		if opts.Limit > 0 {
@@ -873,7 +907,7 @@ func (c *HTTPRegistryClient) ListAgents(ctx context.Context, opts *ListAgentsOpt
 // GetAgentStatus returns the registry's detailed view of the agent at fqdn,
 // including workflow status, DNS publication state, and any workflow error.
 func (c *HTTPRegistryClient) GetAgentStatus(ctx context.Context, fqdn string) (*AgentDetail, error) {
-	return registryJSON[AgentDetail](c, ctx, http.MethodGet, "/api/v1/agent/"+url.PathEscape(fqdn)+"/status", nil)
+	return registryJSON[AgentDetail](c, ctx, http.MethodGet, "/agent/"+url.PathEscape(fqdn)+"/status", nil)
 }
 
 // OrganizationOnboardingResponse contains authenticated account bindings and
@@ -919,8 +953,11 @@ func (r *OrganizationOnboardingResponse) UnmarshalJSON(data []byte) error {
 // state using the client transport and caller deadline. It never falls back to
 // anonymous access or creates an agent.
 func (c *HTTPRegistryClient) GetOrganizationOnboarding(ctx context.Context) (*OrganizationOnboardingResponse, error) {
+	if c.api == RegistryAPIV2 {
+		return nil, c.unsupported("GetOrganizationOnboarding")
+	}
 	var response OrganizationOnboardingResponse
-	if err := c.doJSON(ctx, http.MethodGet, "/api/v1/org/onboarding", nil, &response); err != nil {
+	if err := c.doJSON(ctx, http.MethodGet, "/org/onboarding", nil, &response); err != nil {
 		return nil, err
 	}
 	return &response, nil
@@ -959,6 +996,7 @@ func (c *HTTPRegistryClient) GetRegistration(ctx context.Context, fqdn string) (
 		DNSPublished:         detail.DNSPublished,
 		ProtocolStatus:       detail.ProtocolStatus,
 		RegistryURL:          c.baseURL,
+		RegistryAPI:          c.api,
 		Raw:                  raw,
 	}, nil
 }
@@ -966,7 +1004,10 @@ func (c *HTTPRegistryClient) GetRegistration(ctx context.Context, fqdn string) (
 // GetAgentEvents lists registry audit events for the agent at fqdn. A nil
 // opts requests the first page with the server's default limit.
 func (c *HTTPRegistryClient) GetAgentEvents(ctx context.Context, fqdn string, opts *EventListOptions) (*EventListResponse, error) {
-	path := "/api/v1/agent/" + url.PathEscape(fqdn) + "/events"
+	if c.api == RegistryAPIV2 {
+		return nil, c.unsupported("GetAgentEvents")
+	}
+	path := "/agent/" + url.PathEscape(fqdn) + "/events"
 	if opts != nil {
 		params := url.Values{}
 		if opts.Limit > 0 {
@@ -985,13 +1026,19 @@ func (c *HTTPRegistryClient) GetAgentEvents(ctx context.Context, fqdn string, op
 // SubmitChallenge submits a signed domain-control challenge response for the
 // agent at fqdn. A nil error means the registry accepted the submission.
 func (c *HTTPRegistryClient) SubmitChallenge(ctx context.Context, fqdn string, req *ChallengeRequest) error {
+	if c.api == RegistryAPIV2 {
+		return c.unsupported("SubmitChallenge")
+	}
 	// The server returns 202 Accepted with no body on success.
-	return c.doJSON(ctx, http.MethodPost, "/api/v1/agent/"+url.PathEscape(fqdn)+"/challenge", req, nil)
+	return c.doJSON(ctx, http.MethodPost, "/agent/"+url.PathEscape(fqdn)+"/challenge", req, nil)
 }
 
 // SubmitLiveProof submits proof of possession for a managed Live registration.
 // RequestID is also sent as the required Idempotency-Key header.
 func (c *HTTPRegistryClient) SubmitLiveProof(ctx context.Context, fqdn string, req *LiveProofRequest) (*LiveProofResponse, error) {
+	if c.api == RegistryAPIV2 {
+		return nil, c.unsupported("SubmitLiveProof")
+	}
 	if req == nil || req.Challenge == "" || req.PublicKey == nil || req.Signature == "" {
 		return nil, NewArgumentError("dnsid: request ID, challenge, public key, and signature are required", nil)
 	}
@@ -1001,7 +1048,7 @@ func (c *HTTPRegistryClient) SubmitLiveProof(ctx context.Context, fqdn string, r
 	if _, err := validateLivePublicJWK(req.PublicKey); err != nil {
 		return nil, err
 	}
-	response, err := registryJSONStatus[LiveProofResponse](c, ctx, http.MethodPost, "/api/v1/agent/"+url.PathEscape(fqdn)+"/proof", req, http.StatusAccepted, map[string]string{"Idempotency-Key": req.RequestID})
+	response, err := registryJSONStatus[LiveProofResponse](c, ctx, http.MethodPost, "/agent/"+url.PathEscape(fqdn)+"/proof", req, http.StatusAccepted, map[string]string{"Idempotency-Key": req.RequestID})
 	if err != nil {
 		return nil, err
 	}
@@ -1014,6 +1061,9 @@ func (c *HTTPRegistryClient) SubmitLiveProof(ctx context.Context, fqdn string, r
 // ReissueLiveProof requests a replacement challenge for an expired Live proof.
 // RequestID is also sent as the required Idempotency-Key header.
 func (c *HTTPRegistryClient) ReissueLiveProof(ctx context.Context, fqdn string, req *LiveProofReissueRequest) (*LiveProofReissueResponse, error) {
+	if c.api == RegistryAPIV2 {
+		return nil, c.unsupported("ReissueLiveProof")
+	}
 	if req == nil || req.PublicKey == nil {
 		return nil, NewArgumentError("dnsid: request ID and original public key are required", nil)
 	}
@@ -1024,7 +1074,7 @@ func (c *HTTPRegistryClient) ReissueLiveProof(ctx context.Context, fqdn string, 
 	if err != nil {
 		return nil, err
 	}
-	response, err := registryJSONStatus[LiveProofReissueResponse](c, ctx, http.MethodPost, "/api/v1/agent/"+url.PathEscape(fqdn)+"/proof/reissue", req, http.StatusAccepted, map[string]string{"Idempotency-Key": req.RequestID})
+	response, err := registryJSONStatus[LiveProofReissueResponse](c, ctx, http.MethodPost, "/agent/"+url.PathEscape(fqdn)+"/proof/reissue", req, http.StatusAccepted, map[string]string{"Idempotency-Key": req.RequestID})
 	if err != nil {
 		return nil, err
 	}
@@ -1046,37 +1096,52 @@ func (c *HTTPRegistryClient) ReissueLiveProof(ctx context.Context, fqdn string, 
 // reason. Revocation is a terminal lifecycle transition whose persistence and
 // transparency-log append are owned by the registry.
 func (c *HTTPRegistryClient) RevokeAgent(ctx context.Context, fqdn string, req *RevokeAgentRequest) (*LifecycleResponse, error) {
+	if c.api == RegistryAPIV2 {
+		return nil, c.unsupported("RevokeAgent")
+	}
 	if req == nil || req.AgentID == "" {
 		return nil, NewArgumentError("dnsid: agent ID and revocation reason are required", nil)
 	}
 	if !validRegistryRevocationReason(req.Reason) {
 		return nil, NewArgumentError(fmt.Sprintf("dnsid: invalid registry revocation reason %q", req.Reason), nil)
 	}
-	return registryJSON[LifecycleResponse](c, ctx, http.MethodPost, "/api/v1/agent/"+url.PathEscape(fqdn)+"/revoke", req)
+	return registryJSON[LifecycleResponse](c, ctx, http.MethodPost, "/agent/"+url.PathEscape(fqdn)+"/revoke", req)
 }
 
 // RetireAgent retires the immutable agent identity without revoking its key.
 func (c *HTTPRegistryClient) RetireAgent(ctx context.Context, fqdn string, req *RetireAgentRequest) (*LifecycleResponse, error) {
+	if c.api == RegistryAPIV2 {
+		return nil, c.unsupported("RetireAgent")
+	}
 	if req == nil || req.AgentID == "" {
 		return nil, NewArgumentError("dnsid: agent ID is required", nil)
 	}
-	return registryJSON[LifecycleResponse](c, ctx, http.MethodPost, "/api/v1/agent/"+url.PathEscape(fqdn)+"/retire", req)
+	return registryJSON[LifecycleResponse](c, ctx, http.MethodPost, "/agent/"+url.PathEscape(fqdn)+"/retire", req)
 }
 
 // CancelAgent cancels an in-progress registration workflow for fqdn.
 func (c *HTTPRegistryClient) CancelAgent(ctx context.Context, fqdn string) (*LifecycleResponse, error) {
-	return registryJSON[LifecycleResponse](c, ctx, http.MethodPost, "/api/v1/agent/"+url.PathEscape(fqdn)+"/cancel", nil)
+	if c.api == RegistryAPIV2 {
+		return nil, c.unsupported("CancelAgent")
+	}
+	return registryJSON[LifecycleResponse](c, ctx, http.MethodPost, "/agent/"+url.PathEscape(fqdn)+"/cancel", nil)
 }
 
 // RejectAgent marks the registration workflow for fqdn as rejected.
 func (c *HTTPRegistryClient) RejectAgent(ctx context.Context, fqdn string) (*LifecycleResponse, error) {
-	return registryJSON[LifecycleResponse](c, ctx, http.MethodPost, "/api/v1/agent/"+url.PathEscape(fqdn)+"/reject", nil)
+	if c.api == RegistryAPIV2 {
+		return nil, c.unsupported("RejectAgent")
+	}
+	return registryJSON[LifecycleResponse](c, ctx, http.MethodPost, "/agent/"+url.PathEscape(fqdn)+"/reject", nil)
 }
 
 // VerifyAgent asks the registry to run its verification step for fqdn and
 // advance the registration workflow.
 func (c *HTTPRegistryClient) VerifyAgent(ctx context.Context, fqdn string) (*LifecycleResponse, error) {
-	return registryJSON[LifecycleResponse](c, ctx, http.MethodPost, "/api/v1/agent/"+url.PathEscape(fqdn)+"/verify", nil)
+	if c.api == RegistryAPIV2 {
+		return nil, c.unsupported("VerifyAgent")
+	}
+	return registryJSON[LifecycleResponse](c, ctx, http.MethodPost, "/agent/"+url.PathEscape(fqdn)+"/verify", nil)
 }
 
 // ConfirmReady confirms the agent at fqdn is ready to go live. It is an
@@ -1222,7 +1287,7 @@ func (c *HTTPRegistryClient) PrepareIssuance(ctx context.Context, fqdn, idempote
 	if err := validateRegistryIdempotencyKey(idempotencyKey); err != nil {
 		return nil, err
 	}
-	response, _, _, err := c.doRequest(ctx, http.MethodGet, "/api/v1/agent/"+url.PathEscape(fqdn)+"/tlog/issuance/prepare", nil, map[string]string{
+	response, _, _, err := c.doRequest(ctx, http.MethodGet, "/agent/"+url.PathEscape(fqdn)+"/tlog/issuance/prepare", nil, map[string]string{
 		"Content-Type":    "application/json",
 		"Idempotency-Key": idempotencyKey,
 	})
@@ -1252,7 +1317,7 @@ func (c *HTTPRegistryClient) PrepareKeyRotation(ctx context.Context, fqdn string
 	if err != nil {
 		return nil, NewArgumentError("dnsid: encoding key rotation preparation request", err)
 	}
-	response, _, _, err := c.doRequest(ctx, http.MethodPost, "/api/v1/agent/"+url.PathEscape(fqdn)+"/tlog/key-rotation/prepare", bytes.NewReader(body), map[string]string{
+	response, _, _, err := c.doRequest(ctx, http.MethodPost, "/agent/"+url.PathEscape(fqdn)+"/tlog/key-rotation/prepare", bytes.NewReader(body), map[string]string{
 		"Content-Type":    "application/json",
 		"Idempotency-Key": idempotencyKey,
 	})
@@ -1275,7 +1340,7 @@ func (c *HTTPRegistryClient) SubmitPreparedEvent(ctx context.Context, fqdn strin
 	if err := validateRegistryIdempotencyKey(idempotencyKey); err != nil {
 		return nil, err
 	}
-	response, _, _, err := c.doRequest(ctx, http.MethodPost, "/api/v1/agent/"+url.PathEscape(fqdn)+"/tlog/events", bytes.NewReader(entryBytes), map[string]string{
+	response, _, _, err := c.doRequest(ctx, http.MethodPost, "/agent/"+url.PathEscape(fqdn)+"/tlog/events", bytes.NewReader(entryBytes), map[string]string{
 		"Content-Type":    "application/json",
 		"Idempotency-Key": idempotencyKey,
 	})
@@ -1304,37 +1369,52 @@ func (c *HTTPRegistryClient) SubmitPreparedEvent(ctx context.Context, fqdn strin
 // GetIdentityRecord fetches the registry-prepared canonical identity record
 // content for fqdn, targeted at the signing kid named in req.
 func (c *HTTPRegistryClient) GetIdentityRecord(ctx context.Context, fqdn string, req *IdentityRecordRequest) (*IdentityRecordResponse, error) {
-	return registryJSON[IdentityRecordResponse](c, ctx, http.MethodPost, "/api/v1/agent/"+url.PathEscape(fqdn)+"/record", req)
+	return registryJSON[IdentityRecordResponse](c, ctx, http.MethodPost, "/agent/"+url.PathEscape(fqdn)+"/record", req)
 }
 
 // SubmitSignature posts a signature through the legacy self-managed identity-record endpoint.
 func (c *HTTPRegistryClient) SubmitSignature(ctx context.Context, fqdn string, req *SignatureRequest) (*SignatureResponse, error) {
-	return registryJSON[SignatureResponse](c, ctx, http.MethodPost, "/api/v1/agent/"+url.PathEscape(fqdn)+"/signature", req)
+	if c.api == RegistryAPIV2 {
+		return nil, c.unsupported("SubmitSignature")
+	}
+	return registryJSON[SignatureResponse](c, ctx, http.MethodPost, "/agent/"+url.PathEscape(fqdn)+"/signature", req)
 }
 
 // ListExpiringAgents lists agents whose identity records are approaching
 // expiry.
 func (c *HTTPRegistryClient) ListExpiringAgents(ctx context.Context) (*OperationsAgentListResponse, error) {
-	return registryJSON[OperationsAgentListResponse](c, ctx, http.MethodGet, "/api/v1/agent/expiring", nil)
+	if c.api == RegistryAPIV2 {
+		return nil, c.unsupported("ListExpiringAgents")
+	}
+	return registryJSON[OperationsAgentListResponse](c, ctx, http.MethodGet, "/agent/expiring", nil)
 }
 
 // ListFlaggedAgents lists agents the registry has flagged for operator
 // attention.
 func (c *HTTPRegistryClient) ListFlaggedAgents(ctx context.Context) (*OperationsAgentListResponse, error) {
-	return registryJSON[OperationsAgentListResponse](c, ctx, http.MethodGet, "/api/v1/agent/flagged", nil)
+	if c.api == RegistryAPIV2 {
+		return nil, c.unsupported("ListFlaggedAgents")
+	}
+	return registryJSON[OperationsAgentListResponse](c, ctx, http.MethodGet, "/agent/flagged", nil)
 }
 
 // ListPendingAgents lists agents whose registration workflows have not yet
 // completed.
 func (c *HTTPRegistryClient) ListPendingAgents(ctx context.Context) (*OperationsAgentListResponse, error) {
-	return registryJSON[OperationsAgentListResponse](c, ctx, http.MethodGet, "/api/v1/agent/pending", nil)
+	if c.api == RegistryAPIV2 {
+		return nil, c.unsupported("ListPendingAgents")
+	}
+	return registryJSON[OperationsAgentListResponse](c, ctx, http.MethodGet, "/agent/pending", nil)
 }
 
 // VerifyDomainRemote asks the registry to check a domain's DNSid state from
 // its vantage point. It complements, but does not replace, local
 // IdentityManager.VerifyDomain verification.
 func (c *HTTPRegistryClient) VerifyDomainRemote(ctx context.Context, req *VerifyDomainRequest) (*VerifyDomainResponse, error) {
-	return registryJSON[VerifyDomainResponse](c, ctx, http.MethodPost, "/api/v1/verify/domain", req)
+	if c.api == RegistryAPIV2 {
+		return nil, c.unsupported("VerifyDomainRemote")
+	}
+	return registryJSON[VerifyDomainResponse](c, ctx, http.MethodPost, "/verify/domain", req)
 }
 
 // WaitForStatus polls the registry until the agent at fqdn reaches one of
@@ -1569,7 +1649,7 @@ func (c *HTTPRegistryClient) doRequest(ctx context.Context, method, path string,
 	if c == nil || c.client == nil || c.baseURL == "" {
 		return nil, nil, 0, NewArgumentError("dnsid: nil RegistryClient", nil)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, c.baseURL+path, body)
+	req, err := http.NewRequestWithContext(ctx, method, c.baseURL+c.api.prefix()+path, body)
 	if err != nil {
 		return nil, nil, 0, NewArgumentError("dnsid: constructing registry request", err)
 	}
@@ -1583,7 +1663,9 @@ func (c *HTTPRegistryClient) doRequest(ctx context.Context, method, path string,
 		}
 		req.Header.Set("Authorization", "Bearer "+c.token)
 	}
-	resp, err := c.client.Do(req)
+	client := *c.client
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	resp, err := client.Do(req)
 	if err != nil {
 		if errors.Is(err, syscall.ECONNREFUSED) && isLoopbackHost(req.URL.Hostname()) {
 			err = fmt.Errorf("no registry at %s; run `dnsid local up` or set DNSID_REGISTRY_URL: %w", req.URL.Host, err)

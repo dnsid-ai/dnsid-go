@@ -58,6 +58,19 @@ type Client struct {
 // New validates configuration without discovery, provisioning, or registration.
 // LoadDeploymentFile and Merge can supply file and code configuration explicitly.
 func New(loaded config.Loaded, deps Dependencies) (*Client, error) {
+	if err := loaded.Registry.API.Validate(); err != nil {
+		return nil, err
+	}
+	api := loaded.Registry.API
+	if deps.RegistryClient != nil {
+		api = "" // An injected client owns its contract.
+		if client, ok := deps.RegistryClient.(interface{ API() dnsid.RegistryAPI }); ok {
+			api = client.API()
+		}
+	}
+	if api == dnsid.RegistryAPIV2 {
+		return nil, &dnsid.RegistryUnsupportedError{API: api, Operation: "Foundry onboarding"}
+	}
 	if loaded.Dnsid.Identity != nil {
 		return nil, dnsid.NewArgumentError("foundry: ordinary identity selectors are not accepted", nil)
 	}
