@@ -7,16 +7,19 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"net/http"
 	"time"
 
 	dnsid "github.com/dnsid-ai/dnsid-go"
 	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
 )
 
+const maxConfirmationAttempts = 1024
+
 // ManagedSubmissionConfirmation confirms exact persisted entries through a
 // proof-verifying client bound to the original registration's stream. Registry
-// status supplies hints, never acceptance evidence. Use this for the v2 API.
+// status supplies optional hints, never acceptance evidence. Use this for v2.
+// Polling stops at the deadline or after 1024 attempts. Scan-backed readers also
+// share their configured aggregate entry-byte budget across the polling call.
 type ManagedSubmissionConfirmation struct {
 	Client       *Client
 	Registry     dnsid.RegistryStatusReader
@@ -26,8 +29,12 @@ type ManagedSubmissionConfirmation struct {
 }
 
 func validateManagedConfirmation(ctx context.Context, registry dnsid.RegistryPreparedEventClient, confirmation *ManagedSubmissionConfirmation, required bool) error {
-	if client, ok := registry.(interface{ API() dnsid.RegistryAPI }); ok && client.API() == dnsid.RegistryAPIV2 {
-		required = true
+	if registry != nil {
+		target := registry.RegistryTarget()
+		if err := target.Validate(); err != nil {
+			return err
+		}
+		required = required || target.API == dnsid.RegistryAPIV2
 	}
 	if confirmation == nil {
 		if required {
@@ -35,8 +42,8 @@ func validateManagedConfirmation(ctx context.Context, registry dnsid.RegistryPre
 		}
 		return nil
 	}
-	if confirmation.Client == nil || confirmation.Client.source == nil || confirmation.Client.policy.LogVerifier == nil || confirmation.Client.policy.skipProofVerify || confirmation.Registry == nil {
-		return dnsid.NewArgumentError("dnsid: confirmation requires a proof-verifying log client and registry status reader", nil)
+	if confirmation.Client == nil || confirmation.Client.source == nil || confirmation.Client.policy.LogVerifier == nil || confirmation.Client.policy.skipProofVerify || confirmation.Client.checkpointStore == nil {
+		return dnsid.NewArgumentError("dnsid: confirmation requires a proof-verifying log client and trusted-checkpoint store", nil)
 	}
 	if confirmation.Timeout < 0 || confirmation.PollInterval < 0 {
 		return dnsid.NewArgumentError("dnsid: confirmation durations cannot be negative", nil)
@@ -52,6 +59,10 @@ func validateManagedConfirmation(ctx context.Context, registry dnsid.RegistryPre
 // replacement registration does not change that binding. Timeout and proof
 // failures leave the operation unresolved; they never authorize new bytes.
 func (c *ManagedSubmissionConfirmation) WaitForPreparedEvent(ctx context.Context, domain string, entry []byte) (*dnsid.SubmissionResult, error) {
+	return c.wait(ctx, domain, entry, nil)
+}
+
+func (c *ManagedSubmissionConfirmation) wait(ctx context.Context, domain string, entry []byte, receipt *dnsid.SubmissionResult) (*dnsid.SubmissionResult, error) {
 	if err := validateManagedConfirmation(ctx, nil, c, true); err != nil {
 		return nil, err
 	}
@@ -60,76 +71,116 @@ func (c *ManagedSubmissionConfirmation) WaitForPreparedEvent(ctx context.Context
 		ctx, cancel = context.WithTimeout(ctx, c.Timeout)
 		defer cancel()
 	}
+	ctx = withConfirmationEvidence(ctx)
 	interval := c.PollInterval
 	if interval == 0 {
 		interval = time.Second
 	}
-	for {
-		result, err := c.find(ctx, domain, entry)
-		if err != nil || result != nil {
+	var hintErr error
+	for range maxConfirmationAttempts {
+		if err := refreshScanEvidence(ctx); err != nil {
+			return nil, errors.Join(err, hintErr)
+		}
+		result, err, hint := c.find(ctx, domain, entry, receipt)
+		if result != nil {
 			return result, err
+		}
+		hintErr = hint
+		if err != nil {
+			return nil, errors.Join(err, hintErr)
 		}
 		timer := time.NewTimer(interval)
 		select {
 		case <-ctx.Done():
 			timer.Stop()
-			return nil, ctx.Err()
+			return nil, errors.Join(ctx.Err(), hintErr)
 		case <-timer.C:
 		}
 	}
+	return nil, errors.Join(fmt.Errorf("dnsid: submission confirmation attempt budget exhausted"), hintErr)
 }
 
-func (c *ManagedSubmissionConfirmation) find(ctx context.Context, domain string, entry []byte) (*dnsid.SubmissionResult, error) {
+func (c *ManagedSubmissionConfirmation) find(ctx context.Context, domain string, entry []byte, receipt *dnsid.SubmissionResult) (*dnsid.SubmissionResult, error, error) {
 	prepared, err := c.Client.ParsePreparedEvent(entry)
 	if err != nil {
-		return nil, err
+		return nil, err, nil
 	}
 	event, err := prepared.Event()
 	if err != nil || event.Domain != domain {
-		return nil, dnsid.NewValidationError("dnsid: confirmation entry does not match the operation domain", err)
+		return nil, dnsid.NewValidationError("dnsid: confirmation entry does not match the operation domain", err), nil
 	}
-	detail, statusErr := c.Registry.GetAgentStatus(ctx, domain)
-	var apiErr *dnsid.RegistryAPIError
-	if statusErr != nil && (!errors.As(statusErr, &apiErr) || apiErr.StatusCode != http.StatusNotFound) {
-		return nil, statusErr
+	ctx = withConfirmationEvidence(ctx)
+	sum := sha256.Sum256(entry)
+	hash := hex.EncodeToString(sum[:])
+	resultAt := func(index uint64) *dnsid.SubmissionResult {
+		keyID := event.NewOperationalKid
+		if event.Type == dnsidlog.LogEventIssuance {
+			keyID = event.InitialOperationalKid
+		}
+		return &dnsid.SubmissionResult{State: dnsid.SubmissionStateAccepted, EntryHash: hash, Index: &index, LogRef: string(c.Client.ref.FinalEventRef(index)), KeyID: keyID}
 	}
-	if statusErr == nil && detail == nil {
-		return nil, dnsid.NewValidationError("dnsid: confirmation received no registry detail", nil)
+	try := func(lr string, index uint64) (*dnsid.SubmissionResult, error) {
+		ref, locatorIndex, err := ParseFinalEventRef(dnsidlog.LogRef(lr))
+		if err != nil || ref != c.Client.ref || locatorIndex != index {
+			return nil, nil
+		}
+		_, proven, err := c.Client.readEvent(ctx, dnsidlog.LogRef(lr))
+		if err != nil || !bytes.Equal(proven, entry) {
+			return nil, err
+		}
+		return resultAt(index), nil
 	}
-	if detail != nil && detail.Domain != domain {
-		return nil, dnsid.NewValidationError("dnsid: confirmation received another domain", nil)
+	var hintErr error
+	if receipt != nil && receipt.EntryHash == hash && receipt.Index != nil {
+		result, err := try(receipt.LogRef, *receipt.Index)
+		if result != nil {
+			return result, nil, nil
+		}
+		hintErr = err
 	}
-	// The head is only a hint. Scan the saved stream even if the name now
-	// identifies a replacement or the head has moved beyond this entry.
-	ctx = withScanEvidence(ctx)
+	if c.Registry != nil {
+		// A hint must leave most of the caller's budget for independent evidence.
+		budget := 100 * time.Millisecond
+		if deadline, ok := ctx.Deadline(); ok {
+			budget = min(budget, time.Until(deadline)/4)
+		}
+		hintCtx, cancel := context.WithTimeout(ctx, max(budget, time.Nanosecond))
+		detail, statusErr := c.Registry.GetAgentStatus(hintCtx, domain)
+		cancel()
+		hintErr = errors.Join(hintErr, statusErr)
+		if detail != nil && detail.Domain == domain && detail.PublicationConfig.LogRef == c.Client.ref.String() && detail.ChainHead != nil {
+			head := detail.ChainHead
+			if head.Type == string(event.Type) && (head.EventID == "" || head.EventID == EventID(prepared.SignedBytes())) {
+				result, err := try(head.LogRef, head.Index)
+				if result != nil {
+					return result, nil, nil
+				}
+				hintErr = errors.Join(hintErr, err)
+			}
+		}
+	}
+	// Search only the saved stream when hints are missing, stale, or unavailable.
 	entries, err := c.Client.source.RebuildHistory(ctx, c.Client.ref, domain)
 	if err != nil {
-		return nil, err
+		return nil, err, hintErr
 	}
 	if err := validateHistorySize(entries); err != nil {
-		return nil, err
+		return nil, err, hintErr
 	}
 	for _, candidate := range entries {
 		if !bytes.Equal(candidate.Entry, entry) {
 			continue
 		}
-		ref := c.Client.ref.FinalEventRef(candidate.Index)
-		_, proven, err := c.Client.readEvent(ctx, ref)
+		_, proven, err := c.Client.readEvent(ctx, c.Client.ref.FinalEventRef(candidate.Index))
 		if err != nil {
-			return nil, err
+			return nil, err, hintErr
 		}
 		if !bytes.Equal(proven, entry) {
-			return nil, dnsid.NewValidationError("dnsid: confirmed log occurrence differs from persisted bytes", nil)
+			return nil, dnsid.NewValidationError("dnsid: confirmed log occurrence differs from persisted bytes", nil), hintErr
 		}
-		sum := sha256.Sum256(entry)
-		keyID := event.NewOperationalKid
-		if event.Type == dnsidlog.LogEventIssuance {
-			keyID = event.InitialOperationalKid
-		}
-		index := candidate.Index
-		return &dnsid.SubmissionResult{State: dnsid.SubmissionStateAccepted, EntryHash: hex.EncodeToString(sum[:]), Index: &index, LogRef: string(ref), KeyID: keyID}, nil
+		return resultAt(candidate.Index), nil, nil
 	}
-	return nil, nil
+	return nil, nil, hintErr
 }
 
 type managedConfirmationError struct {
@@ -142,60 +193,77 @@ func (e *managedConfirmationError) Error() string {
 }
 func (e *managedConfirmationError) Unwrap() error { return e.cause }
 
-func submitOrConfirmManagedEvent(ctx context.Context, registry dnsid.RegistryPreparedEventClient, confirmation *ManagedSubmissionConfirmation, domain string, entry []byte, key string, previous *dnsid.SubmissionResult) (*dnsid.SubmissionResult, error) {
-	if confirmation == nil {
-		return registry.SubmitPreparedEvent(ctx, domain, append([]byte(nil), entry...), key)
-	}
-	if confirmation.Timeout > 0 {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, confirmation.Timeout)
-		defer cancel()
-	}
-	prepared, err := confirmation.Client.ParsePreparedEvent(entry)
-	if err != nil {
-		return nil, &managedConfirmationError{state: dnsid.SubmissionStateIndeterminate, cause: err}
-	}
-	event, err := prepared.Event()
-	if err != nil || event.Domain != domain {
-		return nil, &managedConfirmationError{state: dnsid.SubmissionStateIndeterminate, cause: dnsid.NewValidationError("dnsid: confirmation is bound to another operation", err)}
-	}
-	wait := func() (*dnsid.SubmissionResult, error) {
-		result, err := confirmation.WaitForPreparedEvent(ctx, domain, entry)
-		if err != nil {
-			return nil, &managedConfirmationError{state: dnsid.SubmissionStateSubmitting, cause: err}
+func submitOrConfirmManagedEvent(ctx context.Context, registry dnsid.RegistryPreparedEventClient, confirmation *ManagedSubmissionConfirmation, domain string, entry []byte, key string, previous *dnsid.SubmissionResult, record func(*dnsid.SubmissionResult) error) (*dnsid.SubmissionResult, error) {
+	sum := sha256.Sum256(entry)
+	hash := hex.EncodeToString(sum[:])
+	if confirmation != nil {
+		if confirmation.Timeout > 0 {
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithTimeout(ctx, confirmation.Timeout)
+			defer cancel()
 		}
-		return result, nil
-	}
-	if previous != nil && previous.State == dnsid.SubmissionStateSubmitting {
-		return wait()
-	}
-	// A response or local persistence failure can hide a completed append.
-	if previous != nil {
-		result, err := confirmation.find(ctx, domain, entry)
+		prepared, err := confirmation.Client.ParsePreparedEvent(entry)
 		if err != nil {
 			return nil, &managedConfirmationError{state: dnsid.SubmissionStateIndeterminate, cause: err}
 		}
-		if result != nil {
+		event, err := prepared.Event()
+		if err != nil || event.Domain != domain {
+			return nil, &managedConfirmationError{state: dnsid.SubmissionStateIndeterminate, cause: dnsid.NewValidationError("dnsid: confirmation is bound to another operation", err)}
+		}
+		if previous != nil && previous.State == dnsid.SubmissionStateSubmitting {
+			result, err := confirmation.wait(ctx, domain, entry, previous)
+			if err != nil {
+				return nil, &managedConfirmationError{state: dnsid.SubmissionStateSubmitting, cause: err}
+			}
 			return result, nil
 		}
+		if previous != nil {
+			result, err, _ := confirmation.find(ctx, domain, entry, previous)
+			if err != nil {
+				return nil, &managedConfirmationError{state: dnsid.SubmissionStateIndeterminate, cause: err}
+			}
+			if result != nil {
+				return result, nil
+			}
+		}
+	}
+	// A crash on either side of POST must resume as an unknown attempt, not fresh work.
+	if err := record(&dnsid.SubmissionResult{State: dnsid.SubmissionStateIndeterminate, EntryHash: hash}); err != nil {
+		return nil, err
 	}
 	result, err := registry.SubmitPreparedEvent(ctx, domain, append([]byte(nil), entry...), key)
 	if err != nil {
-		accepted, confirmationErr := confirmation.find(ctx, domain, entry)
-		if confirmationErr == nil && accepted != nil {
-			return accepted, nil
-		}
-		if confirmationErr != nil {
-			return nil, &managedConfirmationError{state: dnsid.SubmissionStateIndeterminate, cause: errors.Join(err, confirmationErr)}
-		}
 		var apiErr *dnsid.RegistryAPIError
-		if errors.As(err, &apiErr) && (apiErr.Code == "wrong_state" || apiErr.Code == "WRONG_STATE") {
-			return nil, &managedConfirmationError{state: dnsid.SubmissionStateSubmitting, cause: errors.Join(err, confirmationErr)}
+		if errors.As(err, &apiErr) && apiErr.API == "" {
+			typed := *apiErr
+			typed.API = registry.RegistryTarget().API
+			err = errors.Join(&typed, err)
+		}
+		if confirmation != nil {
+			accepted, proofErr, hintErr := confirmation.find(ctx, domain, entry, nil)
+			if accepted != nil && proofErr == nil {
+				return accepted, nil
+			}
+			if proofErr != nil {
+				return nil, &managedConfirmationError{state: dnsid.SubmissionStateIndeterminate, cause: errors.Join(err, proofErr, hintErr)}
+			}
 		}
 		return nil, err
 	}
-	if result != nil && (result.State == dnsid.SubmissionStateSubmitting || result.State == dnsid.SubmissionStateAccepted) {
-		return wait()
+	if confirmation == nil || result == nil || (result.State != dnsid.SubmissionStateSubmitting && result.State != dnsid.SubmissionStateAccepted) {
+		return result, nil
 	}
-	return result, nil
+	if result.EntryHash != hash {
+		return nil, &managedConfirmationError{state: dnsid.SubmissionStateIndeterminate, cause: dnsid.NewValidationError("dnsid: journal acknowledgment does not match exact submitted bytes", nil)}
+	}
+	ack := cloneSubmission(result)
+	ack.State = dnsid.SubmissionStateSubmitting // A management receipt is not verified inclusion.
+	if err := record(ack); err != nil {
+		return nil, &managedConfirmationError{state: dnsid.SubmissionStateSubmitting, cause: err}
+	}
+	accepted, err := confirmation.wait(ctx, domain, entry, ack)
+	if err != nil {
+		return nil, &managedConfirmationError{state: dnsid.SubmissionStateSubmitting, cause: err}
+	}
+	return accepted, nil
 }

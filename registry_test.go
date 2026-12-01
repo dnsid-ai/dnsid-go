@@ -367,7 +367,9 @@ func TestIdentityManagerAwaitRegistryManagedPublicationRejectsVerificationOnlyPr
 		t.Fatalf("NewIdentityManager verifier: %v", err)
 	}
 	reader := &sequenceRegistrationReader{registrations: []*AgentRegistration{{
-		Domain: "agent.example.com", PublicationAuthority: PublicationAuthorityRegistry,
+		ID: "original", RegistryURL: "https://registry.example", RegistryAPI: RegistryAPIV1,
+		PublicationConfig: PublicationConfig{PublishProfile: DefaultPublishProfile, GovernanceID: config.GovernanceID, LogRef: config.LogRef, KeyURL: config.KeyURL, EntityKeyURL: config.EntityKeyURL, StatusURL: config.StatusURL},
+		Domain:            "agent.example.com", PublicationAuthority: PublicationAuthorityRegistry,
 		RegistryStatus: RegistryStatusReady, DNSPublished: true,
 	}}}
 	if _, err := manager.AwaitRegistryManagedPublication(context.Background(), reader, nil); err == nil || !strings.Contains(err.Error(), "unexpected DNSid version") {
@@ -500,7 +502,7 @@ func TestHTTPRegistryClient_CreateAgentValidatesEnvironment(t *testing.T) {
 		{Domain: "agent.example.com", Environment: "development"},
 		{Domain: "agent.example.com", Environment: "staging"},
 		{Domain: "agent.example.com", ZoneID: "zone-1", Environment: "production"},
-		{Managed: true},
+		{Managed: new(true)},
 		{Environment: "production"},
 	} {
 		if _, err := client.CreateAgent(context.Background(), req); err == nil {

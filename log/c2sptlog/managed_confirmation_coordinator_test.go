@@ -2,6 +2,8 @@ package c2sptlog
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"io"
 	"strings"
@@ -15,25 +17,33 @@ import (
 
 type coordinatorRegistry struct {
 	dnsid.RegistryPreparedEventClient
-	api     dnsid.RegistryAPI
-	posts   int
-	entry   []byte
-	outcome string
+	api         dnsid.RegistryAPI
+	posts       int
+	entry       []byte
+	outcome     string
+	afterSubmit func()
 }
 
-func (r *coordinatorRegistry) API() dnsid.RegistryAPI { return r.api }
+func (r *coordinatorRegistry) RegistryTarget() dnsid.RegistryConfig {
+	return dnsid.RegistryConfig{RegistryURL: "https://registry.example", API: r.api}
+}
 func (r *coordinatorRegistry) SubmitPreparedEvent(_ context.Context, _ string, entry []byte, _ string) (*dnsid.SubmissionResult, error) {
 	r.posts++
 	r.entry = append([]byte(nil), entry...)
+	sum := sha256.Sum256(entry)
+	hash := hex.EncodeToString(sum[:])
+	if r.afterSubmit != nil {
+		r.afterSubmit()
+	}
 	switch r.outcome {
 	case "accepted":
-		return &dnsid.SubmissionResult{State: dnsid.SubmissionStateAccepted}, nil
+		return &dnsid.SubmissionResult{State: dnsid.SubmissionStateAccepted, EntryHash: hash}, nil
 	case "wrong_state":
 		return nil, &dnsid.RegistryAPIError{StatusCode: 409, Code: "wrong_state"}
 	case "lost_response":
 		return nil, &dnsid.RegistryAPIError{Cause: io.ErrUnexpectedEOF}
 	default:
-		return &dnsid.SubmissionResult{State: dnsid.SubmissionStateSubmitting}, nil
+		return &dnsid.SubmissionResult{State: dnsid.SubmissionStateSubmitting, EntryHash: hash}, nil
 	}
 }
 
@@ -44,7 +54,7 @@ func coordinatorConfirmation(t *testing.T, client *Client) *ManagedSubmissionCon
 		t.Fatal(err)
 	}
 	_, verifier := signedSingleEntryProof(t, origin, []byte("pending"), 0)
-	reader, err := New(client.ref.String(), WithPolicy(Policy{LogVerifier: verifier}), WithSource(rotationSource{memorySource{}}))
+	reader, err := New(client.ref.String(), WithPolicy(Policy{LogVerifier: verifier}), WithSource(rotationSource{memorySource{}}), WithTrustedCheckpointStore(NewMemoryTrustedC2spCheckpointStore()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,7 +90,7 @@ func TestManagedSubmissionConfirmation_V1AcceptedResponseWithoutChainHead(t *tes
 	confirmation, entry, _ := confirmationFixture(t)
 	confirmation.Registry = confirmationStatus{&dnsid.AgentDetail{Domain: "agent.example.com", PublicationConfig: dnsid.PublicationConfig{LogRef: confirmation.Client.ref.String()}}}
 	registry := &coordinatorRegistry{api: dnsid.RegistryAPIV1, outcome: "accepted"}
-	result, err := submitOrConfirmManagedEvent(context.Background(), registry, confirmation, "agent.example.com", entry, "key", nil)
+	result, err := submitOrConfirmManagedEvent(context.Background(), registry, confirmation, "agent.example.com", entry, "key", nil, func(*dnsid.SubmissionResult) error { return nil })
 	if err != nil || result.Index == nil || *result.Index != 0 || result.EntryHash == "" || registry.posts != 1 {
 		t.Fatalf("result=%+v posts=%d err=%v", result, registry.posts, err)
 	}
@@ -92,7 +102,9 @@ func TestManagedCoordinators_V2RequiresConfirmationBeforePreparation(t *testing.
 		base := &managedIssuanceRegistry{client: client, entity: entity, operational: provider.JWK(), governanceID: "example.com"}
 		registry := &coordinatorRegistry{RegistryPreparedEventClient: base, api: dnsid.RegistryAPIV2}
 		store := &memoryManagedIssuanceStore{}
-		_, err := BeginManagedIssuance(context.Background(), ManagedIssuanceOptions{Domain: "agent.example.com", GovernanceID: "example.com", Client: client, EntityPublicKey: entity.JWK(), KeyProvider: provider, RegistryClient: registry, IdempotencyKey: "issuance", Store: store, ActivationControl: ManagedIssuanceActivationControllerFunc(func(context.Context, bool) error { return nil })})
+		_, err := BeginManagedIssuance(context.Background(), ManagedIssuanceOptions{Domain: "agent.example.com", GovernanceID: "example.com", Client: client, EntityPublicKey: entity.JWK(), KeyProvider: provider, RegistryClient: struct {
+			dnsid.RegistryPreparedEventClient
+		}{registry}, IdempotencyKey: "issuance", Store: store, ActivationControl: ManagedIssuanceActivationControllerFunc(func(context.Context, bool) error { return nil })})
 		requireConfirmationError(t, err)
 		if base.prepareCalls != 0 || registry.posts != 0 || store.state != nil {
 			t.Fatal("missing confirmation allowed preparation or persistence")
@@ -103,7 +115,9 @@ func TestManagedCoordinators_V2RequiresConfirmationBeforePreparation(t *testing.
 		base := &managedRotationRegistry{client: client}
 		registry := &coordinatorRegistry{RegistryPreparedEventClient: base, api: dnsid.RegistryAPIV2}
 		persisted := false
-		_, err := RotateManagedOperationalKey(context.Background(), ManagedKeyRotationOptions{Domain: "agent.example.com", Client: client, KeyProvider: provider, RegistryClient: registry, IdempotencyKey: "rotation", Store: ManagedKeyRotationStoreFunc(func(context.Context, *ManagedKeyRotationState) error { persisted = true; return nil }), ApplicationSigning: ApplicationSigningControllerFunc(func(context.Context, bool) error { return nil }), Publication: publication})
+		_, err := RotateManagedOperationalKey(context.Background(), ManagedKeyRotationOptions{Domain: "agent.example.com", Client: client, KeyProvider: provider, RegistryClient: struct {
+			dnsid.RegistryPreparedEventClient
+		}{registry}, IdempotencyKey: "rotation", Store: ManagedKeyRotationStoreFunc(func(context.Context, *ManagedKeyRotationState) error { persisted = true; return nil }), ApplicationSigning: ApplicationSigningControllerFunc(func(context.Context, bool) error { return nil }), Publication: publication})
 		requireConfirmationError(t, err)
 		if base.prepareCalls != 0 || registry.posts != 0 || persisted {
 			t.Fatal("missing confirmation allowed preparation or persistence")
@@ -130,9 +144,14 @@ func TestManagedIssuance_ConfirmationRecovery(t *testing.T) {
 			if !errors.As(err, &operation) || state == nil || state.Submission.State != want || !store.state.ConfirmByPolling || !blocked {
 				t.Fatalf("state=%+v blocked=%v err=%v", state, blocked, err)
 			}
-			// The persisted mode must enforce confirmation independently of API selection.
+			// A new contract cannot retarget the saved operation.
 			registry.api = dnsid.RegistryAPIV1
 			opts := ResumeManagedIssuanceOptions{Domain: "agent.example.com", Client: client, EntityPublicKey: entity.JWK(), KeyProvider: provider, RegistryClient: registry, Store: store, ActivationControl: activation}
+			_, err = ResumeManagedIssuance(context.Background(), opts)
+			if err == nil || !strings.Contains(err.Error(), "registry target") {
+				t.Fatalf("accepted changed API: %v", err)
+			}
+			registry.api = dnsid.RegistryAPIV2
 			_, err = ResumeManagedIssuance(context.Background(), opts)
 			requireConfirmationError(t, err)
 			if registry.posts != 1 {
@@ -173,6 +192,11 @@ func TestManagedOperationalKeyRotation_ConfirmationRecovery(t *testing.T) {
 			}
 			registry.api = dnsid.RegistryAPIV1
 			opts := ResumeManagedKeyRotationOptions{Rotation: saved, KeyProvider: provider, RegistryClient: registry, Store: store, ApplicationSigning: signing, Publication: publication}
+			_, err = ResumeManagedOperationalKeyRotation(context.Background(), opts)
+			if err == nil || !strings.Contains(err.Error(), "registry target") {
+				t.Fatalf("accepted changed API: %v", err)
+			}
+			registry.api = dnsid.RegistryAPIV2
 			_, err = ResumeManagedOperationalKeyRotation(context.Background(), opts)
 			requireConfirmationError(t, err)
 			if registry.posts != 1 {

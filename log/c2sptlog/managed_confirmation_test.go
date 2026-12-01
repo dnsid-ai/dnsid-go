@@ -7,6 +7,8 @@ import (
 	"encoding/base64"
 	"errors"
 	"math/big"
+	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -72,7 +74,7 @@ func confirmationFixture(t *testing.T) (*ManagedSubmissionConfirmation, []byte, 
 	if err != nil {
 		t.Fatal(err)
 	}
-	client, err := New(lr, WithPolicy(policy), WithSource(source))
+	client, err := New(lr, WithPolicy(policy), WithSource(source), WithTrustedCheckpointStore(NewMemoryTrustedC2spCheckpointStore()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -101,7 +103,18 @@ func TestManagedSubmissionConfirmation_RejectsInvalidProof(t *testing.T) {
 }
 
 func TestManagedSubmissionConfirmation_RequiresExactBytesAndDeadline(t *testing.T) {
-	confirmation, entry, _ := confirmationFixture(t)
+	confirmation, entry, resources := confirmationFixture(t)
+	entriesFetched, checkpointsFetched := 0, 0
+	transport := scanHTTPClient(resources).Transport
+	confirmation.Client.source.(*ScanSource).fetcher = &httpBoundedResourceFetcher{client: &http.Client{Transport: scanRoundTripper(func(req *http.Request) (*http.Response, error) {
+		if strings.Contains(req.URL.Path, "/tile/entries/") {
+			entriesFetched++
+		}
+		if strings.HasSuffix(req.URL.Path, "/checkpoint") {
+			checkpointsFetched++
+		}
+		return transport.RoundTrip(req)
+	})}}
 	prepared, err := confirmation.Client.ParsePreparedEvent(entry)
 	if err != nil {
 		t.Fatal(err)
@@ -126,9 +139,12 @@ func TestManagedSubmissionConfirmation_RequiresExactBytesAndDeadline(t *testing.
 	if bytes.Equal(entry, different) || EventID(original.SignedBytes()) != EventID(prepared.SignedBytes()) {
 		t.Fatal("fixture did not preserve logical identity with different bytes")
 	}
-	confirmation.Timeout = 10 * time.Millisecond
+	confirmation.Timeout = 100 * time.Millisecond
 	if _, err := confirmation.WaitForPreparedEvent(context.Background(), "agent.example.com", different); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("accepted different valid signatures or failed before polling: %v", err)
+	}
+	if entriesFetched != 1 || checkpointsFetched < 2 {
+		t.Fatalf("entry bundles=%d checkpoints=%d", entriesFetched, checkpointsFetched)
 	}
 	confirmation.Timeout = 0
 	if err := validateManagedConfirmation(context.Background(), nil, confirmation, true); err == nil {
@@ -145,7 +161,7 @@ func TestManagedSubmissionConfirmation_PendingTimeoutKeepsPollingState(t *testin
 	confirmation.Registry = confirmationStatus{&dnsid.AgentDetail{Domain: "agent.example.com", PublicationConfig: dnsid.PublicationConfig{LogRef: confirmation.Client.ref.String()}}}
 	confirmation.Client.source = rotationSource{memorySource{}}
 	confirmation.Timeout = 5 * time.Millisecond
-	_, err := submitOrConfirmManagedEvent(context.Background(), nil, confirmation, "agent.example.com", entry, "key", &dnsid.SubmissionResult{State: dnsid.SubmissionStateSubmitting})
+	_, err := submitOrConfirmManagedEvent(context.Background(), nil, confirmation, "agent.example.com", entry, "key", &dnsid.SubmissionResult{State: dnsid.SubmissionStateSubmitting}, func(*dnsid.SubmissionResult) error { return nil })
 	state, transient, retry := managedSubmissionFailure(err)
 	if !errors.Is(err, context.DeadlineExceeded) || state != dnsid.SubmissionStateSubmitting || !transient || retry {
 		t.Fatalf("state=%s transient=%v retry=%v err=%v", state, transient, retry, err)

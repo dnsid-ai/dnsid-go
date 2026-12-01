@@ -175,7 +175,7 @@ func TestAlternateRegistrySDKLifecycle(t *testing.T) {
 	must(t, err)
 	source, err := c2sptlog.NewScanSource(policy, c2sptlog.ScanSourceConfig{Transport: baseTransport})
 	must(t, err)
-	binding, err := c2sptlog.New(registration.PublicationConfig.LogRef, c2sptlog.WithPolicy(policy), c2sptlog.WithSource(source))
+	binding, err := c2sptlog.New(registration.PublicationConfig.LogRef, c2sptlog.WithPolicy(policy), c2sptlog.WithSource(source), c2sptlog.WithTrustedCheckpointStore(c2sptlog.NewMemoryTrustedC2spCheckpointStore()))
 	must(t, err)
 	var entity jwk.Key
 	raw, err := signer.PublicJWK().MarshalJSON()
@@ -225,7 +225,7 @@ func TestAlternateRegistrySDKLifecycle(t *testing.T) {
 	p := registration.PublicationConfig
 	manager, err := dnsid.NewIdentityManager(dnsid.Config{Identity: &dnsid.IdentityConfig{Domain: registration.Domain, GovernanceID: p.GovernanceID, PublishProfile: p.PublishProfile, KeyURL: p.KeyURL, EntityKeyURL: p.EntityKeyURL, LogRef: p.LogRef, StatusURL: p.StatusURL}}, key, dnsid.WithDNSResolver(resolver{dns}), dnsid.WithHTTPSFetcher(fetcher{public}), dnsid.WithLogRegistry(logs))
 	must(t, err)
-	_, err = manager.VerifyLocalPublication(ctx)
+	_, err = manager.AwaitRegistryManagedPublication(ctx, api, &dnsid.WaitForStatusOptions{PollInterval: 5 * time.Millisecond, Timeout: 30 * time.Second})
 	must(t, err)
 	_, err = c2sptlog.CompleteManagedIssuance(ctx, registration.Domain, issuance, activation)
 	must(t, err)

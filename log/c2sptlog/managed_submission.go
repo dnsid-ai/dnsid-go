@@ -6,6 +6,16 @@ import (
 	dnsid "github.com/dnsid-ai/dnsid-go"
 )
 
+func validateManagedTarget(registry dnsid.RegistryPreparedEventClient, saved dnsid.RegistryConfig) error {
+	if err := saved.Validate(); err != nil {
+		return err
+	}
+	if registry == nil || registry.RegistryTarget() != saved {
+		return dnsid.NewValidationError("dnsid: registry target differs from the saved operation", nil)
+	}
+	return nil
+}
+
 // managedSubmissionFailure normalizes registry and unknown transport failures.
 // An unknown error after submission begins is indeterminate and may only be
 // retried with the exact persisted bytes and idempotency key.

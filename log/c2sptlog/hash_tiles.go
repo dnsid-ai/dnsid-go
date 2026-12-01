@@ -14,13 +14,42 @@ import (
 
 // A scan is retained only for the verification invocation that obtained it.
 type scanEvidenceKey struct{}
-type scanEvidence struct{ scan *completeScan }
+type scanEvidence struct {
+	scan         *completeScan
+	source       *ScanSource
+	entryBytes   int64
+	confirmation bool
+}
 
 func withScanEvidence(ctx context.Context) context.Context {
 	if _, ok := ctx.Value(scanEvidenceKey{}).(*scanEvidence); ok {
 		return ctx
 	}
 	return context.WithValue(ctx, scanEvidenceKey{}, &scanEvidence{})
+}
+
+func withConfirmationEvidence(ctx context.Context) context.Context {
+	if evidence, _ := ctx.Value(scanEvidenceKey{}).(*scanEvidence); evidence != nil && evidence.confirmation {
+		return ctx
+	}
+	return context.WithValue(ctx, scanEvidenceKey{}, &scanEvidence{confirmation: true})
+}
+
+// refreshScanEvidence keeps an authenticated scan across confirmation polls,
+// but checks the checkpoint before reusing it for another observation.
+func refreshScanEvidence(ctx context.Context) error {
+	evidence, _ := ctx.Value(scanEvidenceKey{}).(*scanEvidence)
+	if evidence == nil || evidence.scan == nil || evidence.source == nil {
+		return ctx.Err()
+	}
+	checkpoint, err := evidence.source.fetch(ctx, evidence.scan.reference.LogPrefix+"/checkpoint", evidence.source.maxCheckpointBytes)
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(checkpoint, evidence.scan.checkpoint) {
+		evidence.scan = nil
+	}
+	return nil
 }
 
 // Internal capability: custom readers without it retain the legacy exception.

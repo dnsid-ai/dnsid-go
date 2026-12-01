@@ -40,6 +40,28 @@ func WithRegistryAPI(api RegistryAPI) RegistryClientOption {
 // API returns the selected management contract.
 func (c *HTTPRegistryClient) API() RegistryAPI { return c.api }
 
+// RegistryTarget returns the canonical URL and resolved management contract.
+// Credentials are deliberately excluded.
+func (c *HTTPRegistryClient) RegistryTarget() RegistryConfig {
+	return RegistryConfig{RegistryURL: c.baseURL, API: c.api}
+}
+
+// Validate requires an explicit, canonical recovery target. Omitted APIs and
+// URLs are configuration defaults, not durable operation bindings.
+func (target RegistryConfig) Validate() error {
+	if target.RegistryURL == "" || target.API == "" {
+		return NewArgumentError("dnsid: resolved registry URL and API are required", nil)
+	}
+	client, err := NewRegistryClientWithOptions(target.RegistryURL, WithRegistryAPI(target.API))
+	if err != nil {
+		return err
+	}
+	if client.RegistryTarget() != target {
+		return NewArgumentError("dnsid: registry target must use the canonical URL and resolved API", nil)
+	}
+	return nil
+}
+
 // RegistryUnsupportedError reports an operation the selected contract cannot
 // perform safely. The client sends no request.
 type RegistryUnsupportedError struct {

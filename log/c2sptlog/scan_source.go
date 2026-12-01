@@ -243,6 +243,7 @@ func (s *ScanSource) FetchEntriesThrough(ctx context.Context, reference Referenc
 }
 
 type completeScan struct {
+	reference  Reference
 	checkpoint []byte
 	verified   *VerifiedProof
 	entries    [][]byte
@@ -257,6 +258,13 @@ func (s *ScanSource) scan(ctx context.Context, reference Reference) (result *com
 	}
 	if err := reference.Validate(); err != nil {
 		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	evidence, _ := ctx.Value(scanEvidenceKey{}).(*scanEvidence)
+	if evidence != nil && evidence.confirmation && evidence.source == s && evidence.scan != nil && evidence.scan.reference.Scope == reference.Scope && evidence.scan.reference.LogPrefix == reference.LogPrefix {
+		return evidence.scan, nil
 	}
 	defer func() {
 		var classified *dnsid.VerificationError
@@ -296,6 +304,12 @@ func (s *ScanSource) scan(ctx context.Context, reference Reference) (result *com
 			return nil, err
 		}
 		totalEntryBytes += int64(len(bundleBytes))
+		if evidence != nil && evidence.confirmation {
+			evidence.entryBytes += int64(len(bundleBytes))
+			if evidence.entryBytes > s.maxTotalEntryBytes {
+				return nil, fmt.Errorf("dnsid: c2sp-tlog invocation exceeds aggregate entry byte maximum %d", s.maxTotalEntryBytes)
+			}
+		}
 		if totalEntryBytes > s.maxTotalEntryBytes {
 			return nil, fmt.Errorf("dnsid: c2sp-tlog entry bundles exceed configured total byte maximum %d", s.maxTotalEntryBytes)
 		}
@@ -326,9 +340,9 @@ func (s *ScanSource) scan(ctx context.Context, reference Reference) (result *com
 	if !bytes.Equal(root[:], verified.Checkpoint.Hash) {
 		return nil, fmt.Errorf("dnsid: complete c2sp-tlog scan does not match checkpoint root")
 	}
-	result = &completeScan{checkpoint: checkpoint, verified: verified, entries: entries, levels: levels}
-	if evidence, ok := ctx.Value(scanEvidenceKey{}).(*scanEvidence); ok {
-		evidence.scan = result
+	result = &completeScan{reference: reference, checkpoint: checkpoint, verified: verified, entries: entries, levels: levels}
+	if evidence != nil {
+		evidence.scan, evidence.source = result, s
 	}
 	return result, nil
 }

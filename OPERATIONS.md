@@ -72,18 +72,30 @@ confirmation := &c2sptlog.ManagedSubmissionConfirmation{
 }
 ```
 
-The client must be bound to the saved registration's exact `lr`. A timeout or
-context deadline is required. Alternate managed workflows require confirmation
+The client must be bound to the saved registration's exact `lr` and use the
+existing trusted-checkpoint store. Readers from the same verification registry
+share that store; reuse it for publication checks and confirmation. Registry
+status is optional. Its absence, expired credentials, or an outage does not
+prevent independently valid log evidence from proving historical inclusion.
+A timeout or context deadline is required. Alternate managed workflows require confirmation
 before preparing or generating keys. Durable state records this mode; restore
 the confirmation dependency on unresolved resumes.
 
-After `submitting`, the registry owns journal recovery. Resume polls without
-posting again. The management `chain_head` is only a hint: acceptance requires
+The SDK records an unknown attempt before POST, validates the acknowledgment
+hash, and saves acknowledged state before polling. After `submitting`, the
+registry owns journal recovery. Resume polls without posting again, including
+a crash between acknowledgment and the first poll. The management `chain_head` is only a hint: acceptance requires
 verified inclusion and authorized lifecycle history for the exact saved entry
 bytes. An equal logical event ID with different signatures is not acceptance of
 those bytes. If the head advances or the name is reused, confirmation still reads
 the original stream. The alternate can reject an already logged entry's
 resubmission with `wrong_state`; that response alone is not proof of rejection.
+
+Confirmation tries matching receipt/head locators, then the saved stream's
+history or bundle source. Raw scans are bounded fallbacks. Unchanged checkpoints
+reuse the authenticated scan within a polling call, including its aggregate
+entry-byte budget. Polling stops at its deadline or 1,024 attempts; budget
+exhaustion leaves the operation unresolved.
 
 Before acknowledgment, an unknown outcome can require an exact-byte resubmission;
 the SDK first reconciles saved outcomes where available. It never regenerates
@@ -91,6 +103,12 @@ signed bytes. Missing or invalid evidence leaves recovery unresolved and signing
 blocked. Rotation still verifies current publication and persists activation
 before releasing its signing pause. Issuance completion still requires the caller
 to verify public DNS, JWKS, and status first.
+
+Persist the registry target carried by each managed operation. Resume rejects
+changed URL/API bindings, even when the original log reference still matches.
+Injected prepared-event clients must provide `RegistryTarget()`; wrapping a
+client must retain that method. Configure an explicit URL for v2. Only v1 has
+a default loopback URL.
 
 Run `bash scripts/test-server.sh ~/server` for a separate TLS/SQLite/Tessera
 interoperability check against a local server checkout. It uses a temporary Go

@@ -18,6 +18,7 @@ import (
 // are immutable once first persisted and are reused verbatim on every retry.
 // Activated with ApplicationSigningPaused false is the terminal state.
 type ManagedKeyRotationState struct {
+	RegistryTarget           dnsid.RegistryConfig    `json:"registry_target"`
 	Domain                   string                  `json:"domain"`
 	LogReference             string                  `json:"log_reference"`
 	PreviousKid              string                  `json:"previous_kid"`
@@ -174,6 +175,9 @@ func RotateManagedOperationalKey(ctx context.Context, opts ManagedKeyRotationOpt
 	if opts.Client == nil {
 		return nil, dnsid.NewArgumentError("dnsid: c2sp-tlog client is required", nil)
 	}
+	if opts.Confirmation != nil && opts.Confirmation.Client.ref != opts.Client.ref {
+		return nil, dnsid.NewArgumentError("dnsid: confirmation must use the operation log reference", nil)
+	}
 	domain, err := dnsid.NormalizeFQDN(opts.Domain)
 	if err != nil {
 		return nil, err
@@ -230,6 +234,7 @@ func RotateManagedOperationalKey(ctx context.Context, opts ManagedKeyRotationOpt
 	}
 	entryHash := sha256.Sum256(entryBytes)
 	rotation := &ManagedKeyRotationState{
+		RegistryTarget:           opts.RegistryClient.RegistryTarget(),
 		Domain:                   domain,
 		LogReference:             opts.Client.ref.String(),
 		PreviousKid:              previousKid,
@@ -269,6 +274,12 @@ func ResumeManagedOperationalKeyRotation(ctx context.Context, opts ResumeManaged
 	rotation := cloneManagedRotation(opts.Rotation)
 	if rotation == nil || rotation.Domain == "" || rotation.LogReference == "" || len(rotation.EntryBytes) == 0 || validateManagedIdempotencyKey(rotation.IdempotencyKey) != nil || rotation.PreviousKid == "" || rotation.PreviousThumbprint == "" || rotation.NewKid == "" || rotation.NewThumbprint == "" {
 		return nil, dnsid.NewArgumentError("dnsid: complete persisted managed key rotation state is required", nil)
+	}
+	if err := validateManagedTarget(opts.RegistryClient, rotation.RegistryTarget); err != nil {
+		return rotation, err
+	}
+	if opts.Confirmation != nil && (opts.Confirmation.Client == nil || opts.Confirmation.Client.ref.String() != rotation.LogReference) {
+		return rotation, dnsid.NewArgumentError("dnsid: confirmation must use the operation log reference", nil)
 	}
 	if err := validatePersistedManagedRotation(rotation); err != nil {
 		return nil, dnsid.NewValidationError("dnsid: persisted managed key rotation state failed integrity validation", err)
@@ -310,12 +321,21 @@ func ResumeManagedOperationalKeyRotation(ctx context.Context, opts ResumeManaged
 }
 
 func submitManagedRotation(ctx context.Context, provider dnsid.KeyProvider, registry dnsid.RegistryPreparedEventClient, rotation *ManagedKeyRotationState, store ManagedKeyRotationStore, signing ApplicationSigningController, publication LocalPublicationVerifier, confirmation *ManagedSubmissionConfirmation) (*ManagedKeyRotationState, error) {
-	result, err := submitOrConfirmManagedEvent(ctx, registry, confirmation, rotation.Domain, rotation.EntryBytes, rotation.IdempotencyKey, rotation.Submission)
+	record := func(result *dnsid.SubmissionResult) error {
+		next := cloneManagedRotation(rotation)
+		next.Submission = cloneSubmission(result)
+		rotation = next
+		return persistManagedRotation(ctx, store, next)
+	}
+	result, err := submitOrConfirmManagedEvent(ctx, registry, confirmation, rotation.Domain, rotation.EntryBytes, rotation.IdempotencyKey, rotation.Submission, record)
 	if err != nil {
 		state, transient, retry := managedSubmissionFailure(err)
 		next := cloneManagedRotation(rotation)
 		next.ConfirmByPolling = confirmation != nil
-		next.Submission = &dnsid.SubmissionResult{State: state, EntryHash: rotation.EntryHash, ErrorCode: managedSubmissionErrorCode(err)}
+		if next.Submission == nil {
+			next.Submission = &dnsid.SubmissionResult{}
+		}
+		next.Submission.State, next.Submission.EntryHash, next.Submission.ErrorCode = state, rotation.EntryHash, managedSubmissionErrorCode(err)
 		if persistErr := persistManagedRotation(ctx, store, next); persistErr != nil {
 			return rotation, &ManagedKeyRotationSubmissionError{Rotation: cloneManagedRotation(rotation), State: state, TransientFailure: transient, RetrySameBytes: retry, Err: errors.Join(err, persistErr)}
 		}
@@ -392,6 +412,9 @@ func validateManagedIdempotencyKey(key string) error {
 }
 
 func validatePersistedManagedRotation(rotation *ManagedKeyRotationState) error {
+	if err := rotation.RegistryTarget.Validate(); err != nil {
+		return err
+	}
 	domain, err := dnsid.NormalizeFQDN(rotation.Domain)
 	if err != nil {
 		return fmt.Errorf("invalid persisted domain: %w", err)

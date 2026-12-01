@@ -22,9 +22,10 @@ func TestRegistration_SelectorsAndReplay(t *testing.T) {
 		{Domain: "AGENT.example.test."},
 		{RootDomain: "example.test", GovernanceDomain: "example.test", PublicKey: key},
 		{GovernanceDomain: "example.test", PublicKey: key},
-		{Managed: true, Environment: "production", PublicKey: key},
+		{Managed: new(true), Environment: "production", PublicKey: key},
+		{Managed: new(false), Domain: "agent.example.test"},
 		{ZoneID: "zone-1", Environment: "sandbox", PublicKey: key},
-		{Domain: "agent.example.test", Managed: true, PublicKey: key},
+		{Domain: "agent.example.test", Managed: new(true), PublicKey: key},
 	} {
 		t.Run(req.Domain+req.RootDomain+req.ZoneID+req.Environment, func(t *testing.T) {
 			var requests []map[string]any
@@ -58,6 +59,10 @@ func TestRegistration_SelectorsAndReplay(t *testing.T) {
 				if _, ok := requests[0]["environment"]; ok {
 					t.Error("injected environment")
 				}
+			}
+			value, present := requests[0]["managed"]
+			if req.Managed == nil && present || req.Managed != nil && (!present || value != *req.Managed) {
+				t.Fatalf("managed selector presence/value changed: %+v", requests[0])
 			}
 			if req.GovernanceDomain != "" && requests[0]["governance_domain"] != req.GovernanceDomain {
 				t.Error("lost GI selector")

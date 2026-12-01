@@ -259,6 +259,10 @@ func (l *fakeLog) VerifyNonRevocation(context.Context, string, time.Time) (dnsid
 	return dnsidlog.LoggedStateEvidence{LogReference: testLR, LoggedState: dnsidlog.AgentStateActive, FreshnessTime: time.Now()}, nil
 }
 
+func (*fakeRegistry) RegistryTarget() dnsid.RegistryConfig {
+	return dnsid.RegistryConfig{RegistryURL: "https://registry.example", API: dnsid.RegistryAPIV1}
+}
+
 type fakeRegistry struct {
 	f                 *fixture
 	logClient         *c2sptlog.Client

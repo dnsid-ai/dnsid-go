@@ -20,7 +20,10 @@ cannot clear other nonzero base values; edit the merged value to clear them.
 
 Registry configuration accepts `{"registry":{"registryUrl":"https://registry.example","api":"v2"}}`.
 The environment equivalent is `DNSID_REGISTRY_API=v2` alongside
-`DNSID_REGISTRY_URL`; omit it or use `v1` for the original contract.
+`DNSID_REGISTRY_URL`; omit the API or use `v1` for the original contract.
+V2 requires an explicit URL. Only v1 can use the default loopback URL.
+Construction resolves an omitted API to `v1`; loaders preserve omission.
+Changing only the URL in a merge does not reset an inherited API.
 `RegistryClientFromEnvironment` applies explicit options after environment
 selection. File configuration remains parsed data: pass
 `dnsid.WithRegistryAPI(loaded.Registry.API)` when constructing its client.

@@ -75,7 +75,7 @@ func TestRegistryAPIV2_UnsupportedCallsDoNotSendRequests(t *testing.T) {
 		}
 	}
 	for _, req := range []*CreateAgentRequest{
-		{GovernanceDomain: "example.test"}, {RootDomain: "example.test"}, {ZoneID: "zone"}, {Tier: "live"}, {Environment: "production"}, {Metadata: map[string]any{"x": true}},
+		{GovernanceDomain: "example.test"}, {RootDomain: "example.test"}, {ZoneID: "zone"}, {Tier: "live"}, {Environment: "production"}, {Metadata: map[string]any{"x": true}}, {Managed: new(false)},
 	} {
 		req.PublicKey = map[string]string{"kty": "OKP"}
 		var unsupported *RegistryUnsupportedError

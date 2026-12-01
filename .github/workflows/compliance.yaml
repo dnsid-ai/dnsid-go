@@ -7,7 +7,7 @@ jobs:
   compliance:
     # The private compliance harness is not available to fork pull requests.
     if: github.event.pull_request.head.repo.full_name == github.repository
-    uses: dnsid-ai/dnsid-sdk-compliance/.github/workflows/sdk-compliance.yaml@939d24133ea020497957f0f550e895fe8d90f4e2 # main, 2026-11-04
+    uses: dnsid-ai/dnsid-sdk-compliance/.github/workflows/sdk-compliance.yaml@8be448136194a1b689e6a733f73f5023e7fed7c5 # inherited organization security policy (#66)
     with:
       sdk: go
       ref: ${{ github.event.pull_request.head.sha }}

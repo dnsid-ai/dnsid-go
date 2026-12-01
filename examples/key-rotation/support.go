@@ -25,8 +25,6 @@ type demo struct {
 	provider     *dnsid.LocalKeyProvider
 	manager      *dnsid.IdentityManager
 	registry     *dnsid.HTTPRegistryClient
-	registryURL  string
-	registryAPI  dnsid.RegistryAPI
 	confirmation *c2sptlog.ManagedSubmissionConfirmation
 	profile      *jose.Profile
 	publication  *dnsid.VerifiedDomain
@@ -34,10 +32,8 @@ type demo struct {
 }
 
 type journal struct {
-	KeyPath     string                            `json:"key_path"`
-	State       *c2sptlog.ManagedKeyRotationState `json:"state"`
-	RegistryURL string                            `json:"registry_url,omitempty"`
-	RegistryAPI dnsid.RegistryAPI                 `json:"registry_api,omitempty"`
+	KeyPath string                            `json:"key_path"`
+	State   *c2sptlog.ManagedKeyRotationState `json:"state"`
 }
 
 func openDemo(ctx context.Context) (*demo, error) {
@@ -98,47 +94,40 @@ func openDemo(ctx context.Context) (*demo, error) {
 		return nil, fmt.Errorf("saved identity binding changed")
 	}
 	d.logReference = identity.LogRef
-	d.registryURL = strings.TrimRight(loaded.Registry.RegistryURL, "/")
-	if d.registryURL == "" {
-		d.registryURL = dnsid.DefaultRegistryURL
+	d.registry, err = config.RegistryClientFromEnvironment(nil)
+	if err != nil {
+		return nil, err
 	}
-	d.registryAPI = loaded.Registry.API
-	if d.registryAPI == "" {
-		d.registryAPI = dnsid.RegistryAPIV1
-	}
-	if saved.RegistryAPI == "" {
-		saved.RegistryAPI = dnsid.RegistryAPIV1
-	}
-	if d.rotation != nil && (saved.RegistryAPI != d.registryAPI || (saved.RegistryURL != "" && saved.RegistryURL != d.registryURL)) {
+	target := d.registry.RegistryTarget()
+	if d.rotation != nil && d.rotation.RegistryTarget != target {
 		return nil, fmt.Errorf("saved registry contract or URL changed")
 	}
 	// Terminal recovery must not run network-backed configuration discovery.
 	if d.rotation != nil && d.rotation.Activated {
 		d.manager, err = dnsid.NewIdentityManager(loaded.Dnsid, d.provider)
 	} else {
-		d.manager, err = config.Construct(ctx, loaded, config.Dependencies{KeyProvider: d.provider})
-	}
-	if err != nil {
-		return nil, err
-	}
-	d.registry, err = config.RegistryClientFromEnvironment(nil)
-	if err != nil {
-		return nil, err
-	}
-	if d.registryAPI == dnsid.RegistryAPIV2 && (d.rotation == nil || !d.rotation.Activated) {
-		logs, err := config.LogRegistryFromTrust(ctx, loaded.LogTrust, loaded.Dnsid.Transport)
+		logs, logErr := config.LogRegistryFromTrust(ctx, loaded.LogTrust, loaded.Dnsid.Transport)
+		if logErr != nil {
+			return nil, logErr
+		}
+		d.manager, err = config.Construct(ctx, loaded, config.Dependencies{KeyProvider: d.provider, LogRegistry: logs})
 		if err != nil {
 			return nil, err
 		}
-		reader, err := logs.NewReader(d.logReference)
-		if err != nil {
-			return nil, err
+		if target.API == dnsid.RegistryAPIV2 {
+			reader, readErr := logs.NewReader(d.logReference)
+			if readErr != nil {
+				return nil, readErr
+			}
+			client, ok := reader.(*c2sptlog.Client)
+			if !ok {
+				return nil, fmt.Errorf("proof-backed c2sp-tlog client is required")
+			}
+			d.confirmation = &c2sptlog.ManagedSubmissionConfirmation{Client: client, Registry: d.registry, Timeout: time.Minute}
 		}
-		client, ok := reader.(*c2sptlog.Client)
-		if !ok {
-			return nil, fmt.Errorf("proof-backed c2sp-tlog client is required")
-		}
-		d.confirmation = &c2sptlog.ManagedSubmissionConfirmation{Client: client, Registry: d.registry, Timeout: time.Minute}
+	}
+	if err != nil {
+		return nil, err
 	}
 	// shortcut: one process owns this store; add locking and request draining before sharing it.
 	d.paused = d.rotation != nil
@@ -147,7 +136,7 @@ func openDemo(ctx context.Context) (*demo, error) {
 }
 
 func (d *demo) PersistManagedKeyRotation(_ context.Context, state *c2sptlog.ManagedKeyRotationState) error {
-	if err := save(filepath.Join(d.directory, "rotation.json"), journal{KeyPath: d.keyPath, State: state, RegistryURL: d.registryURL, RegistryAPI: d.registryAPI}); err != nil {
+	if err := save(filepath.Join(d.directory, "rotation.json"), journal{KeyPath: d.keyPath, State: state}); err != nil {
 		return err
 	}
 	d.rotation = state

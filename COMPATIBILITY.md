@@ -70,11 +70,32 @@ failed attempts from `RegistrationError` with the same request and key; a failur
 does not establish that no agent exists. Publication configuration is not trust
 policy. Managed Live remains the separate HTTP 202 operation.
 
+### Optional managed registration selector
+
+`AgentRegistrationInput.Managed` and `CreateAgentRequest.Managed` are now
+`*bool`. Leave them nil to omit the selector, or use `new(true)` or `new(false)`
+to select an explicit value. Existing boolean assignments and reads need updating.
+V2 rejects explicit false before sending a request; omission still selects
+registry-managed publication. V1 retains its existing selector behavior.
+
+### Managed recovery records and injected clients
+
+Prepared-event clients, including Foundry dependencies, must implement
+`RegistryTarget() dnsid.RegistryConfig` with a canonical URL and resolved
+`v1` or `v2` API. Wrappers embedding `RegistryPreparedEventClient` forward it
+automatically. An optional `API()` method no longer selects workflow behavior.
+
+Managed issuance and rotation records now contain `registry_target`; Foundry
+recovery documents require `registryApi: "v1"`. Resume rejects missing or changed
+targets before requests. Old records require an explicit operator recovery
+decision; the SDK does not fill bindings from current environment settings.
+
 ### Alternate registry management
 
 Existing callers retain the original `/api/v1` contract. Select
 `WithRegistryAPI(RegistryAPIV2)` or `DNSID_REGISTRY_API=v2` for the alternate
-server's `/v2` contract. This selection is not protocol negotiation.
+server's `/v2` contract. An explicit base URL is required for v2; only v1
+can use the loopback default. This selection is not protocol negotiation.
 
 All registry clients now reject redirects, including original `/api/v1` clients
 and clients supplied through `WithRegistryHTTPClient`. Configure the final base

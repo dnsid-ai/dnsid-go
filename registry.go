@@ -20,13 +20,14 @@ import (
 	"unicode/utf8"
 
 	"github.com/dnsid-ai/dnsid-go/internal/netguard"
+	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
 	"github.com/lestrrat-go/jwx/v3/jwk"
 )
 
 // RegistryConfig contains DNSid registry control-plane settings.
 type RegistryConfig struct {
-	RegistryURL string
-	API         RegistryAPI
+	RegistryURL string      `json:"registry_url"`
+	API         RegistryAPI `json:"registry_api"`
 }
 
 // Registry workflow statuses reported by the registry API, alongside the
@@ -65,8 +66,8 @@ type PreparedRegistryEvent struct {
 type SubmissionState string
 
 // SubmissionState values. SubmissionStateAccepted and SubmissionStateRejected
-// are terminal; SubmissionStateIndeterminate means the outcome is unknown and
-// the same bytes should be resubmitted with the same idempotency key.
+// are terminal; SubmissionStateIndeterminate means the outcome is unknown.
+// Reconcile before retrying only the same bytes under the selected contract.
 const (
 	SubmissionStatePending       SubmissionState = "pending"
 	SubmissionStatePrepared      SubmissionState = "prepared"
@@ -98,7 +99,8 @@ type AgentRegistrationInput struct {
 	Metadata         map[string]any `json:"metadata,omitempty"`
 	PublicKeyJWK     any            `json:"public_key,omitempty"`
 	Environment      string         `json:"environment,omitempty"`
-	Managed          bool           `json:"managed,omitempty"`
+	// Managed distinguishes omission from an explicit publication selector.
+	Managed *bool `json:"managed,omitempty"`
 }
 
 // PublicationAuthority identifies who controls the accountable-entity key and
@@ -151,8 +153,9 @@ type CreateAgentRequest struct {
 	PublicKey        any            `json:"public_key,omitempty"`
 	Metadata         map[string]any `json:"metadata,omitempty"`
 	// Optional fields
-	Environment     string `json:"environment,omitempty"`
-	Managed         bool   `json:"managed,omitempty"`
+	Environment string `json:"environment,omitempty"`
+	// Managed is nil when omitted. V2 rejects an explicit false selector.
+	Managed         *bool  `json:"managed,omitempty"`
 	ZoneID          string `json:"zone_id,omitempty"`
 	CapabilitiesURL string `json:"capabilities_url,omitempty"`
 }
@@ -482,8 +485,11 @@ type RegistryClientControlledPublisher interface {
 }
 
 // RegistryPreparedEventClient is the capability required for prepared C2SP
-// transparency-log preparation and submission transport.
+// transparency-log preparation and submission transport. Implementations and
+// wrappers must retain the resolved, non-secret management target.
 type RegistryPreparedEventClient interface {
+	// RegistryTarget identifies the resolved target, including through wrappers.
+	RegistryTarget() RegistryConfig
 	PrepareIssuance(ctx context.Context, fqdn, idempotencyKey string) (*PreparedRegistryEvent, error)
 	PrepareKeyRotation(ctx context.Context, fqdn string, req *KeyRotationPreparationRequest, idempotencyKey string) (*PreparedRegistryEvent, error)
 	SubmitPreparedEvent(ctx context.Context, fqdn string, entryBytes []byte, idempotencyKey string) (*SubmissionResult, error)
@@ -620,7 +626,20 @@ func NewRegistryClient(baseURL string, transportConfig ...TransportConfig) (*HTT
 // NewRegistryClientWithOptions creates an HTTP registry client with functional
 // options. URL rules follow NewRegistryClient.
 func NewRegistryClientWithOptions(baseURL string, opts ...RegistryClientOption) (*HTTPRegistryClient, error) {
+	c := &HTTPRegistryClient{}
+	for _, opt := range opts {
+		opt(c)
+	}
+	if err := c.api.Validate(); err != nil {
+		return nil, err
+	}
+	if c.api == "" {
+		c.api = RegistryAPIV1
+	}
 	if baseURL == "" {
+		if c.api == RegistryAPIV2 {
+			return nil, NewArgumentError("dnsid: v2 requires an explicit registry URL", nil)
+		}
 		baseURL = DefaultRegistryURL
 	}
 	resolved := strings.TrimRight(baseURL, "/")
@@ -628,16 +647,10 @@ func NewRegistryClientWithOptions(baseURL string, opts ...RegistryClientOption) 
 	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Hostname() == "" {
 		return nil, NewArgumentError(fmt.Sprintf("dnsid: registryUrl must be an HTTPS URL, or HTTP on loopback (got %q)", resolved), nil)
 	}
-	if u.User != nil {
-		return nil, NewArgumentError("dnsid: registryUrl must not include userinfo", nil)
+	if u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || strings.Contains(resolved, "#") {
+		return nil, NewArgumentError("dnsid: registryUrl must not include userinfo, query, or fragment", nil)
 	}
-	c := &HTTPRegistryClient{baseURL: u.String()}
-	for _, opt := range opts {
-		opt(c)
-	}
-	if err := c.api.Validate(); err != nil {
-		return nil, err
-	}
+	c.baseURL = u.String()
 	if c.client == nil {
 		if u.Scheme == "http" && isLoopbackHost(u.Hostname()) {
 			// The SSRF-safe default transport refuses loopback; the operator
@@ -731,6 +744,9 @@ func (c *HTTPRegistryClient) createAgent(ctx context.Context, req *CreateAgentRe
 		if req.GovernanceDomain != "" || req.RootDomain != "" || req.ZoneID != "" || req.Tier != "" || req.Environment != "" || len(req.Metadata) != 0 {
 			return nil, c.unsupported("registration selectors and metadata")
 		}
+		if req.Managed != nil && !*req.Managed {
+			return nil, c.unsupported("client-controlled publication")
+		}
 		if req.PublicKey == nil {
 			return nil, NewArgumentError("dnsid: v2 registration requires an operational public key", nil)
 		}
@@ -776,7 +792,7 @@ func (c *HTTPRegistryClient) createAgent(ctx context.Context, req *CreateAgentRe
 			return nil, err
 		}
 	}
-	if req.PublicKey == nil && (normalized.Domain == "" || normalized.Managed || normalized.ZoneID != "") {
+	if req.PublicKey == nil && (normalized.Domain == "" || normalized.Managed != nil && *normalized.Managed || normalized.ZoneID != "") {
 		return nil, NewArgumentError("dnsid: assigned or managed identity requires a public key", nil)
 	}
 	if idempotencyKey != "" {
@@ -1322,11 +1338,11 @@ func (c *HTTPRegistryClient) PrepareKeyRotation(ctx context.Context, fqdn string
 }
 
 // SubmitPreparedEvent submits the exact signed entry bytes of a prepared
-// event (1 to 65535 bytes) for transparency-log inclusion. On an accepted
-// result it verifies that the registry's reported entry hash matches the
-// SHA-256 of the submitted bytes and returns a *ValidationError on mismatch.
-// Retry with the same bytes and idempotency key when the registry reports a
-// retryable state (see RegistryAPIError.RetrySameEntry).
+// event (1 to 65535 bytes) for transparency-log inclusion. Accepted results and
+// v2 journal acknowledgments must report the SHA-256 of those exact bytes.
+// A mismatch returns a *ValidationError. Acknowledged v2 submissions require
+// proof-backed observation, not another POST. Other unknown outcomes must be
+// reconciled before an exact-byte retry (see RegistryAPIError.RetrySameEntry).
 func (c *HTTPRegistryClient) SubmitPreparedEvent(ctx context.Context, fqdn string, entryBytes []byte, idempotencyKey string) (*SubmissionResult, error) {
 	if len(entryBytes) == 0 || len(entryBytes) > 65535 {
 		return nil, NewArgumentError("dnsid: prepared event must be between 1 and 65535 bytes", nil)
@@ -1350,7 +1366,7 @@ func (c *HTTPRegistryClient) SubmitPreparedEvent(ctx context.Context, fqdn strin
 	default:
 		return nil, NewValidationError(fmt.Sprintf("dnsid: registry returned unknown submission state %q", result.State), nil)
 	}
-	if result.State == SubmissionStateAccepted {
+	if result.State == SubmissionStateAccepted || c.api == RegistryAPIV2 && result.State == SubmissionStateSubmitting {
 		sum := sha256.Sum256(entryBytes)
 		expectedHash := hex.EncodeToString(sum[:])
 		if result.EntryHash != expectedHash {
@@ -1500,6 +1516,7 @@ func isTerminalRegistryStatus(status string) bool {
 // RegistryAPIError represents a registry transport failure or non-2xx API
 // response. The registry error schema uses fields "error" and "message".
 type RegistryAPIError struct {
+	API        RegistryAPI `json:"-"`
 	StatusCode int
 	Code       string `json:"error,omitempty"`
 	Message    string `json:"message,omitempty"`
@@ -1564,6 +1581,9 @@ func (e *RegistryAPIError) SubmissionState() SubmissionState {
 	if e.Cause != nil {
 		return SubmissionStateIndeterminate
 	}
+	if e.API == RegistryAPIV2 && (e.Code == "wrong_state" || e.Code == "WRONG_STATE") {
+		return SubmissionStateSubmitting
+	}
 	switch e.Code {
 	case "TLOG_SUBMISSION_INDETERMINATE":
 		return SubmissionStateIndeterminate
@@ -1582,7 +1602,7 @@ func (e *RegistryAPIError) SubmissionState() SubmissionState {
 // Prepared-event callers must additionally honor RetrySameEntry so a retry
 // never regenerates signed bytes.
 func (e *RegistryAPIError) Transient() bool {
-	return e != nil && e.RetrySameEntry()
+	return e != nil && (e.RetrySameEntry() || e.SubmissionState() == SubmissionStateSubmitting)
 }
 
 func registryJSON[T any](c *HTTPRegistryClient, ctx context.Context, method, path string, in any, headers ...map[string]string) (*T, error) {
@@ -1664,17 +1684,17 @@ func (c *HTTPRegistryClient) doRequest(ctx context.Context, method, path string,
 		if errors.Is(err, syscall.ECONNREFUSED) && isLoopbackHost(req.URL.Hostname()) {
 			err = fmt.Errorf("no registry at %s; run `dnsid local up` or set DNSID_REGISTRY_URL: %w", req.URL.Host, err)
 		}
-		return nil, nil, 0, &RegistryAPIError{Cause: err}
+		return nil, nil, 0, &RegistryAPIError{API: c.api, Cause: err}
 	}
 	defer resp.Body.Close()
 	response, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
-		return nil, nil, resp.StatusCode, &RegistryAPIError{StatusCode: resp.StatusCode, Cause: err}
+		return nil, nil, resp.StatusCode, &RegistryAPIError{API: c.api, StatusCode: resp.StatusCode, Cause: err}
 	}
 	if resp.StatusCode >= 200 && resp.StatusCode <= 299 {
 		return response, resp.Header, resp.StatusCode, nil
 	}
-	apiErr := &RegistryAPIError{StatusCode: resp.StatusCode}
+	apiErr := &RegistryAPIError{API: c.api, StatusCode: resp.StatusCode}
 	var errorResponse struct {
 		Error   string `json:"error"`
 		Message string `json:"message"`
@@ -1804,6 +1824,39 @@ func (e *RegistryWorkflowError) Unwrap() error {
 	return e.Cause
 }
 
+func (m *IdentityManager) verifyPublicationKey(ctx context.Context, verified *VerifiedDomain) error {
+	expected, err := (&JWK{key: m.keys.JWK()}).Thumbprint()
+	if err != nil {
+		return err
+	}
+	key, err := verified.KeySet().CurrentOperationalSigningKey(verified.Record().Version)
+	if err != nil {
+		return err
+	}
+	current, err := key.Thumbprint()
+	if err != nil || current == expected {
+		return err
+	}
+	reader := verified.LogReader()
+	if reader == nil {
+		return NewValidationError("dnsid: publication has no verified key successor", nil)
+	}
+	events, err := reader.RebuildHistory(ctx, verified.Domain())
+	if err != nil {
+		return err
+	}
+	snapshot, err := dnsidlog.NewDomainLog(verified.Domain(), events).SnapshotAt(time.Now())
+	if err != nil || snapshot.HistoricalState != dnsidlog.AgentStateActive || snapshot.ActiveKeyThumbprint != current {
+		return NewValidationError("dnsid: publication key does not match verified lifecycle history", err)
+	}
+	for _, event := range snapshot.Events {
+		if event.Type == dnsidlog.LogEventIssuance && event.InitialOperationalThumbprint == expected || event.Type == dnsidlog.LogEventKeyRotation && event.NewOperationalThumbprint == expected {
+			return nil
+		}
+	}
+	return NewValidationError("dnsid: published key is not the expected key or its verified successor", nil)
+}
+
 func registryWorkflowStatus(registration *AgentRegistration) string {
 	if registration == nil {
 		return ""
@@ -1832,6 +1885,12 @@ func (m *IdentityManager) AwaitRegistryManagedPublication(ctx context.Context, c
 		defer cancel()
 	}
 
+	profile := m.identity.PublishProfile
+	if profile == "" {
+		profile = DefaultPublishProfile
+	}
+	expected := PublicationConfig{PublishProfile: profile, GovernanceID: m.identity.GovernanceID, EntityKeyURL: m.identity.EntityKeyURL, KeyURL: m.identity.KeyURL, LogRef: m.identity.LogRef, StatusURL: m.identity.StatusURL, CapabilitiesURL: m.identity.CapabilitiesURL, MaxKeyAge: string(m.identity.MaxKeyAge)}
+	var original *AgentRegistration
 	var registration *AgentRegistration
 	for {
 		var err error
@@ -1852,10 +1911,22 @@ func (m *IdentityManager) AwaitRegistryManagedPublication(ctx context.Context, c
 		switch strings.ToUpper(status) {
 		case RegistryStatusRejected, RegistryStatusCancelled, RegistryStatusError, RegistryStatusFailed, string(AgentStateRetired), string(AgentStateRevoked):
 			return nil, &RegistryWorkflowError{Registration: registration}
-		case RegistryStatusReady:
-			if registration.DNSPublished {
-				goto published
-			}
+		}
+		target := RegistryConfig{RegistryURL: registration.RegistryURL, API: registration.RegistryAPI}
+		if err := target.Validate(); err != nil {
+			return nil, err
+		}
+		if registration.ID == "" || registration.PublicationConfig != expected {
+			return nil, NewValidationError("dnsid: publication detail does not match the original identity configuration", nil)
+		}
+		if original == nil {
+			snapshot := *registration
+			original = &snapshot
+		} else if registration.ID != original.ID || registration.RegistryURL != original.RegistryURL || registration.RegistryAPI != original.RegistryAPI {
+			return nil, NewValidationError("dnsid: registration instance or management target changed during publication", nil)
+		}
+		if strings.EqualFold(status, RegistryStatusReady) && registration.DNSPublished {
+			goto published
 		}
 		select {
 		case <-ctx.Done():
@@ -1883,6 +1954,12 @@ published:
 	}
 	if record.Version != expectedProfile {
 		return nil, NewValidationError(fmt.Sprintf("dnsid: registry published unexpected DNSid version %q, want %q", record.Version, expectedProfile), nil)
+	}
+	if record.GovernanceID != expected.GovernanceID || record.EntityKeyURI != expected.EntityKeyURL || record.KeyURI != expected.KeyURL || record.LogRef != expected.LogRef || record.StatusURI != expected.StatusURL || record.Capabilities != expected.CapabilitiesURL || record.KeyAge != expected.MaxKeyAge {
+		return nil, NewValidationError("dnsid: published DNSid record does not match the saved publication configuration", nil)
+	}
+	if err := m.verifyPublicationKey(ctx, verified); err != nil {
+		return nil, err
 	}
 	return &PublishedRecord{
 		Domain:            verified.Domain(),

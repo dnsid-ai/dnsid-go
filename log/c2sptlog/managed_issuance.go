@@ -17,6 +17,7 @@ import (
 // ISSUANCE. Once EntryBytes is set it is immutable and every retry reuses it
 // with IdempotencyKey.
 type ManagedIssuanceState struct {
+	RegistryTarget        dnsid.RegistryConfig    `json:"registry_target"`
 	Domain                string                  `json:"domain"`
 	GovernanceID          string                  `json:"governance_id"`
 	LogReference          string                  `json:"log_reference"`
@@ -148,6 +149,9 @@ func BeginManagedIssuance(ctx context.Context, opts ManagedIssuanceOptions) (*Ma
 	if err != nil {
 		return nil, err
 	}
+	if opts.Confirmation != nil && opts.Confirmation.Client.ref != opts.Client.ref {
+		return nil, dnsid.NewArgumentError("dnsid: confirmation must use the operation log reference", nil)
+	}
 	governanceID, err := dnsid.NormalizeDNSName(opts.GovernanceID)
 	if err != nil {
 		return nil, dnsid.NewArgumentError("dnsid: managed issuance governance ID is invalid", err)
@@ -167,7 +171,8 @@ func BeginManagedIssuance(ctx context.Context, opts ManagedIssuanceOptions) (*Ma
 		return nil, dnsid.NewValidationError("dnsid: managed issuance requires distinct entity and operational keys", nil)
 	}
 	issuance := &ManagedIssuanceState{
-		Domain: domain, GovernanceID: governanceID, LogReference: opts.Client.ref.String(),
+		RegistryTarget: opts.RegistryClient.RegistryTarget(),
+		Domain:         domain, GovernanceID: governanceID, LogReference: opts.Client.ref.String(),
 		EntityThumbprint: entityThumb, OperationalKid: operationalKid, OperationalThumbprint: operationalThumb,
 		IdempotencyKey: opts.IdempotencyKey, ActivationBlocked: true, ConfirmByPolling: opts.Confirmation != nil,
 	}
@@ -201,6 +206,12 @@ func ResumeManagedIssuance(ctx context.Context, opts ResumeManagedIssuanceOption
 	}
 	if issuance == nil {
 		return nil, dnsid.NewValidationError("dnsid: no durable managed issuance exists for domain", nil)
+	}
+	if err := validateManagedTarget(opts.RegistryClient, issuance.RegistryTarget); err != nil {
+		return issuance, err
+	}
+	if opts.Confirmation != nil && (opts.Confirmation.Client == nil || opts.Confirmation.Client.ref != opts.Client.ref) {
+		return issuance, dnsid.NewArgumentError("dnsid: confirmation must use the operation log reference", nil)
 	}
 	if err := validatePersistedManagedIssuance(ctx, opts.Client, issuance, opts.EntityPublicKey, opts.KeyProvider); err != nil {
 		return issuance, dnsid.NewValidationError("dnsid: persisted managed issuance state failed integrity validation", err)
@@ -321,12 +332,21 @@ func prepareAndSubmitManagedIssuance(ctx context.Context, client *Client, entity
 }
 
 func submitManagedIssuance(ctx context.Context, registry dnsid.RegistryPreparedEventClient, issuance *ManagedIssuanceState, store ManagedIssuanceStore, confirmation *ManagedSubmissionConfirmation) (*ManagedIssuanceState, error) {
-	result, err := submitOrConfirmManagedEvent(ctx, registry, confirmation, issuance.Domain, issuance.EntryBytes, issuance.IdempotencyKey, issuance.Submission)
+	record := func(result *dnsid.SubmissionResult) error {
+		next := cloneManagedIssuance(issuance)
+		next.Submission = cloneSubmission(result)
+		issuance = next
+		return persistManagedIssuance(ctx, store, next)
+	}
+	result, err := submitOrConfirmManagedEvent(ctx, registry, confirmation, issuance.Domain, issuance.EntryBytes, issuance.IdempotencyKey, issuance.Submission, record)
 	if err != nil {
 		state, transient, retry := managedSubmissionFailure(err)
 		next := cloneManagedIssuance(issuance)
 		next.ConfirmByPolling = confirmation != nil
-		next.Submission = &dnsid.SubmissionResult{State: state, EntryHash: issuance.EntryHash, ErrorCode: managedSubmissionErrorCode(err)}
+		if next.Submission == nil {
+			next.Submission = &dnsid.SubmissionResult{}
+		}
+		next.Submission.State, next.Submission.EntryHash, next.Submission.ErrorCode = state, issuance.EntryHash, managedSubmissionErrorCode(err)
 		next.LastErrorCode = next.Submission.ErrorCode
 		next.TerminalFailure = state == dnsid.SubmissionStateRejected
 		if persistErr := persistManagedIssuance(ctx, store, next); persistErr != nil {
@@ -398,6 +418,11 @@ func validateManagedPreparedIssuance(prepared *PreparedEvent, issuance *ManagedI
 }
 
 func validatePersistedManagedIssuance(ctx context.Context, client *Client, issuance *ManagedIssuanceState, entityKey jwk.Key, provider dnsid.KeyProvider) error {
+	if issuance != nil {
+		if err := issuance.RegistryTarget.Validate(); err != nil {
+			return err
+		}
+	}
 	if issuance == nil || issuance.Domain == "" || issuance.GovernanceID == "" || issuance.LogReference == "" || issuance.IdempotencyKey == "" || issuance.EntityThumbprint == "" || issuance.OperationalKid == "" || issuance.OperationalThumbprint == "" {
 		return fmt.Errorf("complete persisted managed issuance state is required")
 	}
@@ -495,6 +520,9 @@ func validateManagedIssuanceSubmission(issuance *ManagedIssuanceState, result *d
 }
 
 func validateManagedIssuanceCompletionState(issuance *ManagedIssuanceState) error {
+	if err := issuance.RegistryTarget.Validate(); err != nil {
+		return err
+	}
 	if len(issuance.EntryBytes) == 0 || issuance.EntryHash == "" {
 		return errors.New("accepted issuance is missing exact entry bytes or hash")
 	}

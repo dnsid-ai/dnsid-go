@@ -106,7 +106,7 @@ func New(loaded config.Loaded, deps Dependencies) (*Client, error)
 New validates configuration without discovery, provisioning, or registration. LoadDeploymentFile and Merge can supply file and code configuration explicitly.
 
 <a name="Client.Create"></a>
-### func \(\*Client\) [Create](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/foundry.go#L232>)
+### func \(\*Client\) [Create](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/foundry.go#L234>)
 
 ```go
 func (c *Client) Create(ctx context.Context, name string) (identity *FoundryIdentity, err error)
@@ -115,7 +115,7 @@ func (c *Client) Create(ctx context.Context, name string) (identity *FoundryIden
 Create stops after the identity ID and domain are saved; it does not wait for public ACTIVE.
 
 <a name="CreationInput"></a>
-## type [CreationInput](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/document.go#L56-L63>)
+## type [CreationInput](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/document.go#L57-L64>)
 
 CreationInput freezes the complete non\-secret Live wire request.
 
@@ -259,7 +259,7 @@ func (s *FileFoundryStore) Lock(ctx context.Context, key OperationKey) (FoundryL
 Lock waits for the cross\-process lock until ctx expires. OS locks are also exclusive between independently opened file descriptors in the same process.
 
 <a name="FoundryIdentity"></a>
-## type [FoundryIdentity](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/foundry.go#L177-L188>)
+## type [FoundryIdentity](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/foundry.go#L179-L190>)
 
 FoundryIdentity is a durable identity handle. Observation accessors are safe during Sign and Active. Domain never changes after Create returns the handle.
 
@@ -270,7 +270,7 @@ type FoundryIdentity struct {
 ```
 
 <a name="Create"></a>
-### func [Create](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/foundry.go#L158>)
+### func [Create](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/foundry.go#L160>)
 
 ```go
 func Create(ctx context.Context, name string) (*FoundryIdentity, error)
@@ -279,7 +279,7 @@ func Create(ctx context.Context, name string) (*FoundryIdentity, error)
 Create loads environment configuration and the separate DNSID\_API\_KEY secret. Applications with file configuration or injected dependencies use New\(...\).Create.
 
 <a name="FoundryIdentity.Active"></a>
-### func \(\*FoundryIdentity\) [Active](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/foundry.go#L639>)
+### func \(\*FoundryIdentity\) [Active](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/foundry.go#L641>)
 
 ```go
 func (i *FoundryIdentity) Active(ctx context.Context) (identity *FoundryIdentity, err error)
@@ -288,7 +288,7 @@ func (i *FoundryIdentity) Active(ctx context.Context) (identity *FoundryIdentity
 Active completes durable setup and makes a new, isolated public observation on every call. Cancellation preserves progress and does not cancel the identity.
 
 <a name="FoundryIdentity.Domain"></a>
-### func \(\*FoundryIdentity\) [Domain](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/foundry.go#L191>)
+### func \(\*FoundryIdentity\) [Domain](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/foundry.go#L193>)
 
 ```go
 func (i *FoundryIdentity) Domain() string
@@ -297,7 +297,7 @@ func (i *FoundryIdentity) Domain() string
 Domain returns the immutable registry\-assigned domain.
 
 <a name="FoundryIdentity.IdentityManager"></a>
-### func \(\*FoundryIdentity\) [IdentityManager](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/foundry.go#L210>)
+### func \(\*FoundryIdentity\) [IdentityManager](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/foundry.go#L212>)
 
 ```go
 func (i *FoundryIdentity) IdentityManager() (*dnsid.IdentityManager, error)
@@ -306,7 +306,7 @@ func (i *FoundryIdentity) IdentityManager() (*dnsid.IdentityManager, error)
 IdentityManager returns the manager sharing this handle's signing controller. It returns SigningPaused until the publication configuration is saved. All subsequent successful calls return the same instance.
 
 <a name="FoundryIdentity.RegistryStatus"></a>
-### func \(\*FoundryIdentity\) [RegistryStatus](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/foundry.go#L201>)
+### func \(\*FoundryIdentity\) [RegistryStatus](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/foundry.go#L203>)
 
 ```go
 func (i *FoundryIdentity) RegistryStatus() string
@@ -315,7 +315,7 @@ func (i *FoundryIdentity) RegistryStatus() string
 RegistryStatus returns the last control\-plane observation, not protocol state.
 
 <a name="FoundryIdentity.Sign"></a>
-### func \(\*FoundryIdentity\) [Sign](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/foundry.go#L223>)
+### func \(\*FoundryIdentity\) [Sign](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/foundry.go#L225>)
 
 ```go
 func (i *FoundryIdentity) Sign(data []byte) ([]byte, error)
@@ -324,7 +324,7 @@ func (i *FoundryIdentity) Sign(data []byte) ([]byte, error)
 Sign signs raw bytes without adding a JOSE or other application format.
 
 <a name="FoundryIdentity.State"></a>
-### func \(\*FoundryIdentity\) [State](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/foundry.go#L194>)
+### func \(\*FoundryIdentity\) [State](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/foundry.go#L196>)
 
 ```go
 func (i *FoundryIdentity) State() dnsid.AgentState
@@ -357,7 +357,7 @@ type FoundryStore interface {
 ```
 
 <a name="IssuanceState"></a>
-## type [IssuanceState](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/document.go#L76-L82>)
+## type [IssuanceState](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/document.go#L77-L83>)
 
 IssuanceState retains local coordinator state separately from a verified accepted entry recovered from another replica. Its receipt never acknowledges the local entry bytes.
 
@@ -381,7 +381,7 @@ type OperationKey struct{ RegistryURL, OrganizationID, Name string }
 ```
 
 <a name="ProofState"></a>
-## type [ProofState](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/document.go#L66-L71>)
+## type [ProofState](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/document.go#L67-L72>)
 
 ProofState retains the exact server challenge and completed request.
 
@@ -395,7 +395,7 @@ type ProofState struct {
 ```
 
 <a name="RecoveryDocument"></a>
-## type [RecoveryDocument](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/document.go#L27-L53>)
+## type [RecoveryDocument](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/document.go#L27-L54>)
 
 RecoveryDocument is the non\-secret, portable recovery state for an exact name. Use ParseRecoveryDocument and Export to validate imported and exported state.
 
@@ -404,6 +404,7 @@ type RecoveryDocument struct {
     SchemaVersion     int                      `json:"schemaVersion"`
     Phase             string                   `json:"phase"`
     RegistryURL       string                   `json:"registryUrl"`
+    RegistryAPI       dnsid.RegistryAPI        `json:"registryApi"`
     OrganizationID    string                   `json:"organizationId"`
     Name              string                   `json:"name"`
     GovernanceID      string                   `json:"governanceId"`
@@ -430,7 +431,7 @@ type RecoveryDocument struct {
 ```
 
 <a name="ParseRecoveryDocument"></a>
-### func [ParseRecoveryDocument](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/document.go#L86>)
+### func [ParseRecoveryDocument](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/document.go#L87>)
 
 ```go
 func ParseRecoveryDocument(data []byte) (*RecoveryDocument, error)
@@ -439,7 +440,7 @@ func ParseRecoveryDocument(data []byte) (*RecoveryDocument, error)
 ParseRecoveryDocument rejects corrupt, duplicate, invalid\-Unicode, and unsupported recovery documents. Unknown members are retained on export.
 
 <a name="RecoveryDocument.Export"></a>
-### func \(\*RecoveryDocument\) [Export](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/document.go#L155>)
+### func \(\*RecoveryDocument\) [Export](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/document.go#L156>)
 
 ```go
 func (d *RecoveryDocument) Export() ([]byte, error)

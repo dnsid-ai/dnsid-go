@@ -45,10 +45,10 @@ the rotation and recovery calls stay in the main file.
    key's authorization and the new key's proof of possession.
 3. Before submission, the complete signed bytes and idempotency key are saved
    durably, then application signing is paused.
-4. The original registry publishes **only the new key** before appending the
-   event; continuity verification fails closed until append completes. The
-   alternate journals first and publishes the new key when its logged rotation
-   is finished.
+4. The registry converges publication and log inclusion in its server-defined
+   order. The alternate journals first and publishes the new key when its logged
+   rotation is finished. A publication-first coordinator can expose a temporary
+   continuity gap that verification rejects.
 5. After acceptance, the SDK verifies fresh TXT/JWKS and log continuity for its
    own identity before local activation. Counterparty acceptance policy does not
    apply to this check. Activation is saved before signing resumes.
@@ -59,6 +59,7 @@ Expected state output:
 
 ```text
 saved: prepared, activated=false, paused=true
+saved: indeterminate, activated=false, paused=true
 saved: accepted, activated=false, paused=true
 saved: accepted, activated=true, paused=true
 saved: accepted, activated=true, paused=false
@@ -66,8 +67,9 @@ rotation verified: <old kid> -> <new kid>
 ```
 
 Each run makes one rotation or recovery attempt. With `DNSID_REGISTRY_API=v2`,
-the example configures proof-backed polling with a one-minute timeout and the
-independently configured log policy. The original contract retains exact-byte
+the example requires an explicit registry URL and configures proof-backed polling
+with a one-minute timeout. Publication verification and confirmation use the same
+independently configured log registry and trusted-checkpoint store. The original contract retains exact-byte
 resubmission recovery.
 If the result is pending or a network/reconciliation error stops the example,
 rerun the **same command**. Recovery retries the saved operation, not a new rotation.
