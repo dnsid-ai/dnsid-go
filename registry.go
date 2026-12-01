@@ -645,12 +645,6 @@ func NewRegistryClientWithOptions(baseURL string, opts ...RegistryClientOption) 
 			c.client = &http.Client{
 				Transport: netguard.LoopbackOnlyTransport(),
 				Timeout:   defaultHTTPClientTimeout,
-				CheckRedirect: func(req *http.Request, _ []*http.Request) error {
-					if !isLoopbackHost(req.URL.Hostname()) {
-						return fmt.Errorf("dnsid: refusing redirect off loopback to %s", req.URL.Host)
-					}
-					return nil
-				},
 			}
 		} else if c.client, err = CreateDnsidHTTPClient(TransportConfig{}); err != nil {
 			return nil, err

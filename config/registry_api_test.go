@@ -32,18 +32,29 @@ func TestRegistryAPI_Configuration(t *testing.T) {
 	}
 }
 
-func TestRegistryAPI_ExplicitOptionOverridesEnvironment(t *testing.T) {
-	path := ""
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { path = r.URL.Path; w.Write([]byte(`{"agents":[]}`)) }))
-	defer srv.Close()
-	c, err := RegistryClientFromEnvironment(mapEnv(map[string]string{"DNSID_REGISTRY_URL": srv.URL, "DNSID_REGISTRY_API": "v2"}), dnsid.WithRegistryAPI(dnsid.RegistryAPIV1))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := c.ListAgents(context.Background(), nil); err != nil {
-		t.Fatal(err)
-	}
-	if path != "/api/v1/agent" {
-		t.Fatalf("path=%s", path)
+func TestRegistryAPI_EnvironmentReachesClient(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		opts []dnsid.RegistryClientOption
+		path string
+	}{
+		{"environment", nil, "/v2/agent"},
+		{"explicit override", []dnsid.RegistryClientOption{dnsid.WithRegistryAPI(dnsid.RegistryAPIV1)}, "/api/v1/agent"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			path := ""
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { path = r.URL.Path; w.Write([]byte(`{"agents":[]}`)) }))
+			defer srv.Close()
+			c, err := RegistryClientFromEnvironment(mapEnv(map[string]string{"DNSID_REGISTRY_URL": srv.URL, "DNSID_REGISTRY_API": "v2"}), test.opts...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := c.ListAgents(context.Background(), nil); err != nil {
+				t.Fatal(err)
+			}
+			if path != test.path {
+				t.Fatalf("path=%s, want %s", path, test.path)
+			}
+		})
 	}
 }

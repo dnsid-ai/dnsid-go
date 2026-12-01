@@ -181,7 +181,12 @@ func TestScanSourceNonRevocationReturnsCheckpointBoundEvidence(t *testing.T) {
 
 func scanFixture(t *testing.T, entries [][]byte) (Policy, map[string][]byte) {
 	t.Helper()
-	skey, vkey, err := note.GenerateKey(rand.Reader, "dnsid-ledger:8080/log")
+	return scanFixtureForOrigin(t, entries, "dnsid-ledger:8080/log")
+}
+
+func scanFixtureForOrigin(t *testing.T, entries [][]byte, origin string) (Policy, map[string][]byte) {
+	t.Helper()
+	skey, vkey, err := note.GenerateKey(rand.Reader, origin)
 	if err != nil {
 		t.Fatalf("GenerateKey: %v", err)
 	}
@@ -193,7 +198,7 @@ func scanFixture(t *testing.T, entries [][]byte) (Policy, map[string][]byte) {
 	if err != nil {
 		t.Fatalf("NewVerifier: %v", err)
 	}
-	checkpoint := formatlog.Checkpoint{Origin: "dnsid-ledger:8080/log", Size: uint64(len(entries)), Hash: merkleRoot(entries)}
+	checkpoint := formatlog.Checkpoint{Origin: origin, Size: uint64(len(entries)), Hash: merkleRoot(entries)}
 	signed, err := note.Sign(&note.Note{Text: string(checkpoint.Marshal())}, signer)
 	if err != nil {
 		t.Fatalf("Sign checkpoint: %v", err)
@@ -207,10 +212,14 @@ func scanFixture(t *testing.T, entries [][]byte) (Policy, map[string][]byte) {
 		tile = append(tile, leaf[:]...)
 	}
 	width := len(entries)
+	prefix := ""
+	if _, path, ok := strings.Cut(origin, "/"); ok {
+		prefix = "/" + path
+	}
 	return Policy{LogVerifier: verifier}, map[string][]byte{
-		"/log/checkpoint":                        signed,
-		"/log/tile/entries/000.p/" + itoa(width): bundle,
-		"/log/tile/0/000.p/" + itoa(width):       tile,
+		prefix + "/checkpoint":                        signed,
+		prefix + "/tile/entries/000.p/" + itoa(width): bundle,
+		prefix + "/tile/0/000.p/" + itoa(width):       tile,
 	}
 }
 

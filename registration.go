@@ -55,7 +55,7 @@ func (c *HTTPRegistryClient) RegisterAgent(ctx context.Context, input *AgentRegi
 		return nil, NewArgumentError("dnsid: registration input is required", nil)
 	}
 	u, _ := url.Parse(c.baseURL)
-	if c.token == "" && !(c.api == RegistryAPIV2 && u != nil && isLoopbackHost(u.Hostname())) {
+	if c.token == "" && (c.api != RegistryAPIV2 || u == nil || !isLoopbackHost(u.Hostname())) {
 		return nil, NewArgumentError("dnsid: registration requires an organization credential", nil)
 	}
 	req := &CreateAgentRequest{Domain: input.Domain, GovernanceDomain: input.GovernanceDomain, RootDomain: input.RootDomain, Name: input.Name, Metadata: input.Metadata, PublicKey: input.PublicKeyJWK, Environment: input.Environment, Managed: input.Managed, ZoneID: input.ZoneID, Tier: input.Tier, CapabilitiesURL: input.CapabilitiesURL}

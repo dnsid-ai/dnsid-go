@@ -76,6 +76,11 @@ Existing callers retain the original `/api/v1` contract. Select
 `WithRegistryAPI(RegistryAPIV2)` or `DNSID_REGISTRY_API=v2` for the alternate
 server's `/v2` contract. This selection is not protocol negotiation.
 
+All registry clients now reject redirects, including original `/api/v1` clients
+and clients supplied through `WithRegistryHTTPClient`. Configure the final base
+URL directly; previous loopback redirect allowances and custom redirect policies
+no longer apply to registry management calls.
+
 Alternate creation has no keyed replay and rejects ignored selectors/metadata.
 Its FQDN IDs are reusable, so revoke, retire, cancel, and unregister fail locally
 until the server provides atomic instance protection. Foundry/Live/proof and

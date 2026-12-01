@@ -143,6 +143,7 @@ func TestManagedSubmissionConfirmation_RequiresExactBytesAndDeadline(t *testing.
 func TestManagedSubmissionConfirmation_PendingTimeoutKeepsPollingState(t *testing.T) {
 	confirmation, entry, _ := confirmationFixture(t)
 	confirmation.Registry = confirmationStatus{&dnsid.AgentDetail{Domain: "agent.example.com", PublicationConfig: dnsid.PublicationConfig{LogRef: confirmation.Client.ref.String()}}}
+	confirmation.Client.source = rotationSource{memorySource{}}
 	confirmation.Timeout = 5 * time.Millisecond
 	_, err := submitOrConfirmManagedEvent(context.Background(), nil, confirmation, "agent.example.com", entry, "key", &dnsid.SubmissionResult{State: dnsid.SubmissionStateSubmitting})
 	state, transient, retry := managedSubmissionFailure(err)

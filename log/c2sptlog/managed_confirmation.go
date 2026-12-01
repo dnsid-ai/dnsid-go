@@ -90,7 +90,7 @@ func (c *ManagedSubmissionConfirmation) find(ctx context.Context, domain string,
 	}
 	detail, statusErr := c.Registry.GetAgentStatus(ctx, domain)
 	var apiErr *dnsid.RegistryAPIError
-	if statusErr != nil && !(errors.As(statusErr, &apiErr) && apiErr.StatusCode == http.StatusNotFound) {
+	if statusErr != nil && (!errors.As(statusErr, &apiErr) || apiErr.StatusCode != http.StatusNotFound) {
 		return nil, statusErr
 	}
 	if statusErr == nil && detail == nil {
@@ -101,9 +101,6 @@ func (c *ManagedSubmissionConfirmation) find(ctx context.Context, domain string,
 	}
 	// The head is only a hint. Scan the saved stream even if the name now
 	// identifies a replacement or the head has moved beyond this entry.
-	if detail != nil && detail.ChainHead == nil && detail.PublicationConfig.LogRef == c.Client.ref.String() {
-		return nil, nil
-	}
 	ctx = withScanEvidence(ctx)
 	entries, err := c.Client.source.RebuildHistory(ctx, c.Client.ref, domain)
 	if err != nil {
