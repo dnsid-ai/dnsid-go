@@ -1,7 +1,7 @@
 # Registry API validation
 
-The v2 adapter targets Open DNSid Server contract **0.3.0**, the version in
-`/openapi.json`'s `info.version`. Validation used server `main` at `7984177`
+The v2 adapter targets Open DNSid Server contract **0.4.0**, the version in
+`/openapi.json`'s `info.version`. Validation used server PR #251 (contract 0.4.0, on `main` at `7984177`)
 and SDK design branch `feat/v2-api` at `151c823`. The server changes
 `info.version` with every contract change from 0.3.0 on.
 
@@ -18,7 +18,7 @@ The interoperability script uses a temporary module with local replacements.
 It builds the server binary, starts it with a temporary SQLite store and Tessera
 log behind a local TLS proxy, and exercises registration, issuance, key rotation,
 revocation, retirement, cancellation, and assigned-name creation through the SDK.
-It checks contract 0.3.0 and verifies the process's rotation entry through the log
+It checks contract 0.4.0 and verifies the process's rotation entry through the log
 binding.
 
 A second fixture runs the server's real HTTP handlers, SQLite store, signer,

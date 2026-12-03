@@ -87,7 +87,7 @@ v2: it is v1 and resumes with the supplied v1 client.
 
 Existing callers retain the original `/api/v1` contract. Select
 `WithRegistryAPI(RegistryAPIV2)` or `DNSID_REGISTRY_API=v2` for the alternate
-server's `/v2` contract, version `0.3.0` (`info.version` in its OpenAPI document).
+server's `/v2` contract, version `0.4.0` (`info.version` in its OpenAPI document).
 The server changes `info.version` with every contract change from 0.3.0 on.
 An explicit base URL is required for v2; only v1
 can use the loopback default. This selection is not protocol negotiation.

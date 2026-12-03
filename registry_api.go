@@ -10,7 +10,7 @@ const (
 	// RegistryAPIV1 selects the original /api/v1 management contract.
 	RegistryAPIV1 RegistryAPI = "v1"
 	// RegistryAPIV2 selects github.com/dnsid-ai/server's /v2 management contract.
-	// It implements contract 0.3.0 and has no keyed creation replay.
+	// It implements contract 0.4.0 and has no keyed creation replay.
 	RegistryAPIV2 RegistryAPI = "v2"
 )
 

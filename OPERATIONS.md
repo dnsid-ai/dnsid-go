@@ -11,7 +11,7 @@ This guide documents the production behavior of `github.com/dnsid-ai/dnsid-go` a
 ## Registry contracts and recovery
 
 The Identity Digital API uses `/api/v1` by default. Select the
-[open DNSid Server](https://github.com/dnsid-ai/server) contract `0.3.0`
+[open DNSid Server](https://github.com/dnsid-ai/server) contract `0.4.0`
 with an explicit URL. The server changes `info.version` with every contract
 change from 0.3.0 on:
 
