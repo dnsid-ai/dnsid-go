@@ -78,7 +78,7 @@ func TestServerProcessSDKLifecycle(t *testing.T) {
 	}
 	must(t, json.NewDecoder(response.Body).Decode(&contract))
 	response.Body.Close()
-	if contract.Info.Version != "0.4.0" {
+	if contract.Info.Version != "0.3.0" {
 		t.Fatalf("contract=%s", contract.Info.Version)
 	}
 	api, err := dnsid.NewRegistryClientWithOptions(proxy.URL, dnsid.WithRegistryAPI(dnsid.RegistryAPIV2), dnsid.WithRegistryHTTPClient(httpClient))
