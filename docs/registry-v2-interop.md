@@ -1,8 +1,8 @@
 # Registry API validation
 
 The v2 adapter targets Open DNSid Server contract **0.3.0**, the version in
-`/openapi.json`'s `info.version`. Validation used server `main` at `e40d406`
-and SDK design branch `feat/v2-api` at `4c31ba2`. The server changes
+`/openapi.json`'s `info.version`. Validation used server `main` at `7984177`
+and SDK design branch `feat/v2-api` at `151c823`. The server changes
 `info.version` with every contract change from 0.3.0 on.
 
 Run:
@@ -25,7 +25,7 @@ A second fixture runs the server's real HTTP handlers, SQLite store, signer,
 DNS provider, journal, and Tessera log. It checks managed issuance and publication,
 a lost rotation response, durable resume without another POST, exact-byte
 recovery after a later entry and after name reuse, old-ID lifecycle refusal,
-cancellation without protocol status, and bearer authentication. Public DNS delegation and production certificates are not tested.
+cancellation that deletes the registration, and bearer authentication. Public DNS delegation and production certificates are not tested.
 The local fixtures explicitly select their own log trust and transports.
 
 ## Contract choices
@@ -33,9 +33,9 @@ The local fixtures explicitly select their own log trust and transports.
 - A saved record without an API is v1. This applies to registrations, managed
   operations, and Foundry recovery documents. A managed record without a target
   resumes with the supplied v1 client, as the design specifies.
-- V2 cancellation reports registry state `REVOKED` with no reason. The SDK keeps
-  that registry state and omits `ProtocolStatus`, as the design requires. It
-  retains the separate cancellation flag for submission reconciliation.
+- A v2 cancel deletes the registration (server #250). A retried cancel of the
+  saved stream answers 404, which the SDK treats as done. A submission whose
+  status read is 404 is rejected with code `cancelled`.
 - Existing Go revocation reason constants retain their v1 values. The v2 adapter
   maps them to `cessationOfOperation`, `keyCompromise`, and `policyViolation` on
   the wire. The new `RegistryRevocationReasonSuperseded` is v2-only.

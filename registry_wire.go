@@ -120,7 +120,6 @@ type v2Agent struct {
 	Name       string                 `json:"display_name"`
 	StreamID   string                 `json:"stream_id"`
 	State      string                 `json:"state"`
-	Cancelled  bool                   `json:"cancelled"`
 	Transition time.Time              `json:"last_transition_at"`
 	Reason     string                 `json:"revocation_reason"`
 	Record     v2Record               `json:"record"`
@@ -159,14 +158,12 @@ func (registryV2) detail(b []byte) (*AgentDetail, error) {
 		return nil, NewValidationError("dnsid: v2 response has no fqdn or stream_id", nil)
 	}
 	p := a.Record
-	d := &AgentDetail{ID: a.StreamID, Domain: a.FQDN, DomainDisplay: a.Display, Name: a.Name, Status: a.State, ServerStatus: a.State, Managed: "dnsid", DNSPublished: a.DNS == "published", StatusURL: p.SU, ChainHead: a.Head, PendingEntries: a.Pending, Cancelled: a.Cancelled, Raw: append(json.RawMessage(nil), b...), PublicationConfig: PublicationConfig{PublishProfile: p.V, GovernanceID: p.GI, KeyURL: p.KU, EntityKeyURL: p.EK, LogRef: p.LR, StatusURL: p.SU, CapabilitiesURL: p.CU}}
-	if !a.Cancelled {
-		status := &AgentStatus{State: AgentState(a.State), LastTransitionAt: a.Transition, RevocationReason: a.Reason}
-		if err := status.Validate(); err != nil {
-			return d, err
-		}
-		d.ProtocolStatus = status
+	d := &AgentDetail{ID: a.StreamID, Domain: a.FQDN, DomainDisplay: a.Display, Name: a.Name, Status: a.State, ServerStatus: a.State, Managed: "dnsid", DNSPublished: a.DNS == "published", StatusURL: p.SU, ChainHead: a.Head, PendingEntries: a.Pending, Raw: append(json.RawMessage(nil), b...), PublicationConfig: PublicationConfig{PublishProfile: p.V, GovernanceID: p.GI, KeyURL: p.KU, EntityKeyURL: p.EK, LogRef: p.LR, StatusURL: p.SU, CapabilitiesURL: p.CU}}
+	status := &AgentStatus{State: AgentState(a.State), LastTransitionAt: a.Transition, RevocationReason: a.Reason}
+	if err := status.Validate(); err != nil {
+		return d, err
 	}
+	d.ProtocolStatus = status
 	return d, nil
 }
 func (registryV2) preparation(kind string) string { return "/prepare/" + kind }
@@ -231,11 +228,6 @@ func (registryV2) observe(d *AgentDetail, savedRef string, seq uint64, hash stri
 	if d == nil || d.PublicationConfig.LogRef != savedRef {
 		return r
 	}
-	if d.Cancelled {
-		r.State = SubmissionStateRejected
-		r.ErrorCode = "cancelled"
-		return r
-	}
 	for _, p := range d.PendingEntries {
 		if p.EntryHash == hash {
 			r.State = SubmissionStateSubmitting
@@ -272,6 +264,11 @@ func (c *HTTPRegistryClient) submitV2(ctx context.Context, fqdn string, entry []
 	}
 	a := registryV2{}
 	d, err := c.GetAgentStatus(ctx, fqdn)
+	var apiErr *RegistryAPIError
+	if errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusNotFound {
+		// Only a registration with nothing submitted is deleted, by a cancel.
+		return &SubmissionResult{State: SubmissionStateRejected, EntryHash: hash, ErrorCode: "cancelled"}, nil
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -282,7 +279,6 @@ func (c *HTTPRegistryClient) submitV2(ctx context.Context, fqdn string, entry []
 		if err == nil {
 			return a.submission(response, status, hash)
 		}
-		var apiErr *RegistryAPIError
 		if !errors.As(err, &apiErr) || apiErr.StatusCode != http.StatusUnprocessableEntity {
 			return a.submissionError(err, hash)
 		}

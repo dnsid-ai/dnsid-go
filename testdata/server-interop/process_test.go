@@ -151,7 +151,13 @@ func TestServerProcessSDKLifecycle(t *testing.T) {
 	must(t, err)
 	_, err = api.CancelAgent(ctx, cancelled.Domain, cancelled.ID)
 	must(t, err)
-	for _, item := range []struct{ domain, state string }{{registration.Domain, "REVOKED"}, {retiring.Domain, "RETIRED"}, {cancelled.Domain, "REVOKED"}} {
+	// A cancel deletes the registration, and a retry is done.
+	_, err = api.CancelAgent(ctx, cancelled.Domain, cancelled.ID)
+	must(t, err)
+	if _, err = api.GetAgentStatus(ctx, cancelled.Domain); err == nil {
+		t.Fatal("cancelled registration is still readable")
+	}
+	for _, item := range []struct{ domain, state string }{{registration.Domain, "REVOKED"}, {retiring.Domain, "RETIRED"}} {
 		_, err = api.WaitForStatus(ctx, item.domain, []string{item.state}, &dnsid.WaitForStatusOptions{PollInterval: 10 * time.Millisecond, Timeout: 10 * time.Second})
 		must(t, err)
 	}

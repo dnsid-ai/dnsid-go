@@ -336,10 +336,11 @@ func TestAlternateRegistrySDKLifecycle(t *testing.T) {
 	}
 	_, err = api.CancelAgent(ctx, replacement.Domain, replacement.ID)
 	must(t, err)
+	// The cancel deleted the replacement, so the name answers the earlier registration.
 	status, err := api.GetRegistration(ctx, replacement.Domain)
 	must(t, err)
-	if status.RegistryStatus != string(dnsid.AgentStateRevoked) || status.ProtocolStatus != nil {
-		t.Fatalf("cancelled=%+v", status)
+	if status.ID != registration.ID || status.ProtocolStatus == nil || status.ProtocolStatus.RevocationReason == "" {
+		t.Fatalf("after cancel=%+v", status)
 	}
 	// A second issued identity exercises retirement through the SDK.
 	retireKey := dnsid.GenerateEd25519KeyProvider()

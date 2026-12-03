@@ -47,7 +47,8 @@ Save each registration's immutable ID, publication configuration, registry URL,
 and registry API. For v2, the ID is `stream_id`, not the reusable FQDN.
 Pass this saved ID to revoke and retire requests and to
 `CancelAgent(ctx, domain, registration.ID)`. The v1 cancel call without an ID
-remains valid. V2 maps the existing revocation reasons to specification codes;
+remains valid. A v2 cancel deletes a registration whose ISSUANCE was never
+submitted; a retried cancel is done. Revoke before submission is refused. V2 maps the existing revocation reasons to specification codes;
 `RegistryRevocationReasonSuperseded` is v2-only.
 
 Creation is not automatically retried. `RegistrationError` retains the exact

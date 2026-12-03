@@ -267,7 +267,6 @@ type AgentDetail struct {
 	ChainRecordStatus       string                 `json:"chain_record_status,omitempty"`
 	ChainHead               *RegistryChainHead     `json:"chain_head,omitempty"`
 	PendingEntries          []RegistryPendingEntry `json:"pending_entries,omitempty"`
-	Cancelled               bool                   `json:"cancelled,omitempty"`
 	Raw                     json.RawMessage        `json:"-"`
 	TransactionID           string                 `json:"transaction_id,omitempty"`
 	RevocationReason        string                 `json:"revocation_reason,omitempty"`
@@ -1169,6 +1168,10 @@ func (c *HTTPRegistryClient) lifecycle(ctx context.Context, fqdn, action, id str
 	data, err := registryJSON[json.RawMessage](c, ctx, http.MethodPost, "/agent/"+url.PathEscape(fqdn)+"/"+action+query, body)
 	if err != nil {
 		var apiErr *RegistryAPIError
+		// A cancel deletes the registration, so a retried cancel of the saved stream is 404.
+		if c.api == RegistryAPIV2 && action == "cancel" && errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusNotFound {
+			return &LifecycleResponse{ID: id}, nil
+		}
 		if c.api == RegistryAPIV2 && errors.As(err, &apiErr) && apiErr.Code == "wrong_state" {
 			current, readErr := c.GetRegistration(ctx, fqdn)
 			if readErr != nil {
