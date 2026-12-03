@@ -156,6 +156,7 @@ type preloadedHistory struct {
 	expires time.Time
 	now     func() time.Time
 	scan    *completeScan
+	bundle  *StreamBundleSource // complete evidence VerifyNonRevocation may reuse while fresh
 }
 
 func (h *preloadedHistory) checkExpiry() error {
@@ -713,6 +714,11 @@ func (c *Client) VerifyNonRevocation(ctx context.Context, domain string, at time
 		return dnsidlog.LoggedStateEvidence{}, dnsid.NewVerificationError(dnsid.VerificationCodeInvalidEvidence, false, "dnsid: c2sp-tlog non-revocation requires a positive maximum checkpoint age", nil)
 	}
 	ctx = withScanEvidence(ctx)
+	// Reuse the bundle verified for binding while MaxCheckpointAge still accepts it; a second fetch adds no freshness guarantee.
+	if h := c.preloaded; h != nil && h.domain == domain && h.bundle != nil && h.checkExpiry() == nil &&
+		c.policy.now().Sub(h.bundle.checkpointFreshness) < c.policy.MaxCheckpointAge {
+		complete = h.bundle
+	}
 	completeHistory, err := complete.RebuildCompleteHistory(ctx, c.ref, domain)
 	if err != nil {
 		var verificationErr *dnsid.VerificationError
@@ -969,7 +975,7 @@ func (c *Client) PreloadHistory(ctx context.Context, domain string) (dnsidlog.Lo
 		if s == nil {
 			return nil, dnsid.NewArgumentError("dnsid: c2sp-tlog source is required", nil)
 		}
-		history.expires, history.now = s.expires, s.now
+		history.expires, history.now, history.bundle = s.expires, s.now, s
 	case *ScanSource:
 	default:
 		return c, nil
