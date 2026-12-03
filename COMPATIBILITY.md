@@ -84,10 +84,10 @@ cancel to `CancelAgent(ctx, fqdn, agentID ...string)`. Existing v1 calls without
 an ID still work; v2 requires the saved stream ID.
 
 Managed issuance and rotation records now contain `registry_target`; Foundry
-recovery documents save `registryApi: "v1"`. Recovery requires the saved URL and
-an explicit `v1` or `v2` API. Resume rejects missing or changed bindings before
-requests; it does not infer them from the current client. Older records require
-an explicit operator recovery decision.
+recovery documents save `registryApi: "v1"`. A missing saved API means v1;
+v2 records always save it explicitly. Resume rejects a missing saved URL or a
+changed URL/API before requests. It does not fill a missing URL from the current
+client; those records require an explicit operator recovery decision.
 
 ### Alternate registry management
 

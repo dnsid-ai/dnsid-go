@@ -220,6 +220,9 @@ func (d *RecoveryDocument) validate() error {
 	if err := ValidateName(d.Name); err != nil {
 		return err
 	}
+	if d.RegistryAPI == "" {
+		d.RegistryAPI = dnsid.RegistryAPIV1
+	}
 	if d.RegistryAPI != dnsid.RegistryAPIV1 {
 		return fmt.Errorf("foundry: recovery requires the v1 management contract")
 	}
@@ -371,6 +374,9 @@ func (d *RecoveryDocument) validate() error {
 	}
 	if d.Issuance != nil && d.Issuance.Operation != nil {
 		op := d.Issuance.Operation
+		if op.RegistryTarget.API == "" {
+			op.RegistryTarget.API = dnsid.RegistryAPIV1
+		}
 		if op.RegistryTarget != (dnsid.RegistryConfig{RegistryURL: d.RegistryURL, API: d.RegistryAPI}) {
 			return fmt.Errorf("foundry: issuance management target conflicts with recovery context")
 		}

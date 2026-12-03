@@ -50,11 +50,14 @@ func (c *HTTPRegistryClient) RegistryTarget() RegistryConfig {
 	return RegistryConfig{RegistryURL: c.baseURL, API: api}
 }
 
-// Validate requires a canonical registry URL and an explicit resolved API.
+// Validate requires a canonical registry URL. A missing saved API means v1.
 // Plaintext authorization remains the responsibility of the actual client.
 func (target RegistryConfig) Validate() error {
-	if target.RegistryURL == "" || target.API == "" {
-		return NewArgumentError("dnsid: resolved registry URL and API are required", nil)
+	if target.RegistryURL == "" {
+		return NewArgumentError("dnsid: saved registry URL is required", nil)
+	}
+	if target.API == "" {
+		target.API = RegistryAPIV1
 	}
 	client, err := NewRegistryClientWithOptions(target.RegistryURL, WithRegistryAPI(target.API), WithInsecureHTTP())
 	if err != nil {

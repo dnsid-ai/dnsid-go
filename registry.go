@@ -1957,6 +1957,11 @@ func (m *IdentityManager) AwaitRegistryManagedPublication(ctx context.Context, c
 		case RegistryStatusRejected, RegistryStatusCancelled, RegistryStatusError, RegistryStatusFailed, string(AgentStateRetired), string(AgentStateRevoked):
 			return nil, &RegistryWorkflowError{Registration: registration}
 		}
+		if registration.RegistryAPI == "" {
+			copy := *registration
+			copy.RegistryAPI = RegistryAPIV1
+			registration = &copy
+		}
 		target := RegistryConfig{RegistryURL: registration.RegistryURL, API: registration.RegistryAPI}
 		if err := target.Validate(); err != nil {
 			return nil, err

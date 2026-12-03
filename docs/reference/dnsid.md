@@ -965,7 +965,7 @@ type RegistryConfig struct {
 func (target RegistryConfig) Validate() error
 ```
 
-Validate requires a canonical registry URL and an explicit resolved API. Plaintext authorization remains the responsibility of the actual client.
+Validate requires a canonical registry URL. A missing saved API means v1. Plaintext authorization remains the responsibility of the actual client.
 
 <a name="RegistryPendingEntry"></a>
 ## type [SDKConformanceMetadata](<https://github.com/dnsid-ai/dnsid-go/blob/main/conformance.go#L7-L13>)

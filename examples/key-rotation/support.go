@@ -60,6 +60,9 @@ func openDemo(ctx context.Context) (*demo, error) {
 			return nil, fmt.Errorf("invalid saved provider reference")
 		}
 		d.rotation = saved.State
+		if d.rotation.RegistryTarget.API == "" {
+			d.rotation.RegistryTarget.API = dnsid.RegistryAPIV1
+		}
 	} else if !os.IsNotExist(err) {
 		return nil, err
 	}

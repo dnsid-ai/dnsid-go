@@ -10,6 +10,9 @@ func validateManagedTarget(registry dnsid.RegistryPreparedEventClient, saved dns
 	if registry == nil {
 		return dnsid.NewArgumentError("dnsid: registry client is required", nil)
 	}
+	if saved.API == "" {
+		saved.API = dnsid.RegistryAPIV1
+	}
 	if err := saved.Validate(); err != nil {
 		return err
 	}

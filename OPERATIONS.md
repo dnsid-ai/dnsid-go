@@ -60,9 +60,10 @@ the registration and compare the saved ID before deciding what to do.
 ### Submission recovery
 
 Managed issuance and rotation save exact completed bytes and the registry target
-before POST. Resume rejects missing bindings or a different URL or API before a
-request. It does not infer missing bindings from the current client. Injected
-clients and wrappers must retain `RegistryTarget()` and forward
+before POST. A missing saved API means v1; v2 records always save it explicitly.
+Resume rejects a missing saved URL or a different URL/API before a request. It
+does not fill a missing URL from the current client. Injected clients and
+wrappers must retain `RegistryTarget()` and forward
 the `SubmissionSearch` argument of `SubmitPreparedEvent`.
 
 V2 maps a matching-hash 200 `logged` answer to `accepted`, and a matching-hash
