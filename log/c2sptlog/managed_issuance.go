@@ -14,8 +14,8 @@ import (
 )
 
 // ManagedIssuanceState is the durable recovery record for one registry-managed
-// ISSUANCE. Once EntryBytes is set it is immutable and every retry reuses it
-// with IdempotencyKey.
+// ISSUANCE. Once EntryBytes is set it is immutable. Recovery retains those
+// bytes and IdempotencyKey; only v1 sends the key as transport metadata.
 type ManagedIssuanceState struct {
 	RegistryTarget        dnsid.RegistryConfig    `json:"registry_target"`
 	Domain                string                  `json:"domain"`
@@ -125,8 +125,9 @@ func (e *ManagedIssuanceOperationError) Unwrap() error {
 // Transient reports whether retrying the operation may succeed.
 func (e *ManagedIssuanceOperationError) Transient() bool { return e != nil && e.TransientFailure }
 
-// ShouldRetrySameBytes reports whether recovery must resubmit the exact
-// persisted bytes with the same idempotency key.
+// ShouldRetrySameBytes reports whether recovery must reuse the exact persisted
+// bytes and operation key through the selected registry adapter. V1 resends the
+// same idempotency key; v2 reconciles registration status before any resend.
 func (e *ManagedIssuanceOperationError) ShouldRetrySameBytes() bool {
 	return e != nil && e.RetrySameBytes
 }
@@ -203,7 +204,7 @@ func ResumeManagedIssuance(ctx context.Context, opts ResumeManagedIssuanceOption
 	if issuance == nil {
 		return nil, dnsid.NewValidationError("dnsid: no durable managed issuance exists for domain", nil)
 	}
-	if err := validateManagedTarget(opts.RegistryClient, &issuance.RegistryTarget); err != nil {
+	if err := validateManagedTarget(opts.RegistryClient, issuance.RegistryTarget); err != nil {
 		return issuance, err
 	}
 

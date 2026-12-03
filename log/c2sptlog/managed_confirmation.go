@@ -11,16 +11,16 @@ import (
 )
 
 // submitManagedEvent sends the saved bytes once. The registry adapter decides
-// whether to send them; client, when set, searches the saved stream's history.
+// whether to send them; search uses only the bound saved stream's verified history.
 func submitManagedEvent(ctx context.Context, registry dnsid.RegistryPreparedEventClient, client *Client, domain, savedRef string, entry []byte, key string) (*dnsid.SubmissionResult, error) {
-	var search dnsid.SubmissionSearch
-	if client != nil {
-		if client.ref.String() != savedRef {
-			return nil, dnsid.NewArgumentError("dnsid: recovery log client differs from saved stream", nil)
+	if client != nil && client.ref.String() != savedRef {
+		return nil, dnsid.NewArgumentError("dnsid: recovery log client differs from saved stream", nil)
+	}
+	search := func(ctx context.Context, entry []byte) (*dnsid.SubmissionResult, error) {
+		if client == nil {
+			return nil, dnsid.NewArgumentError("dnsid: saved-stream recovery requires the bound log client", nil)
 		}
-		search = func(ctx context.Context, entry []byte) (*dnsid.SubmissionResult, error) {
-			return resolveManagedHistory(ctx, client, domain, entry)
-		}
+		return resolveManagedHistory(ctx, client, domain, entry)
 	}
 	result, err := registry.SubmitPreparedEvent(ctx, domain, bytes.Clone(entry), key, search)
 	if err != nil {
@@ -40,6 +40,8 @@ func submitManagedEvent(ctx context.Context, registry dnsid.RegistryPreparedEven
 }
 
 func resolveManagedHistory(ctx context.Context, client *Client, domain string, entry []byte) (*dnsid.SubmissionResult, error) {
+	ctx, cancel := dnsid.VerificationContext(ctx)
+	defer cancel()
 	if client.source == nil || client.policy.LogVerifier == nil || client.policy.skipProofVerify || client.checkpointStore == nil {
 		return nil, fmt.Errorf("saved-stream recovery requires a proof-verifying log client and trusted-checkpoint store")
 	}
@@ -48,7 +50,7 @@ func resolveManagedHistory(ctx context.Context, client *Client, domain string, e
 	if err != nil {
 		return nil, err
 	}
-	if err := validateHistorySize(entries); err != nil {
+	if _, _, err := client.verifyHistoryEntries(ctx, domain, entries, nil); err != nil {
 		return nil, err
 	}
 	for _, candidate := range entries {

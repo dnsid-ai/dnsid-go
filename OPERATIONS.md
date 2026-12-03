@@ -60,16 +60,17 @@ the registration and compare the saved ID before deciding what to do.
 ### Submission recovery
 
 Managed issuance and rotation save exact completed bytes and the registry target
-before POST. Resume rejects a different URL or API before a request. A saved
-record without a target predates v2: it is v1 and resumes with the supplied v1
-client. Injected clients and wrappers must retain `RegistryTarget()` and forward
+before POST. Resume rejects missing bindings or a different URL or API before a
+request. It does not infer missing bindings from the current client. Injected
+clients and wrappers must retain `RegistryTarget()` and forward
 the `SubmissionSearch` argument of `SubmitPreparedEvent`.
 
 V2 maps a matching-hash 200 `logged` answer to `accepted`, and a matching-hash
 202 `queued` answer to `submitting`. A missing or different hash, another
 success state, 503, other 5xx, a timeout, a lost response, or 409 `wrong_state`
 is indeterminate. A 422 validation rejection is final only after a read confirms
-the saved stream.
+the saved stream. A status read that returns 404 rejects the saved bytes with
+`errorCode` `not_found`.
 
 Every v2 `SubmitPreparedEvent` call reads registration status first, so resuming
 a queued or unknown outcome is the same call.
@@ -80,11 +81,15 @@ calls the `SubmissionSearch` to look for the exact bytes in verified history of
 the saved stream. Otherwise it sends those same bytes again. It does not prepare a replacement event.
 
 History recovery requires a proof-verifying log client and trusted-checkpoint
-store. Supply that client in managed issuance options and in
-`ResumeManagedKeyRotationOptions.Client`. Ordinary queued submissions need
+store. SDK issuance and rotation always pass a search callback. Supply its bound
+client in managed issuance options and in `ResumeManagedKeyRotationOptions.Client`.
+A missing recovery client, read failure, or verification failure leaves the
+submission indeterminate with the failure preserved as its cause. Ordinary queued submissions need
 no proof-polling configuration or repeated log scans. A queued entry returns
 `submitting`; resume the operation later to follow it. Bytes not found in verified history leave the operation
-unresolved and signing paused.
+indeterminate and signing paused. Without a search or a matching history entry,
+the SDK does not resubmit those bytes or prepare a new event. An application or
+operator must decide how to recover, such as revocation and reissuance.
 
 The SDK does not depend on publication/append order. Rotation still verifies
 the new public key and lifecycle evidence, persists activation, and only then
@@ -106,7 +111,7 @@ Core verification (`IdentityManager.VerifyDomain`) performs HTTPS JSON fetches f
 - Every SDK network operation creates requests with the caller's context. Context cancellation and deadlines abort DNS lookup, connect, TLS handshake, response read, registry polling, C2SP log scans, and OIDC HTTP calls where those paths use SDK request helpers.
 - `c2sptlog.NewVerificationRegistry` rejects arbitrary `RoundTripper` implementations and accepts a custom `BoundedResourceFetcher` only when it explicitly declares all required public-read guarantees. Private, loopback, proxying, or otherwise caller-owned transports remain available through lower-level `ParsePolicy`, `NewScanSource`, and `Register` composition.
 - Redirects are denied by default. JWKS fetches may follow HTTPS redirects that stay on the allowed host. Status fetches may follow HTTPS redirects, still using the safe dialer. Redirect targets with non-HTTPS schemes or userinfo are rejected.
-- Verification does not automatically retry failed DNS, JWKS, status, or log reads. Callers choose retry policy from the returned error type and `Transient()` flag. Registry prepared-event APIs expose `RegistryAPIError.RetrySameEntry()` and require retrying the exact same bytes and idempotency key for indeterminate submission states.
+- Verification does not automatically retry failed DNS, JWKS, status, or log reads. Callers choose retry policy from the returned error type and `Transient()` flag. Registry prepared-event APIs expose `RegistryAPIError.RetrySameEntry()`. V1 retries indeterminate submissions with the exact same bytes and idempotency key. V2 reads registration status first and sends those bytes only when the server has not taken them; advanced or replaced streams require verified history recovery.
 - JSON response sizes are bounded: JWKS and registry responses are limited to 1 MiB, status responses to 64 KiB, and C2SP scan resources to their configured scan limits.
 
 Example verification client with a hard request budget (set `DNSID_LOG_TRUST_PROFILE_FILE` to an independently trusted profile first):

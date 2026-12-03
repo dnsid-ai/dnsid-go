@@ -18,7 +18,7 @@ func MissingRequiredField(rec *TXTRecord) string
 MissingRequiredField returns the first missing required non\-signature DNSid TXT tag name, or "" if the unsigned record has all required signing inputs.
 
 <a name="NormalizeDNSName"></a>
-## type [AgentError](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L244-L249>)
+## type [AgentError](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L247-L252>)
 
 AgentError matches the OpenAPI AgentError schema.
 
@@ -102,9 +102,9 @@ func (e *RegistrationError) Unwrap() error
 
 
 <a name="RegistryAPI"></a>
-## type [RegistryAPIError](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L1546-L1552>)
+## type [RegistryAPIError](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L1551-L1557>)
 
-RegistryAPIError represents a registry transport failure or non\-2xx API response. The registry error schema uses fields "error" and "message".
+RegistryAPIError represents a registry transport failure, non\-2xx API response, or submission\-recovery failure. The registry error schema uses fields "error" and "message".
 
 ```go
 type RegistryAPIError struct {
@@ -117,7 +117,7 @@ type RegistryAPIError struct {
 ```
 
 <a name="RegistryAPIError.Error"></a>
-### func \(\*RegistryAPIError\) [Error](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L1556>)
+### func \(\*RegistryAPIError\) [Error](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L1561>)
 
 ```go
 func (e *RegistryAPIError) Error() string
@@ -126,16 +126,16 @@ func (e *RegistryAPIError) Error() string
 Error implements error, formatting the HTTP status with the registry's error code and message when present.
 
 <a name="RegistryAPIError.RetrySameEntry"></a>
-### func \(\*RegistryAPIError\) [RetrySameEntry](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L1587>)
+### func \(\*RegistryAPIError\) [RetrySameEntry](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L1592>)
 
 ```go
 func (e *RegistryAPIError) RetrySameEntry() bool
 ```
 
-RetrySameEntry reports whether the registry requires retrying the exact submitted bytes with the same idempotency key. An unclassified HTTP 5xx is indeterminate and therefore also requires an exact\-byte retry. Known terminal protocol errors override that transport\-level fallback.
+RetrySameEntry reports whether v1 requires retrying the exact submitted bytes with the same idempotency key. Unclassified HTTP 5xx errors are indeterminate; known terminal protocol errors override that fallback. V2 returns false: SubmitPreparedEvent reconciles status before any resend.
 
 <a name="RegistryAPIError.SubmissionState"></a>
-### func \(\*RegistryAPIError\) [SubmissionState](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L1608>)
+### func \(\*RegistryAPIError\) [SubmissionState](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L1613>)
 
 ```go
 func (e *RegistryAPIError) SubmissionState() SubmissionState
@@ -144,7 +144,7 @@ func (e *RegistryAPIError) SubmissionState() SubmissionState
 SubmissionState maps a prepared\-event submission failure to the durable lifecycle state shared by managed coordinators.
 
 <a name="RegistryAPIError.Transient"></a>
-### func \(\*RegistryAPIError\) [Transient](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L1635>)
+### func \(\*RegistryAPIError\) [Transient](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L1640>)
 
 ```go
 func (e *RegistryAPIError) Transient() bool
@@ -153,7 +153,7 @@ func (e *RegistryAPIError) Transient() bool
 Transient reports whether retrying the registry operation may succeed. Prepared\-event callers must additionally honor RetrySameEntry so a retry never regenerates signed bytes.
 
 <a name="RegistryAPIError.Unwrap"></a>
-### func \(\*RegistryAPIError\) [Unwrap](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L1576>)
+### func \(\*RegistryAPIError\) [Unwrap](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L1581>)
 
 ```go
 func (e *RegistryAPIError) Unwrap() error
@@ -162,7 +162,7 @@ func (e *RegistryAPIError) Unwrap() error
 Unwrap returns the underlying transport failure, if any.
 
 <a name="RegistryChainHead"></a>
-## type [RegistryWorkflowError](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L1834-L1838>)
+## type [RegistryWorkflowError](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L1839-L1843>)
 
 RegistryWorkflowError reports a terminal or interrupted registry workflow.
 
@@ -175,7 +175,7 @@ type RegistryWorkflowError struct {
 ```
 
 <a name="RegistryWorkflowError.Error"></a>
-### func \(\*RegistryWorkflowError\) [Error](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L1842>)
+### func \(\*RegistryWorkflowError\) [Error](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L1847>)
 
 ```go
 func (e *RegistryWorkflowError) Error() string
@@ -184,7 +184,7 @@ func (e *RegistryWorkflowError) Error() string
 Error implements error, naming the terminal workflow status when the registration is available.
 
 <a name="RegistryWorkflowError.Unwrap"></a>
-### func \(\*RegistryWorkflowError\) [Unwrap](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L1860>)
+### func \(\*RegistryWorkflowError\) [Unwrap](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L1865>)
 
 ```go
 func (e *RegistryWorkflowError) Unwrap() error
@@ -193,7 +193,7 @@ func (e *RegistryWorkflowError) Unwrap() error
 Unwrap returns the cancellation or timeout that interrupted the workflow.
 
 <a name="RetireAgentRequest"></a>
-## type [UnsupportedRegistry](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry_api.go#L73-L77>)
+## type [UnsupportedRegistry](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry_api.go#L70-L74>)
 
 UnsupportedRegistry reports an operation the selected contract cannot perform safely. The client sends no request.
 
@@ -206,7 +206,7 @@ type UnsupportedRegistry struct {
 ```
 
 <a name="UnsupportedRegistry.Error"></a>
-### func \(\*UnsupportedRegistry\) [Error](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry_api.go#L79>)
+### func \(\*UnsupportedRegistry\) [Error](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry_api.go#L76>)
 
 ```go
 func (e *UnsupportedRegistry) Error() string
@@ -214,8 +214,17 @@ func (e *UnsupportedRegistry) Error() string
 
 
 
+<a name="UnsupportedRegistry.Transient"></a>
+### func \(\*UnsupportedRegistry\) [Transient](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry_api.go#L87>)
+
+```go
+func (e *UnsupportedRegistry) Transient() bool
+```
+
+Transient reports false because retrying cannot add the missing capability.
+
 <a name="UnsupportedRegistry.Unwrap"></a>
-### func \(\*UnsupportedRegistry\) [Unwrap](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry_api.go#L87>)
+### func \(\*UnsupportedRegistry\) [Unwrap](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry_api.go#L84>)
 
 ```go
 func (e *UnsupportedRegistry) Unwrap() error

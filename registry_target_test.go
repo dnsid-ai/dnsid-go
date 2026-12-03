@@ -73,13 +73,13 @@ func TestRegistryTarget_ResolvedConstruction(t *testing.T) {
 }
 
 func TestRegistryAPIV2_ValidatesAcknowledgmentHash(t *testing.T) {
-	entry := []byte(`{"lr":"saved","seq":1}`)
+	entry := []byte(`{"lr":"c2sp-tlog:public:https://log.example#s","seq":1}`)
 	sum := sha256.Sum256(entry)
 	for _, hash := range []string{"", "wrong", hex.EncodeToString(sum[:])} {
 		t.Run(hash, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.Method == http.MethodGet {
-					json.NewEncoder(w).Encode(map[string]any{"fqdn": "agent.example", "stream_id": "s", "state": "PROVISIONING", "last_transition_at": "2026-01-01T00:00:00Z", "record": map[string]string{"lr": "saved"}})
+					json.NewEncoder(w).Encode(map[string]any{"fqdn": "agent.example", "stream_id": "s", "state": "PROVISIONING", "last_transition_at": "2026-01-01T00:00:00Z", "record": map[string]string{"lr": "c2sp-tlog:public:https://log.example#s"}})
 					return
 				}
 				w.WriteHeader(http.StatusAccepted)

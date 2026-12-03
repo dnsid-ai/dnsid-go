@@ -403,18 +403,26 @@ func (c *Client) Create(ctx context.Context, name string) (identity *FoundryIden
 }
 
 func (c *Client) onboarding(ctx context.Context, doc *RecoveryDocument) (*dnsid.OrganizationOnboardingResponse, error) {
+	if doc != nil {
+		if err := doc.validate(); err != nil {
+			return nil, failure(Integrity, doc, err)
+		}
+		if doc.RegistryAPI != c.loaded.Registry.API || doc.RegistryURL != c.loaded.Registry.RegistryURL {
+			return nil, failure(Integrity, doc, fmt.Errorf("saved registry binding mismatch"))
+		}
+	}
 	value, err := c.deps.RegistryClient.GetOrganizationOnboarding(ctx)
 	if err != nil {
 		var api *dnsid.RegistryAPIError
 		if errors.As(err, &api) && (api.StatusCode == http.StatusNotFound || api.StatusCode == http.StatusMethodNotAllowed) {
 			detail := c.wrap(doc, err)
 			detail.Kind, detail.Resumable = UnsupportedContract, false
-			return nil, &UnsupportedRegistry{Detail: detail}
+			return nil, &UnsupportedRegistry{API: c.loaded.Registry.API, Operation: "GetOrganizationOnboarding", Detail: detail}
 		}
 		return nil, c.wrap(doc, err)
 	}
 	if value == nil || value.OrganizationID == "" || value.EK.Status == "" || (value.GI != nil && (value.MissingRequiredFields || value.GI.Domain == "" || value.GI.State == "")) {
-		return nil, &UnsupportedRegistry{Detail: failure(UnsupportedContract, doc, fmt.Errorf("incomplete Identity Digital onboarding contract"))}
+		return nil, &UnsupportedRegistry{API: c.loaded.Registry.API, Operation: "GetOrganizationOnboarding", Detail: failure(UnsupportedContract, doc, fmt.Errorf("incomplete Identity Digital onboarding contract"))}
 	}
 	if value.GovernanceDomain == "" || value.GI == nil {
 		outcome := failure(WorkflowOutcome, doc, fmt.Errorf("organization governance proof and entity delegation must be verified"))

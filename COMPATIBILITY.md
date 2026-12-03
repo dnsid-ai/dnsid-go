@@ -79,9 +79,10 @@ automatically. `SubmitPreparedEvent` takes a final `dnsid.SubmissionSearch`,
 which may be nil; wrappers must forward it.
 
 Managed issuance and rotation records now contain `registry_target`; Foundry
-recovery documents save `registryApi: "v1"`. A missing saved API means v1.
-Resume rejects changed targets before requests. A record with no target predates
-v2: it is v1 and resumes with the supplied v1 client.
+recovery documents save `registryApi: "v1"`. Recovery requires the saved URL and
+an explicit `v1` or `v2` API. Resume rejects missing or changed bindings before
+requests; it does not infer them from the current client. Older records require
+an explicit operator recovery decision.
 
 ### Alternate registry management
 

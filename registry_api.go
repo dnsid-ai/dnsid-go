@@ -50,13 +50,10 @@ func (c *HTTPRegistryClient) RegistryTarget() RegistryConfig {
 	return RegistryConfig{RegistryURL: c.baseURL, API: api}
 }
 
-// Validate requires a canonical registry URL. An omitted saved API means v1.
+// Validate requires a canonical registry URL and an explicit resolved API.
 func (target RegistryConfig) Validate() error {
-	if target.RegistryURL == "" {
+	if target.RegistryURL == "" || target.API == "" {
 		return NewArgumentError("dnsid: resolved registry URL and API are required", nil)
-	}
-	if target.API == "" {
-		target.API = RegistryAPIV1
 	}
 	client, err := NewRegistryClientWithOptions(target.RegistryURL, WithRegistryAPI(target.API))
 	if err != nil {
@@ -85,6 +82,9 @@ func (e *UnsupportedRegistry) Error() string {
 
 // Unwrap preserves workflow and transport details.
 func (e *UnsupportedRegistry) Unwrap() error { return e.Detail }
+
+// Transient reports false because retrying cannot add the missing capability.
+func (e *UnsupportedRegistry) Transient() bool { return false }
 
 func (c *HTTPRegistryClient) unsupported(operation string) error {
 	return &UnsupportedRegistry{API: c.api, Operation: operation}

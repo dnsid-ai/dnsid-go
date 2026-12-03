@@ -88,7 +88,10 @@ type SubmissionResult struct {
 }
 
 // SubmissionSearch finds exact submitted bytes in the saved stream's verified
-// lifecycle history. A nil result means the bytes were not found.
+// lifecycle history. It returns an accepted result with the exact-byte hash,
+// index, and final reference, or nil when verified history has no match.
+// A read or verification error leaves the submission indeterminate and is
+// preserved as the cause. V1 ignores search; managed v2 workflows always pass it.
 type SubmissionSearch func(ctx context.Context, entry []byte) (*SubmissionResult, error)
 
 // AgentRegistrationInput is input for registering a local identity with a registry.
@@ -129,7 +132,7 @@ type AgentRegistration struct {
 	// OIDCIssuerURL is the exact issuer returned by the registry at creation.
 	OIDCIssuerURL string          `json:"oidcIssuerUrl,omitempty"`
 	RegistryURL   string          `json:"registryUrl"`
-	RegistryAPI   RegistryAPI     `json:"registryApi,omitempty"`
+	RegistryAPI   RegistryAPI     `json:"registryApi"`
 	Raw           json.RawMessage `json:"raw,omitempty"`
 }
 
@@ -1339,9 +1342,9 @@ func validateRegistryIdempotencyKey(key string) error {
 
 // PrepareIssuance asks the registry to prepare a transparency-log ISSUANCE
 // event for fqdn. The returned entry bytes are untrusted: parse and validate
-// them against a strict parse of the entry's signed lr before signing. The
-// idempotency key must be 1 to 200 bytes without surrounding whitespace; reuse
-// the same key when retrying.
+// them against a strict parse of the entry's signed lr before signing. On v1,
+// the idempotency key must be 1 to 200 bytes without surrounding whitespace and
+// retries reuse it. V2 does not send the key.
 func (c *HTTPRegistryClient) PrepareIssuance(ctx context.Context, fqdn, idempotencyKey string) (*PreparedRegistryEvent, error) {
 	headers, err := c.adapter().headers(idempotencyKey)
 	if err != nil {
@@ -1355,7 +1358,8 @@ func (c *HTTPRegistryClient) PrepareIssuance(ctx context.Context, fqdn, idempote
 }
 
 // PrepareKeyRotation prepares untrusted rotation bytes with the selected API.
-// Parse and validate them against the saved stream before signing.
+// Parse and validate them against the saved stream before signing. V1 reserves
+// the predecessor with the idempotency key; v2 sends no key and reserves nothing.
 func (c *HTTPRegistryClient) PrepareKeyRotation(ctx context.Context, fqdn string, req *KeyRotationPreparationRequest, idempotencyKey string) (*PreparedRegistryEvent, error) {
 	if req == nil || req.PreviousKeyID == "" || req.PublicKey == nil {
 		return nil, NewArgumentError("dnsid: previous key ID and public key are required", nil)
@@ -1541,8 +1545,9 @@ func isTerminalRegistryStatus(status string) bool {
 
 // --- HTTP helpers ---
 
-// RegistryAPIError represents a registry transport failure or non-2xx API
-// response. The registry error schema uses fields "error" and "message".
+// RegistryAPIError represents a registry transport failure, non-2xx API
+// response, or submission-recovery failure. The registry error schema uses
+// fields "error" and "message".
 type RegistryAPIError struct {
 	API        RegistryAPI `json:"-"`
 	StatusCode int
@@ -1580,10 +1585,10 @@ func (e *RegistryAPIError) Unwrap() error {
 	return e.Cause
 }
 
-// RetrySameEntry reports whether the registry requires retrying the exact
-// submitted bytes with the same idempotency key. An unclassified HTTP 5xx is
-// indeterminate and therefore also requires an exact-byte retry. Known
-// terminal protocol errors override that transport-level fallback.
+// RetrySameEntry reports whether v1 requires retrying the exact submitted
+// bytes with the same idempotency key. Unclassified HTTP 5xx errors are
+// indeterminate; known terminal protocol errors override that fallback.
+// V2 returns false: SubmitPreparedEvent reconciles status before any resend.
 func (e *RegistryAPIError) RetrySameEntry() bool {
 	if e == nil {
 		return false
@@ -1951,11 +1956,6 @@ func (m *IdentityManager) AwaitRegistryManagedPublication(ctx context.Context, c
 		switch strings.ToUpper(status) {
 		case RegistryStatusRejected, RegistryStatusCancelled, RegistryStatusError, RegistryStatusFailed, string(AgentStateRetired), string(AgentStateRevoked):
 			return nil, &RegistryWorkflowError{Registration: registration}
-		}
-		if registration.RegistryAPI == "" {
-			copy := *registration
-			copy.RegistryAPI = RegistryAPIV1
-			registration = &copy
 		}
 		target := RegistryConfig{RegistryURL: registration.RegistryURL, API: registration.RegistryAPI}
 		if err := target.Validate(); err != nil {

@@ -15,7 +15,8 @@ import (
 
 // ManagedKeyRotationState is the durable recovery record for one
 // registry-managed operational-key rotation. EntryBytes and IdempotencyKey
-// are immutable once first persisted and are reused verbatim on every retry.
+// are immutable once first persisted and are retained for recovery. V1 sends
+// the key on retries; v2 uses it only as the local operation key.
 // Activated with ApplicationSigningPaused false is the terminal state.
 type ManagedKeyRotationState struct {
 	RegistryTarget           dnsid.RegistryConfig    `json:"registry_target"`
@@ -82,7 +83,8 @@ type ManagedKeyRotationOptions struct {
 
 // ResumeManagedKeyRotationOptions resumes a previously persisted rotation.
 type ResumeManagedKeyRotationOptions struct {
-	// Client supplies verified history when the saved entry is behind the head.
+	// Client supplies verified history of the saved stream. Set it for v2 recovery;
+	// a missing client raises an error if submission needs a history search.
 	Client             *Client
 	KeyProvider        dnsid.KeyProvider
 	RegistryClient     dnsid.RegistryPreparedEventClient
@@ -128,8 +130,9 @@ func (e *ManagedKeyRotationSubmissionError) Unwrap() error {
 // Transient reports whether retrying the operation may succeed.
 func (e *ManagedKeyRotationSubmissionError) Transient() bool { return e != nil && e.TransientFailure }
 
-// ShouldRetrySameBytes reports whether recovery must resubmit the exact
-// persisted bytes with the same idempotency key.
+// ShouldRetrySameBytes reports whether recovery must reuse the exact persisted
+// bytes and operation key through the selected registry adapter. V1 resends the
+// same idempotency key; v2 reconciles registration status before any resend.
 func (e *ManagedKeyRotationSubmissionError) ShouldRetrySameBytes() bool {
 	return e != nil && e.RetrySameBytes
 }
@@ -256,7 +259,7 @@ func RotateManagedOperationalKey(ctx context.Context, opts ManagedKeyRotationOpt
 // ResumeManagedOperationalKeyRotation continues a persisted rotation from its
 // saved state:
 //   - not accepted: pause signing and resubmit the exact saved bytes with the
-//     same idempotency key, after reconciling any unknown outcome;
+//     same operation key through the adapter, which reconciles unknown outcomes;
 //   - accepted, not activated: pause signing, verify the new publication, then
 //     activate the new key and resume signing;
 //   - activated, signing paused: resume signing without network calls;
@@ -272,7 +275,7 @@ func ResumeManagedOperationalKeyRotation(ctx context.Context, opts ResumeManaged
 	if rotation == nil || rotation.Domain == "" || rotation.LogReference == "" || len(rotation.EntryBytes) == 0 || validateManagedIdempotencyKey(rotation.IdempotencyKey) != nil || rotation.PreviousKid == "" || rotation.PreviousThumbprint == "" || rotation.NewKid == "" || rotation.NewThumbprint == "" {
 		return nil, dnsid.NewArgumentError("dnsid: complete persisted managed key rotation state is required", nil)
 	}
-	if err := validateManagedTarget(opts.RegistryClient, &rotation.RegistryTarget); err != nil {
+	if err := validateManagedTarget(opts.RegistryClient, rotation.RegistryTarget); err != nil {
 		return rotation, err
 	}
 
