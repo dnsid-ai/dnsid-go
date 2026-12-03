@@ -105,7 +105,7 @@ func (registryV2) submissionError(err error, hash string) (*SubmissionResult, er
 	var apiErr *RegistryAPIError
 	if errors.As(err, &apiErr) {
 		r.ErrorCode = apiErr.Code
-		r.RejectionPending = apiErr.StatusCode == 422 && (apiErr.Code == "invalid_entry" || apiErr.Code == "preparation_mismatch" || apiErr.Code == "signature_invalid")
+		r.RejectionPending = apiErr.StatusCode == http.StatusUnprocessableEntity && (apiErr.Code == "invalid_entry" || apiErr.Code == "preparation_mismatch" || apiErr.Code == "signature_invalid")
 	}
 	return r, nil
 }

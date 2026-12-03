@@ -978,18 +978,21 @@ func (c *Client) PreloadHistory(ctx context.Context, domain string) (dnsidlog.Lo
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	var completeSource CompleteSource
 	switch s := source.(type) {
 	case *StreamBundleSource:
 		if s == nil {
 			return nil, dnsid.NewArgumentError("dnsid: c2sp-tlog source is required", nil)
 		}
 		history.expires, history.now = s.expires, s.now
+		completeSource = s
 	case *ScanSource:
+		completeSource = s
 	default:
 		return c, nil
 	}
 	// Both preloadable sources are complete; keep the completeness evidence with the entries.
-	complete, err := source.(CompleteSource).RebuildCompleteHistory(ctx, c.ref, domain)
+	complete, err := completeSource.RebuildCompleteHistory(ctx, c.ref, domain)
 	if err != nil {
 		return nil, logVerificationError(err, true)
 	}
