@@ -259,10 +259,6 @@ func (l *fakeLog) VerifyNonRevocation(context.Context, string, time.Time) (dnsid
 	return dnsidlog.LoggedStateEvidence{LogReference: testLR, LoggedState: dnsidlog.AgentStateActive, FreshnessTime: time.Now()}, nil
 }
 
-func (*fakeRegistry) GetPreparedEventSubmission(context.Context, string, string, string, uint64, *dnsid.SubmissionResult) (*dnsid.SubmissionResult, error) {
-	return nil, nil
-}
-
 func (*fakeRegistry) RegistryTarget() dnsid.RegistryConfig {
 	return dnsid.RegistryConfig{RegistryURL: "https://registry.example", API: dnsid.RegistryAPIV1}
 }
@@ -392,7 +388,7 @@ func (r *fakeRegistry) PrepareIssuance(ctx context.Context, domain, key string) 
 	data, err := prepared.Bytes()
 	return &dnsid.PreparedRegistryEvent{EntryBytes: data}, err
 }
-func (r *fakeRegistry) SubmitPreparedEvent(ctx context.Context, domain string, data []byte, key string) (*dnsid.SubmissionResult, error) {
+func (r *fakeRegistry) SubmitPreparedEvent(ctx context.Context, domain string, data []byte, key string, _ dnsid.SubmissionSearch) (*dnsid.SubmissionResult, error) {
 	r.submissions = append(r.submissions, append([]byte(nil), data...))
 	r.keys = append(r.keys, key)
 	saved := r.f.document(r.name)

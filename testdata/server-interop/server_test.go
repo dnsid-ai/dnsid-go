@@ -191,11 +191,9 @@ func TestAlternateRegistrySDKLifecycle(t *testing.T) {
 	issuance := issuanceStore{filepath.Join(t.TempDir(), "issuance.json")}
 	blocked := false
 	activation := c2sptlog.ManagedIssuanceActivationControllerFunc(func(_ context.Context, b bool) error { blocked = b; return nil })
-	// Stop after journaling, before the registry's background runner starts.
-	pendingCtx, pendingCancel := context.WithTimeout(ctx, 30*time.Millisecond)
-	defer pendingCancel()
-	pending, err := c2sptlog.BeginManagedIssuance(pendingCtx, c2sptlog.ManagedIssuanceOptions{Domain: registration.Domain, GovernanceID: registration.PublicationConfig.GovernanceID, Client: binding, EntityPublicKey: entity, KeyProvider: key, RegistryClient: api, IdempotencyKey: "issuance", Store: issuance, ActivationControl: activation})
-	if !errors.Is(err, context.DeadlineExceeded) || pending == nil || pending.Submission.State != dnsid.SubmissionStateSubmitting || !blocked || posts.Load() != 1 {
+	// The registry's background runner has not started, so the entry stays queued.
+	pending, err := c2sptlog.BeginManagedIssuance(ctx, c2sptlog.ManagedIssuanceOptions{Domain: registration.Domain, GovernanceID: registration.PublicationConfig.GovernanceID, Client: binding, EntityPublicKey: entity, KeyProvider: key, RegistryClient: api, IdempotencyKey: "issuance", Store: issuance, ActivationControl: activation})
+	if err != nil || pending == nil || pending.Submission.State != dnsid.SubmissionStateSubmitting || !blocked || posts.Load() != 1 {
 		t.Fatalf("pending=%+v posts=%d err=%v", pending, posts.Load(), err)
 	}
 	pendingJSON, err := json.Marshal(pending)
@@ -210,8 +208,13 @@ func TestAlternateRegistrySDKLifecycle(t *testing.T) {
 
 	initialKeyJSON, err := os.ReadFile(keyPath)
 	must(t, err)
-	accepted, err := c2sptlog.ResumeManagedIssuance(ctx, c2sptlog.ResumeManagedIssuanceOptions{Domain: registration.Domain, Client: binding, EntityPublicKey: entity, KeyProvider: key, RegistryClient: api, Store: issuance, ActivationControl: activation})
-	must(t, err)
+	// Resume until the queued entry is logged; each resume only reads.
+	var accepted *c2sptlog.ManagedIssuanceState
+	for accepted == nil || accepted.Submission.State == dnsid.SubmissionStateSubmitting {
+		time.Sleep(10 * time.Millisecond)
+		accepted, err = c2sptlog.ResumeManagedIssuance(ctx, c2sptlog.ResumeManagedIssuanceOptions{Domain: registration.Domain, Client: binding, EntityPublicKey: entity, KeyProvider: key, RegistryClient: api, Store: issuance, ActivationControl: activation})
+		must(t, err)
+	}
 	if accepted.Submission.State != dnsid.SubmissionStateAccepted || *accepted.Submission.Index != 0 || posts.Load() != 1 || !blocked {
 		t.Fatalf("accepted=%+v posts=%d blocked=%v", accepted, posts.Load(), blocked)
 	}
@@ -253,8 +256,7 @@ func TestAlternateRegistrySDKLifecycle(t *testing.T) {
 	rotation, err := c2sptlog.RotateManagedOperationalKey(rotationCtx, c2sptlog.ManagedKeyRotationOptions{Domain: registration.Domain, Client: binding, KeyProvider: key, RegistryClient: api, IdempotencyKey: "rotation", Store: c2sptlog.ManagedKeyRotationStoreFunc(func(_ context.Context, value *c2sptlog.ManagedKeyRotationState) error {
 		return save(rotationPath, value)
 	}), ApplicationSigning: c2sptlog.ApplicationSigningControllerFunc(func(_ context.Context, b bool) error { paused = b; return nil }), Publication: manager})
-	var submissionError *c2sptlog.ManagedKeyRotationSubmissionError
-	if !errors.As(err, &submissionError) || rotation == nil || rotation.Submission.State != dnsid.SubmissionStateIndeterminate || !paused {
+	if err != nil || rotation == nil || rotation.Submission.State != dnsid.SubmissionStateIndeterminate || !paused {
 		t.Fatalf("lost-response rotation=%+v paused=%v err=%v", rotation, paused, err)
 	}
 	runCtx2, stop2 := context.WithCancel(ctx)
@@ -296,9 +298,10 @@ func TestAlternateRegistrySDKLifecycle(t *testing.T) {
 	if *historical.Index != 0 || posts.Load() != 2 {
 		t.Fatalf("historical=%+v posts=%d", historical, posts.Load())
 	}
-	_, err = api.SubmitPreparedEvent(ctx, registration.Domain, pending.EntryBytes, "issuance")
-	if err != nil {
-		t.Fatalf("expected old resubmission refusal: %v", err)
+	// Bytes behind a later head are not sent again.
+	stale, err := api.SubmitPreparedEvent(ctx, registration.Domain, pending.EntryBytes, "issuance", nil)
+	if err != nil || stale.State != dnsid.SubmissionStateIndeterminate || posts.Load() != 2 {
+		t.Fatalf("stale bytes=%+v posts=%d err=%v", stale, posts.Load(), err)
 	}
 	_, err = api.RevokeAgent(ctx, registration.Domain, &dnsid.RevokeAgentRequest{AgentID: registration.ID, Reason: dnsid.RegistryRevocationReasonOwnerRequest})
 	must(t, err)
@@ -323,7 +326,7 @@ func TestAlternateRegistrySDKLifecycle(t *testing.T) {
 	must(t, os.WriteFile(issuance.path, pendingJSON, 0600))
 	recovered, err = c2sptlog.ResumeManagedIssuance(ctx, c2sptlog.ResumeManagedIssuanceOptions{Domain: registration.Domain, Client: binding, EntityPublicKey: entity, KeyProvider: initialKey, RegistryClient: api, Store: issuance, ActivationControl: activation})
 	must(t, err)
-	if recovered.Submission.State != dnsid.SubmissionStateAccepted || posts.Load() != 3 {
+	if recovered.Submission.State != dnsid.SubmissionStateAccepted || posts.Load() != 2 {
 		t.Fatal("replacement recovery did not resolve the saved stream")
 	}
 	// Saved IDs cannot cancel or revoke a replacement.
@@ -350,7 +353,7 @@ func TestAlternateRegistrySDKLifecycle(t *testing.T) {
 	must(t, err)
 	retireBytes, err := retireBinding.PreparedEntryBytes(ctx, prepared)
 	must(t, err)
-	result, err := api.SubmitPreparedEvent(ctx, retiring.Domain, retireBytes, "")
+	result, err := api.SubmitPreparedEvent(ctx, retiring.Domain, retireBytes, "", nil)
 	must(t, err)
 	if result.State != dnsid.SubmissionStateSubmitting {
 		t.Fatalf("submit=%+v", result)

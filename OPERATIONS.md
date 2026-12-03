@@ -11,8 +11,9 @@ This guide documents the production behavior of `github.com/dnsid-ai/dnsid-go` a
 ## Registry contracts and recovery
 
 The Identity Digital API uses `/api/v1` by default. Select the
-[open DNSid Server](https://github.com/dnsid-ai/server) contract `0.4.0`
-with an explicit URL:
+[open DNSid Server](https://github.com/dnsid-ai/server) contract `0.3.0`
+with an explicit URL. The server changes `info.version` with every contract
+change from 0.3.0 on:
 
 ```go
 client, err := dnsid.NewRegistryClientWithOptions(registryURL,
@@ -36,8 +37,9 @@ log references, verification trust, or OIDC issuers.
 | Client signature publication, unregister, Live/proofs, onboarding, verification | Existing behavior | `UnsupportedRegistry` before a request |
 | Foundry | Supported | `UnsupportedRegistry` before provisioning, including with an injected client |
 
-V2 rejects GI/root/zone/tier/environment selectors, metadata, explicit
-`Managed: new(false)`, and a creation idempotency key before sending.
+V2 rejects GI/root/zone/tier/environment selectors, metadata, and a creation
+idempotency key before sending. It sends no `Managed`; every v2 registration is
+registry-managed.
 It requires a bearer token except on an explicitly configured loopback server.
 It supplies no OIDC issuer.
 
@@ -58,10 +60,9 @@ the registration and compare the saved ID before deciding what to do.
 
 Managed issuance and rotation save exact completed bytes and the registry target
 before POST. Resume rejects a different URL or API before a request. A saved
-API omitted by an older record means v1; a missing URL cannot establish a
-recovery binding and requires an explicit operator decision.
-Injected clients and wrappers must retain `RegistryTarget()` and
-`GetPreparedEventSubmission()`.
+record without a target predates v2: it is v1 and resumes with the supplied v1
+client. Injected clients and wrappers must retain `RegistryTarget()` and forward
+the `SubmissionSearch` argument of `SubmitPreparedEvent`.
 
 V2 maps a matching-hash 200 `logged` answer to `accepted`, and a matching-hash
 202 `queued` answer to `submitting`. A missing or different hash, another
@@ -69,18 +70,19 @@ success state, 503, other 5xx, a timeout, a lost response, or 409 `wrong_state`
 is indeterminate. A 422 validation rejection is final only after a read confirms
 the saved stream.
 
-For queued or unknown outcomes, the SDK reads registration status first.
+Every v2 `SubmitPreparedEvent` call reads registration status first, so resuming
+a queued or unknown outcome is the same call.
 Matching pending bytes remain submitting. A matching chain-head hash is
 accepted at the reported index and final reference. If the name was replaced
 or the head/pending sequence has reached the saved entry's sequence, the SDK
-searches verified history in the saved stream for the exact bytes. Otherwise
-it can send those same bytes again. It does not prepare a replacement event.
+calls the `SubmissionSearch` to look for the exact bytes in verified history of
+the saved stream. Otherwise it sends those same bytes again. It does not prepare a replacement event.
 
 History recovery requires a proof-verifying log client and trusted-checkpoint
 store. Supply that client in managed issuance options and in
 `ResumeManagedKeyRotationOptions.Client`. Ordinary queued submissions need
-no proof-polling configuration or repeated log scans. Use a context deadline
-to bound waiting. Bytes not found in verified history leave the operation
+no proof-polling configuration or repeated log scans. A queued entry returns
+`submitting`; resume the operation later to follow it. Bytes not found in verified history leave the operation
 unresolved and signing paused.
 
 The SDK does not depend on publication/append order. Rotation still verifies

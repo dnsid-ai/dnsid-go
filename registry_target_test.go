@@ -73,11 +73,15 @@ func TestRegistryTarget_ResolvedConstruction(t *testing.T) {
 }
 
 func TestRegistryAPIV2_ValidatesAcknowledgmentHash(t *testing.T) {
-	entry := []byte(`{"entry":"exact"}`)
+	entry := []byte(`{"lr":"saved","seq":1}`)
 	sum := sha256.Sum256(entry)
 	for _, hash := range []string{"", "wrong", hex.EncodeToString(sum[:])} {
 		t.Run(hash, func(t *testing.T) {
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodGet {
+					json.NewEncoder(w).Encode(map[string]any{"fqdn": "agent.example", "stream_id": "s", "state": "PROVISIONING", "last_transition_at": "2026-01-01T00:00:00Z", "record": map[string]string{"lr": "saved"}})
+					return
+				}
 				w.WriteHeader(http.StatusAccepted)
 				json.NewEncoder(w).Encode(map[string]string{"state": "queued", "entry_hash": hash})
 			}))
@@ -86,7 +90,7 @@ func TestRegistryAPIV2_ValidatesAcknowledgmentHash(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			result, err := client.SubmitPreparedEvent(context.Background(), "agent.example", entry, "operation")
+			result, err := client.SubmitPreparedEvent(context.Background(), "agent.example", entry, "operation", nil)
 			if hash == hex.EncodeToString(sum[:]) {
 				if err != nil {
 					t.Fatal(err)

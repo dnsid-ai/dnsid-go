@@ -502,7 +502,7 @@ func TestHTTPRegistryClient_CreateAgentValidatesEnvironment(t *testing.T) {
 		{Domain: "agent.example.com", Environment: "development"},
 		{Domain: "agent.example.com", Environment: "staging"},
 		{Domain: "agent.example.com", ZoneID: "zone-1", Environment: "production"},
-		{Managed: new(true)},
+		{Managed: true},
 		{Environment: "production"},
 	} {
 		if _, err := client.CreateAgent(context.Background(), req); err == nil {
@@ -1218,7 +1218,7 @@ func TestHTTPRegistryClient_PrepareAndSubmitKeyRotation(t *testing.T) {
 	if string(response.EntryBytes) != string(prepared) {
 		t.Fatalf("prepared response = %#v", response)
 	}
-	result, err := client.SubmitPreparedEvent(context.Background(), "agent.example.com", completed, "rotation-1")
+	result, err := client.SubmitPreparedEvent(context.Background(), "agent.example.com", completed, "rotation-1", nil)
 	if err != nil {
 		t.Fatalf("SubmitPreparedEvent: %v", err)
 	}
@@ -1279,7 +1279,7 @@ func TestHTTPRegistryClient_SubmitPreparedEventRejectsAcceptedHashMismatch(t *te
 	defer srv.Close()
 
 	client := &HTTPRegistryClient{baseURL: srv.URL, client: srv.Client()}
-	if _, err := client.SubmitPreparedEvent(context.Background(), "agent.example.com", entry, "submission-1"); err == nil || !strings.Contains(err.Error(), "exact submitted bytes") {
+	if _, err := client.SubmitPreparedEvent(context.Background(), "agent.example.com", entry, "submission-1", nil); err == nil || !strings.Contains(err.Error(), "exact submitted bytes") {
 		t.Fatalf("SubmitPreparedEvent error = %v, want entry hash mismatch", err)
 	}
 }
@@ -1291,7 +1291,7 @@ func TestHTTPRegistryClient_SubmitPreparedEventRejectsUnknownState(t *testing.T)
 	defer srv.Close()
 
 	client := &HTTPRegistryClient{baseURL: srv.URL, client: srv.Client()}
-	_, err := client.SubmitPreparedEvent(context.Background(), "agent.example.com", []byte(`{"kind":"dnsid.lifecycle"}`), "submission-1")
+	_, err := client.SubmitPreparedEvent(context.Background(), "agent.example.com", []byte(`{"kind":"dnsid.lifecycle"}`), "submission-1", nil)
 	var validationErr *ValidationError
 	if !errors.As(err, &validationErr) {
 		t.Fatalf("SubmitPreparedEvent error = %T %v, want *ValidationError", err, err)

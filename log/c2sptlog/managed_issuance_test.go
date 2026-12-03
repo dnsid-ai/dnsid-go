@@ -58,10 +58,6 @@ type managedIssuanceRegistry struct {
 	blocked         func() bool
 }
 
-func (*managedIssuanceRegistry) GetPreparedEventSubmission(context.Context, string, string, string, uint64, *dnsid.SubmissionResult) (*dnsid.SubmissionResult, error) {
-	return nil, nil
-}
-
 func (*managedIssuanceRegistry) RegistryTarget() dnsid.RegistryConfig {
 	return dnsid.RegistryConfig{RegistryURL: "https://registry.example", API: dnsid.RegistryAPIV1}
 }
@@ -96,7 +92,7 @@ func (r *managedIssuanceRegistry) PrepareKeyRotation(context.Context, string, *d
 	return nil, errors.New("unexpected PrepareKeyRotation")
 }
 
-func (r *managedIssuanceRegistry) SubmitPreparedEvent(_ context.Context, _ string, entry []byte, idempotencyKey string) (*dnsid.SubmissionResult, error) {
+func (r *managedIssuanceRegistry) SubmitPreparedEvent(_ context.Context, _ string, entry []byte, idempotencyKey string, _ dnsid.SubmissionSearch) (*dnsid.SubmissionResult, error) {
 	if r.persisted != nil && !r.persisted() {
 		return nil, errors.New("submission happened before exact bytes were persisted")
 	}

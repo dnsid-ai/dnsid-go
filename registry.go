@@ -85,9 +85,11 @@ type SubmissionResult struct {
 	KeyID     string          `json:"key_id,omitempty"`
 	LogRef    string          `json:"lr,omitempty"`
 	ErrorCode string          `json:"error_code,omitempty"`
-	// RejectionPending requires a same-stream read before treating a 422 as final.
-	RejectionPending bool `json:"rejection_pending,omitempty"`
 }
+
+// SubmissionSearch finds exact submitted bytes in the saved stream's verified
+// lifecycle history. A nil result means the bytes were not found.
+type SubmissionSearch func(ctx context.Context, entry []byte) (*SubmissionResult, error)
 
 // AgentRegistrationInput is input for registering a local identity with a registry.
 type AgentRegistrationInput struct {
@@ -101,8 +103,7 @@ type AgentRegistrationInput struct {
 	Metadata         map[string]any `json:"metadata,omitempty"`
 	PublicKeyJWK     any            `json:"public_key,omitempty"`
 	Environment      string         `json:"environment,omitempty"`
-	// Managed distinguishes omission from an explicit publication selector.
-	Managed *bool `json:"managed,omitempty"`
+	Managed          bool           `json:"managed,omitempty"`
 }
 
 // PublicationAuthority identifies who controls the accountable-entity key and
@@ -155,9 +156,8 @@ type CreateAgentRequest struct {
 	PublicKey        any            `json:"public_key,omitempty"`
 	Metadata         map[string]any `json:"metadata,omitempty"`
 	// Optional fields
-	Environment string `json:"environment,omitempty"`
-	// Managed is nil when omitted. V2 rejects an explicit false selector.
-	Managed         *bool  `json:"managed,omitempty"`
+	Environment     string `json:"environment,omitempty"`
+	Managed         bool   `json:"managed,omitempty"`
 	ZoneID          string `json:"zone_id,omitempty"`
 	CapabilitiesURL string `json:"capabilities_url,omitempty"`
 }
@@ -495,12 +495,13 @@ type RegistryClientControlledPublisher interface {
 // transparency-log preparation and submission transport. Implementations and
 // wrappers must retain the resolved, non-secret management target.
 type RegistryPreparedEventClient interface {
-	RegistrySubmissionReader
 	// RegistryTarget identifies the resolved target, including through wrappers.
 	RegistryTarget() RegistryConfig
 	PrepareIssuance(ctx context.Context, fqdn, idempotencyKey string) (*PreparedRegistryEvent, error)
 	PrepareKeyRotation(ctx context.Context, fqdn string, req *KeyRotationPreparationRequest, idempotencyKey string) (*PreparedRegistryEvent, error)
-	SubmitPreparedEvent(ctx context.Context, fqdn string, entryBytes []byte, idempotencyKey string) (*SubmissionResult, error)
+	// SubmitPreparedEvent sends exact signed bytes. For v2 it applies the status
+	// rules first; search, which may be nil, resolves bytes a later entry passed.
+	SubmitPreparedEvent(ctx context.Context, fqdn string, entryBytes []byte, idempotencyKey string, search SubmissionSearch) (*SubmissionResult, error)
 }
 
 // RegistryClient is the full control-plane client for the DNSid registry API.
@@ -795,7 +796,7 @@ func (c *HTTPRegistryClient) createAgent(ctx context.Context, req *CreateAgentRe
 			return nil, err
 		}
 	}
-	if req.PublicKey == nil && (normalized.Domain == "" || normalized.Managed != nil && *normalized.Managed || normalized.ZoneID != "") {
+	if req.PublicKey == nil && (normalized.Domain == "" || normalized.Managed || normalized.ZoneID != "") {
 		return nil, NewArgumentError("dnsid: assigned or managed identity requires a public key", nil)
 	}
 	if idempotencyKey != "" {
@@ -1374,9 +1375,10 @@ func (c *HTTPRegistryClient) PrepareKeyRotation(ctx context.Context, fqdn string
 	return &PreparedRegistryEvent{EntryBytes: response}, nil
 }
 
-// SubmitPreparedEvent submits exact signed bytes. V2 receipts and unknown
-// outcomes must be reconciled with GetPreparedEventSubmission before retrying.
-func (c *HTTPRegistryClient) SubmitPreparedEvent(ctx context.Context, fqdn string, entryBytes []byte, idempotencyKey string) (*SubmissionResult, error) {
+// SubmitPreparedEvent submits exact signed bytes. For v2 it reads the
+// registration first and sends only bytes the server has not taken; search,
+// which may be nil, resolves bytes that a later entry or registration passed.
+func (c *HTTPRegistryClient) SubmitPreparedEvent(ctx context.Context, fqdn string, entryBytes []byte, idempotencyKey string, search SubmissionSearch) (*SubmissionResult, error) {
 	if len(entryBytes) == 0 || len(entryBytes) > 65535 {
 		return nil, NewArgumentError("dnsid: prepared event must be between 1 and 65535 bytes", nil)
 	}
@@ -1386,6 +1388,9 @@ func (c *HTTPRegistryClient) SubmitPreparedEvent(ctx context.Context, fqdn strin
 	}
 	sum := sha256.Sum256(entryBytes)
 	hash := hex.EncodeToString(sum[:])
+	if c.api == RegistryAPIV2 {
+		return c.submitV2(ctx, fqdn, entryBytes, hash, search)
+	}
 	response, _, status, err := c.doRequest(ctx, http.MethodPost, "/agent/"+url.PathEscape(fqdn)+c.adapter().events(), bytes.NewReader(entryBytes), headers)
 	if err != nil {
 		return c.adapter().submissionError(err, hash)

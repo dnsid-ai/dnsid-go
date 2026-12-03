@@ -203,7 +203,7 @@ func ResumeManagedIssuance(ctx context.Context, opts ResumeManagedIssuanceOption
 	if issuance == nil {
 		return nil, dnsid.NewValidationError("dnsid: no durable managed issuance exists for domain", nil)
 	}
-	if err := validateManagedTarget(opts.RegistryClient, issuance.RegistryTarget); err != nil {
+	if err := validateManagedTarget(opts.RegistryClient, &issuance.RegistryTarget); err != nil {
 		return issuance, err
 	}
 
@@ -323,21 +323,11 @@ func prepareAndSubmitManagedIssuance(ctx context.Context, client *Client, entity
 }
 
 func submitManagedIssuance(ctx context.Context, client *Client, registry dnsid.RegistryPreparedEventClient, issuance *ManagedIssuanceState, store ManagedIssuanceStore) (*ManagedIssuanceState, error) {
-	record := func(result *dnsid.SubmissionResult) error {
-		next := cloneManagedIssuance(issuance)
-		next.Submission = cloneSubmission(result)
-		issuance = next
-		return persistManagedIssuance(ctx, store, next)
-	}
-	result, err := submitOrConfirmManagedEvent(ctx, registry, client, issuance.Domain, issuance.LogReference, issuance.EntryBytes, issuance.IdempotencyKey, issuance.Submission, record)
+	result, err := submitManagedEvent(ctx, registry, client, issuance.Domain, issuance.LogReference, issuance.EntryBytes, issuance.IdempotencyKey)
 	if err != nil {
 		state, transient, retry := managedSubmissionFailure(err)
 		next := cloneManagedIssuance(issuance)
-
-		if next.Submission == nil {
-			next.Submission = &dnsid.SubmissionResult{}
-		}
-		next.Submission.State, next.Submission.EntryHash, next.Submission.ErrorCode = state, issuance.EntryHash, managedSubmissionErrorCode(err)
+		next.Submission = &dnsid.SubmissionResult{State: state, EntryHash: issuance.EntryHash, ErrorCode: managedSubmissionErrorCode(err)}
 		next.LastErrorCode = next.Submission.ErrorCode
 		next.TerminalFailure = state == dnsid.SubmissionStateRejected
 		if persistErr := persistManagedIssuance(ctx, store, next); persistErr != nil {

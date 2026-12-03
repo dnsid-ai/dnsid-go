@@ -272,7 +272,7 @@ func ResumeManagedOperationalKeyRotation(ctx context.Context, opts ResumeManaged
 	if rotation == nil || rotation.Domain == "" || rotation.LogReference == "" || len(rotation.EntryBytes) == 0 || validateManagedIdempotencyKey(rotation.IdempotencyKey) != nil || rotation.PreviousKid == "" || rotation.PreviousThumbprint == "" || rotation.NewKid == "" || rotation.NewThumbprint == "" {
 		return nil, dnsid.NewArgumentError("dnsid: complete persisted managed key rotation state is required", nil)
 	}
-	if err := validateManagedTarget(opts.RegistryClient, rotation.RegistryTarget); err != nil {
+	if err := validateManagedTarget(opts.RegistryClient, &rotation.RegistryTarget); err != nil {
 		return rotation, err
 	}
 
@@ -313,21 +313,11 @@ func ResumeManagedOperationalKeyRotation(ctx context.Context, opts ResumeManaged
 }
 
 func submitManagedRotation(ctx context.Context, client *Client, provider dnsid.KeyProvider, registry dnsid.RegistryPreparedEventClient, rotation *ManagedKeyRotationState, store ManagedKeyRotationStore, signing ApplicationSigningController, publication LocalPublicationVerifier) (*ManagedKeyRotationState, error) {
-	record := func(result *dnsid.SubmissionResult) error {
-		next := cloneManagedRotation(rotation)
-		next.Submission = cloneSubmission(result)
-		rotation = next
-		return persistManagedRotation(ctx, store, next)
-	}
-	result, err := submitOrConfirmManagedEvent(ctx, registry, client, rotation.Domain, rotation.LogReference, rotation.EntryBytes, rotation.IdempotencyKey, rotation.Submission, record)
+	result, err := submitManagedEvent(ctx, registry, client, rotation.Domain, rotation.LogReference, rotation.EntryBytes, rotation.IdempotencyKey)
 	if err != nil {
 		state, transient, retry := managedSubmissionFailure(err)
 		next := cloneManagedRotation(rotation)
-
-		if next.Submission == nil {
-			next.Submission = &dnsid.SubmissionResult{}
-		}
-		next.Submission.State, next.Submission.EntryHash, next.Submission.ErrorCode = state, rotation.EntryHash, managedSubmissionErrorCode(err)
+		next.Submission = &dnsid.SubmissionResult{State: state, EntryHash: rotation.EntryHash, ErrorCode: managedSubmissionErrorCode(err)}
 		if persistErr := persistManagedRotation(ctx, store, next); persistErr != nil {
 			return rotation, &ManagedKeyRotationSubmissionError{Rotation: cloneManagedRotation(rotation), State: state, TransientFailure: transient, RetrySameBytes: retry, Err: errors.Join(err, persistErr)}
 		}

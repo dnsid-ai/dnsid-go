@@ -118,7 +118,7 @@ PublishedRecord dnsid-registry
 RegistryAPI dnsid-registry
 RegistryChainHead dnsid-registry
 RegistryPendingEntry dnsid-registry
-RegistrySubmissionReader dnsid-registry
+SubmissionSearch dnsid-registry
 RegistryClient dnsid-registry
 RegistryClientControlledPublisher dnsid-registry
 RegistryClientOption dnsid-registry

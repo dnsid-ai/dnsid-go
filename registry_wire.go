@@ -1,6 +1,7 @@
 package dnsid
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -22,7 +23,6 @@ type registryWire interface {
 	submission([]byte, int, string) (*SubmissionResult, error)
 	lifecycle(string, string, RegistryRevocationReason) (string, any, error)
 	lifecycleResult([]byte, string) (*LifecycleResponse, error)
-	observe(*AgentDetail, string, string, uint64, *SubmissionResult) *SubmissionResult
 }
 
 func (c *HTTPRegistryClient) adapter() registryWire {
@@ -93,10 +93,6 @@ func (registryV1) lifecycleResult(b []byte, _ string) (*LifecycleResponse, error
 	return &result, nil
 }
 
-func (registryV1) observe(_ *AgentDetail, _, _ string, _ uint64, previous *SubmissionResult) *SubmissionResult {
-	return nil
-}
-
 type registryV2 struct{}
 
 func (registryV2) events() string { return "/events" }
@@ -105,7 +101,6 @@ func (registryV2) submissionError(err error, hash string) (*SubmissionResult, er
 	var apiErr *RegistryAPIError
 	if errors.As(err, &apiErr) {
 		r.ErrorCode = apiErr.Code
-		r.RejectionPending = apiErr.StatusCode == http.StatusUnprocessableEntity && (apiErr.Code == "invalid_entry" || apiErr.Code == "preparation_mismatch" || apiErr.Code == "signature_invalid")
 	}
 	return r, nil
 }
@@ -135,8 +130,8 @@ type v2Agent struct {
 }
 
 func (registryV2) creation(r *CreateAgentRequest, key string) (any, error) {
-	if key != "" || r.GovernanceDomain != "" || r.RootDomain != "" || r.ZoneID != "" || r.Tier != "" || r.Environment != "" || r.Metadata != nil || r.Managed != nil && !*r.Managed {
-		return nil, &UnsupportedRegistry{API: RegistryAPIV2, Operation: "registration selectors, metadata, client publication, or keyed creation replay"}
+	if key != "" || r.GovernanceDomain != "" || r.RootDomain != "" || r.ZoneID != "" || r.Tier != "" || r.Environment != "" || r.Metadata != nil {
+		return nil, &UnsupportedRegistry{API: RegistryAPIV2, Operation: "registration selectors, metadata, or keyed creation replay"}
 	}
 	if r.PublicKey == nil {
 		return nil, NewArgumentError("dnsid: v2 registration requires an operational public key", nil)
@@ -227,16 +222,13 @@ func (a registryV2) lifecycleResult(b []byte, id string) (*LifecycleResponse, er
 	return &LifecycleResponse{ID: d.ID, Status: d.ServerStatus}, nil
 }
 
-func (registryV2) observe(d *AgentDetail, savedRef, savedID string, seq uint64, previous *SubmissionResult) *SubmissionResult {
-	hash := previous.EntryHash
+// observe applies the v2 status rules to saved bytes. Pending means the server
+// has not taken them; indeterminate means a later entry or another registration
+// has passed them, so only the saved stream's verified history can resolve them.
+func (registryV2) observe(d *AgentDetail, savedRef string, seq uint64, hash string) *SubmissionResult {
 	r := &SubmissionResult{State: SubmissionStateIndeterminate, EntryHash: hash}
-	// The immutable stream is taken from saved lr, never the current name's lr.
-	if d.ID != savedID || d.PublicationConfig.LogRef != savedRef {
-		return r
-	}
-	if previous.RejectionPending {
-		r.State = SubmissionStateRejected
-		r.ErrorCode = previous.ErrorCode
+	// The immutable stream is taken from the saved lr, never the current name's lr.
+	if d == nil || d.PublicationConfig.LogRef != savedRef {
 		return r
 	}
 	if d.Cancelled {
@@ -268,25 +260,47 @@ func (registryV2) observe(d *AgentDetail, savedRef, savedID string, seq uint64, 
 	return r
 }
 
-// RegistrySubmissionReader reconciles persisted bytes before any retry. Pending
-// means they can be sent again; indeterminate requires verified saved-stream history.
-// A nil result means the API uses keyed resubmission rather than status observation.
-type RegistrySubmissionReader interface {
-	GetPreparedEventSubmission(context.Context, string, string, string, uint64, *SubmissionResult) (*SubmissionResult, error)
-}
-
-// GetPreparedEventSubmission reads the current registration without resubmitting.
-// savedRef must be the original stream reference, not a reference from this read.
-func (c *HTTPRegistryClient) GetPreparedEventSubmission(ctx context.Context, domain, savedRef, savedID string, seq uint64, previous *SubmissionResult) (*SubmissionResult, error) {
-	if previous == nil {
-		return nil, NewArgumentError("dnsid: saved submission is required", nil)
+// submitV2 reads the registration before sending, even the first time, since a
+// crash can lose an applied answer. It sends only bytes the server has not taken.
+func (c *HTTPRegistryClient) submitV2(ctx context.Context, fqdn string, entry []byte, hash string, search SubmissionSearch) (*SubmissionResult, error) {
+	var saved struct {
+		LR  string  `json:"lr"`
+		Seq *uint64 `json:"seq"`
 	}
-	if c.api == RegistryAPIV1 {
-		return c.adapter().observe(nil, savedRef, savedID, seq, previous), nil
+	if json.Unmarshal(entry, &saved) != nil || saved.LR == "" || saved.Seq == nil {
+		return nil, NewArgumentError("dnsid: prepared event has no lr or seq", nil)
 	}
-	d, err := c.GetAgentStatus(ctx, domain)
+	a := registryV2{}
+	d, err := c.GetAgentStatus(ctx, fqdn)
 	if err != nil {
 		return nil, err
 	}
-	return c.adapter().observe(d, savedRef, savedID, seq, previous), nil
+	r := a.observe(d, saved.LR, *saved.Seq, hash)
+	if r.State == SubmissionStatePending {
+		headers, _ := a.headers("")
+		response, _, status, err := c.doRequest(ctx, http.MethodPost, "/agent/"+url.PathEscape(fqdn)+a.events(), bytes.NewReader(entry), headers)
+		if err == nil {
+			return a.submission(response, status, hash)
+		}
+		var apiErr *RegistryAPIError
+		if !errors.As(err, &apiErr) || apiErr.StatusCode != http.StatusUnprocessableEntity {
+			return a.submissionError(err, hash)
+		}
+		// A 422 rejects these bytes only while the name still holds the saved stream.
+		if d, err = c.GetAgentStatus(ctx, fqdn); err != nil {
+			return nil, err
+		}
+		if d.PublicationConfig.LogRef == saved.LR {
+			return &SubmissionResult{State: SubmissionStateRejected, EntryHash: hash, ErrorCode: apiErr.Code}, nil
+		}
+		r = &SubmissionResult{State: SubmissionStateIndeterminate, EntryHash: hash, ErrorCode: apiErr.Code}
+	}
+	if r.State != SubmissionStateIndeterminate || search == nil {
+		return r, nil
+	}
+	found, err := search(ctx, bytes.Clone(entry))
+	if err != nil || found == nil {
+		return r, err
+	}
+	return found, nil
 }

@@ -78,7 +78,7 @@ func TestServerProcessSDKLifecycle(t *testing.T) {
 	}
 	must(t, json.NewDecoder(response.Body).Decode(&contract))
 	response.Body.Close()
-	if contract.Info.Version != "0.4.0" {
+	if contract.Info.Version != "0.3.0" {
 		t.Fatalf("contract=%s", contract.Info.Version)
 	}
 	api, err := dnsid.NewRegistryClientWithOptions(proxy.URL, dnsid.WithRegistryAPI(dnsid.RegistryAPIV2), dnsid.WithRegistryHTTPClient(httpClient))
@@ -107,7 +107,7 @@ func TestServerProcessSDKLifecycle(t *testing.T) {
 		must(t, err)
 		entry, err := binding.PreparedEntryBytes(ctx, prepared)
 		must(t, err)
-		_, err = api.SubmitPreparedEvent(ctx, registration.Domain, entry, "")
+		_, err = api.SubmitPreparedEvent(ctx, registration.Domain, entry, "", nil)
 		must(t, err)
 		_, err = api.WaitForStatus(ctx, registration.Domain, []string{"ACTIVE"}, &dnsid.WaitForStatusOptions{PollInterval: 10 * time.Millisecond, Timeout: 10 * time.Second})
 		must(t, err)
@@ -127,10 +127,11 @@ func TestServerProcessSDKLifecycle(t *testing.T) {
 	must(t, err)
 	entry, err := binding.PreparedEntryBytes(ctx, prepared)
 	must(t, err)
-	result, err := api.SubmitPreparedEvent(ctx, registration.Domain, entry, "")
+	result, err := api.SubmitPreparedEvent(ctx, registration.Domain, entry, "", nil)
 	must(t, err)
 	for result.State != dnsid.SubmissionStateAccepted {
-		result, err = api.GetPreparedEventSubmission(ctx, registration.Domain, registration.PublicationConfig.LogRef, registration.ID, 1, result)
+		// Each call reads the registration first and never sends taken bytes again.
+		result, err = api.SubmitPreparedEvent(ctx, registration.Domain, entry, "", nil)
 		must(t, err)
 		select {
 		case <-ctx.Done():
