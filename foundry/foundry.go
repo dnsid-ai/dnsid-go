@@ -31,8 +31,6 @@ type RegistryClient interface {
 	CreateLiveAgent(context.Context, *dnsid.LiveAgentRegistrationInput, string) (*dnsid.LiveProvisioningResponse, error)
 	GetOrganizationOnboarding(context.Context) (*dnsid.OrganizationOnboardingResponse, error)
 	GetAgentStatus(context.Context, string) (*dnsid.AgentDetail, error)
-	SubmitLiveProof(context.Context, string, *dnsid.LiveProofRequest) (*dnsid.LiveProofResponse, error)
-	ReissueLiveProof(context.Context, string, *dnsid.LiveProofReissueRequest) (*dnsid.LiveProofReissueResponse, error)
 	dnsid.RegistryPreparedEventClient
 }
 
@@ -338,7 +336,7 @@ func (c *Client) Create(ctx context.Context, name string) (identity *FoundryIden
 			doc.IdentityID = response.AgentID
 			doc.RegistryStatus = response.Status
 			if callErr == nil {
-				if err := recordChallenge(doc, response); err != nil {
+				if err := recordIdentity(doc, response); err != nil {
 					return nil, err
 				}
 			}
@@ -699,11 +697,6 @@ func (i *FoundryIdentity) Active(ctx context.Context) (identity *FoundryIdentity
 	}
 	if err := registryOutcome(doc); err != nil {
 		return nil, err
-	}
-	if doc.Proof != nil && doc.Proof.Outcome != "accepted" {
-		if err := i.prove(ctx, lease, doc); err != nil {
-			return nil, err
-		}
 	}
 	detail, err := i.client.waitForRegistryReady(ctx, lease, doc)
 	if err != nil {
