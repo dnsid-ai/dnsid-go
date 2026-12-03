@@ -78,6 +78,11 @@ Prepared-event clients, including Foundry dependencies, must implement
 automatically. `SubmitPreparedEvent` takes a final `dnsid.SubmissionSearch`,
 which may be nil; wrappers must forward it.
 
+`RegistryClient` now embeds `RegistryPreparedEventClient`. Custom implementations
+must provide its preparation/submission methods and `RegistryTarget`, and change
+cancel to `CancelAgent(ctx, fqdn, agentID ...string)`. Existing v1 calls without
+an ID still work; v2 requires the saved stream ID.
+
 Managed issuance and rotation records now contain `registry_target`; Foundry
 recovery documents save `registryApi: "v1"`. Recovery requires the saved URL and
 an explicit `v1` or `v2` API. Resume rejects missing or changed bindings before
@@ -105,6 +110,12 @@ as a query condition. Unregister, Foundry/Live/proof, and client signature
 publication are unavailable. No OIDC issuer is inferred. V2 submission reads
 status first and searches verified saved-stream history only when the status
 cannot locate the saved bytes.
+
+`AwaitRegistryManagedPublication` now requires readers to return the immutable
+ID, registry URL/API, and publication configuration matching the local identity,
+including on v1. Verified publication must also match that configuration and the
+local operational key or a verified successor.
+
 See [registry recovery](OPERATIONS.md#registry-contracts-and-recovery) for
 supported operations and unresolved-outcome handling.
 

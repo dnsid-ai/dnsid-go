@@ -91,6 +91,12 @@ indeterminate and signing paused. Without a search or a matching history entry,
 the SDK does not resubmit those bytes or prepare a new event. An application or
 operator must decide how to recover, such as revocation and reissuance.
 
+`ShouldRetrySameBytes()` is a replay recommendation, not a general resume flag.
+V2 registry errors return false because recovery must reconcile status before
+resending. For an indeterminate error, resume the saved operation through
+`ResumeManagedIssuance` or `ResumeManagedOperationalKeyRotation` even when this
+flag is false. False never permits changing saved bytes or preparing a replacement.
+
 The SDK does not depend on publication/append order. Rotation still verifies
 the new public key and lifecycle evidence, persists activation, and only then
 releases the signing pause. Issuance completion still requires the caller to
@@ -99,7 +105,6 @@ verify public DNS, JWKS, and status.
 Run `bash scripts/test-server.sh ~/server` for the local interoperability checks.
 The script builds and runs the server binary and a separate TLS/SQLite/Tessera
 fixture, with local module replacements and no server dependency in this SDK.
-See [validation notes](docs/registry-v2-interop.md) for coverage and choices.
 
 ## HTTP transport, timeouts, redirects, and retries
 

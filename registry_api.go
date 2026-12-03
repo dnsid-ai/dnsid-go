@@ -51,11 +51,12 @@ func (c *HTTPRegistryClient) RegistryTarget() RegistryConfig {
 }
 
 // Validate requires a canonical registry URL and an explicit resolved API.
+// Plaintext authorization remains the responsibility of the actual client.
 func (target RegistryConfig) Validate() error {
 	if target.RegistryURL == "" || target.API == "" {
 		return NewArgumentError("dnsid: resolved registry URL and API are required", nil)
 	}
-	client, err := NewRegistryClientWithOptions(target.RegistryURL, WithRegistryAPI(target.API))
+	client, err := NewRegistryClientWithOptions(target.RegistryURL, WithRegistryAPI(target.API), WithInsecureHTTP())
 	if err != nil {
 		return err
 	}

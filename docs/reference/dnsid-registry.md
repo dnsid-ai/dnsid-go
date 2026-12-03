@@ -899,7 +899,7 @@ func (api RegistryAPI) Validate() error
 Validate rejects unknown management contracts.
 
 <a name="RegistryAPIError"></a>
-## type [RegistryChainHead](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry_api.go#L102-L109>)
+## type [RegistryChainHead](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry_api.go#L103-L110>)
 
 RegistryChainHead locates the most recently finished lifecycle entry. Its exact\-byte hash can reconcile a management operation; protocol verification still requires the log binding.
 
@@ -1015,7 +1015,7 @@ func WithRegistryHTTPClient(client *http.Client) RegistryClientOption
 WithRegistryHTTPClient sets a custom HTTP client for the registry client.
 
 <a name="RegistryConfig"></a>
-## type [RegistryPendingEntry](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry_api.go#L94-L97>)
+## type [RegistryPendingEntry](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry_api.go#L95-L98>)
 
 RegistryPendingEntry identifies bytes held by the server for append.
 

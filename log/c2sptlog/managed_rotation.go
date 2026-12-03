@@ -130,9 +130,10 @@ func (e *ManagedKeyRotationSubmissionError) Unwrap() error {
 // Transient reports whether retrying the operation may succeed.
 func (e *ManagedKeyRotationSubmissionError) Transient() bool { return e != nil && e.TransientFailure }
 
-// ShouldRetrySameBytes reports whether recovery must reuse the exact persisted
-// bytes and operation key through the selected registry adapter. V1 resends the
-// same idempotency key; v2 reconciles registration status before any resend.
+// ShouldRetrySameBytes reports whether this error recommends exact-byte replay.
+// V2 registry errors return false because status must be reconciled first.
+// Resume an indeterminate saved operation even when this flag is false; false
+// never permits changing saved bytes or preparing a replacement.
 func (e *ManagedKeyRotationSubmissionError) ShouldRetrySameBytes() bool {
 	return e != nil && e.RetrySameBytes
 }

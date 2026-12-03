@@ -959,13 +959,13 @@ type RegistryConfig struct {
 ```
 
 <a name="RegistryConfig.Validate"></a>
-### func \(RegistryConfig\) [Validate](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry_api.go#L54>)
+### func \(RegistryConfig\) [Validate](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry_api.go#L55>)
 
 ```go
 func (target RegistryConfig) Validate() error
 ```
 
-Validate requires a canonical registry URL and an explicit resolved API.
+Validate requires a canonical registry URL and an explicit resolved API. Plaintext authorization remains the responsibility of the actual client.
 
 <a name="RegistryPendingEntry"></a>
 ## type [SDKConformanceMetadata](<https://github.com/dnsid-ai/dnsid-go/blob/main/conformance.go#L7-L13>)

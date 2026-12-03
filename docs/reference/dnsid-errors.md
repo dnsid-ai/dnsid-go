@@ -193,7 +193,7 @@ func (e *RegistryWorkflowError) Unwrap() error
 Unwrap returns the cancellation or timeout that interrupted the workflow.
 
 <a name="RetireAgentRequest"></a>
-## type [UnsupportedRegistry](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry_api.go#L70-L74>)
+## type [UnsupportedRegistry](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry_api.go#L71-L75>)
 
 UnsupportedRegistry reports an operation the selected contract cannot perform safely. The client sends no request.
 
@@ -206,7 +206,7 @@ type UnsupportedRegistry struct {
 ```
 
 <a name="UnsupportedRegistry.Error"></a>
-### func \(\*UnsupportedRegistry\) [Error](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry_api.go#L76>)
+### func \(\*UnsupportedRegistry\) [Error](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry_api.go#L77>)
 
 ```go
 func (e *UnsupportedRegistry) Error() string
@@ -215,7 +215,7 @@ func (e *UnsupportedRegistry) Error() string
 
 
 <a name="UnsupportedRegistry.Transient"></a>
-### func \(\*UnsupportedRegistry\) [Transient](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry_api.go#L87>)
+### func \(\*UnsupportedRegistry\) [Transient](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry_api.go#L88>)
 
 ```go
 func (e *UnsupportedRegistry) Transient() bool
@@ -224,7 +224,7 @@ func (e *UnsupportedRegistry) Transient() bool
 Transient reports false because retrying cannot add the missing capability.
 
 <a name="UnsupportedRegistry.Unwrap"></a>
-### func \(\*UnsupportedRegistry\) [Unwrap](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry_api.go#L84>)
+### func \(\*UnsupportedRegistry\) [Unwrap](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry_api.go#L85>)
 
 ```go
 func (e *UnsupportedRegistry) Unwrap() error
