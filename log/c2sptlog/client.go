@@ -156,6 +156,8 @@ type preloadedHistory struct {
 	expires time.Time
 	now     func() time.Time
 	scan    *completeScan
+	// complete is the evidence behind entries; VerifyNonRevocation reuses it while fresh.
+	complete *CompleteHistoryResult
 }
 
 func (h *preloadedHistory) checkExpiry() error {
@@ -713,8 +715,15 @@ func (c *Client) VerifyNonRevocation(ctx context.Context, domain string, at time
 		return dnsidlog.LoggedStateEvidence{}, dnsid.NewVerificationError(dnsid.VerificationCodeInvalidEvidence, false, "dnsid: c2sp-tlog non-revocation requires a positive maximum checkpoint age", nil)
 	}
 	ctx = withScanEvidence(ctx)
-	completeHistory, err := complete.RebuildCompleteHistory(ctx, c.ref, domain)
-	if err != nil {
+	// Reuse the history verified for binding while MaxCheckpointAge still accepts it; a second fetch adds no freshness guarantee.
+	var completeHistory CompleteHistoryResult
+	if h := c.preloaded; h != nil && h.domain == domain && h.complete != nil && h.checkExpiry() == nil &&
+		c.policy.now().Sub(h.complete.FreshnessTime) < c.policy.MaxCheckpointAge {
+		completeHistory = *h.complete
+		if evidence, ok := ctx.Value(scanEvidenceKey{}).(*scanEvidence); ok {
+			evidence.scan = h.scan
+		}
+	} else if completeHistory, err = complete.RebuildCompleteHistory(ctx, c.ref, domain); err != nil {
 		var verificationErr *dnsid.VerificationError
 		if errors.As(err, &verificationErr) {
 			return dnsidlog.LoggedStateEvidence{}, err
@@ -974,7 +983,8 @@ func (c *Client) PreloadHistory(ctx context.Context, domain string) (dnsidlog.Lo
 	default:
 		return c, nil
 	}
-	entries, err := source.RebuildHistory(ctx, c.ref, domain)
+	// Both preloadable sources are complete; keep the completeness evidence with the entries.
+	complete, err := source.(CompleteSource).RebuildCompleteHistory(ctx, c.ref, domain)
 	if err != nil {
 		return nil, logVerificationError(err, true)
 	}
@@ -984,7 +994,7 @@ func (c *Client) PreloadHistory(ctx context.Context, domain string) (dnsidlog.Lo
 	if err := history.checkExpiry(); err != nil {
 		return nil, logVerificationError(err, false)
 	}
-	history.entries = entries
+	history.entries, history.complete = complete.Entries, &complete
 	if evidence, ok := ctx.Value(scanEvidenceKey{}).(*scanEvidence); ok {
 		history.scan = evidence.scan
 	}
