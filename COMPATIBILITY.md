@@ -70,6 +70,49 @@ failed attempts from `RegistrationError` with the same request and key; a failur
 does not establish that no agent exists. Publication configuration is not trust
 policy. Managed Live remains the separate HTTP 202 operation.
 
+### Optional managed registration selector
+
+`AgentRegistrationInput.Managed` and `CreateAgentRequest.Managed` are now
+`*bool`. Leave them nil to omit the selector, or use `new(true)` or `new(false)`
+to select an explicit value. Existing boolean assignments and reads need updating.
+V2 rejects explicit false before sending a request; omission still selects
+registry-managed publication. V1 retains its existing selector behavior.
+
+### Managed recovery records and injected clients
+
+Prepared-event clients, including Foundry dependencies, must implement
+`RegistryTarget() dnsid.RegistryConfig` with a canonical URL and resolved
+`v1` or `v2` API. Wrappers embedding `RegistryPreparedEventClient` forward it
+automatically. Prepared-event wrappers must also forward
+`GetPreparedEventSubmission()` to retain submission recovery.
+
+Managed issuance and rotation records now contain `registry_target`; Foundry
+recovery documents save `registryApi: "v1"`. A missing saved API means v1.
+Resume rejects changed targets before requests. A missing URL requires an
+explicit operator recovery decision; the SDK does not fill it from current settings.
+
+### Alternate registry management
+
+Existing callers retain the original `/api/v1` contract. Select
+`WithRegistryAPI(RegistryAPIV2)` or `DNSID_REGISTRY_API=v2` for the alternate
+server's `/v2` contract, version `0.4.0` (`info.version` in its OpenAPI document).
+An explicit base URL is required for v2; only v1
+can use the loopback default. This selection is not protocol negotiation.
+
+All registry clients now reject redirects, including original `/api/v1` clients
+and clients supplied through `WithRegistryHTTPClient`. Configure the final base
+URL directly; previous loopback redirect allowances and custom redirect policies
+no longer apply to registry management calls.
+
+V2 creation has no keyed replay and rejects unsupported selectors and metadata.
+Its immutable ID is `stream_id`; revoke, retire, and cancel send the saved ID
+as a query condition. Unregister, Foundry/Live/proof, and client signature
+publication are unavailable. No OIDC issuer is inferred. Managed submission
+recovery reads status first and searches verified saved-stream history only
+when the status cannot locate the saved bytes.
+See [registry recovery](OPERATIONS.md#registry-contracts-and-recovery) for
+supported operations and unresolved-outcome handling.
+
 ### Since v0.36.0: breaking C2SP logical-identity correction
 
 This SDK targets DNSid C2SP method revision

@@ -58,6 +58,14 @@ type managedIssuanceRegistry struct {
 	blocked         func() bool
 }
 
+func (*managedIssuanceRegistry) GetPreparedEventSubmission(context.Context, string, string, string, uint64, *dnsid.SubmissionResult) (*dnsid.SubmissionResult, error) {
+	return nil, nil
+}
+
+func (*managedIssuanceRegistry) RegistryTarget() dnsid.RegistryConfig {
+	return dnsid.RegistryConfig{RegistryURL: "https://registry.example", API: dnsid.RegistryAPIV1}
+}
+
 func (r *managedIssuanceRegistry) PrepareIssuance(ctx context.Context, domain, _ string) (*dnsid.PreparedRegistryEvent, error) {
 	r.prepareCalls++
 	if r.prepareErr != nil {

@@ -1,0 +1,292 @@
+package dnsid
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"time"
+)
+
+// Each management adapter owns its wire names and submission semantics.
+type registryWire interface {
+	creation(*CreateAgentRequest, string) (any, error)
+	created([]byte) (*CreateAgentResponse, error)
+	detail([]byte) (*AgentDetail, error)
+	preparation(string) string
+	headers(string) (map[string]string, error)
+	events() string
+	submissionError(error, string) (*SubmissionResult, error)
+	submission([]byte, int, string) (*SubmissionResult, error)
+	lifecycle(string, string, RegistryRevocationReason) (string, any, error)
+	lifecycleResult([]byte, string) (*LifecycleResponse, error)
+	observe(*AgentDetail, string, string, uint64, *SubmissionResult) *SubmissionResult
+}
+
+func (c *HTTPRegistryClient) adapter() registryWire {
+	if c.api == RegistryAPIV2 {
+		return registryV2{}
+	}
+	return registryV1{}
+}
+
+type registryV1 struct{}
+
+func (registryV1) events() string                                                 { return "/tlog/events" }
+func (registryV1) submissionError(err error, _ string) (*SubmissionResult, error) { return nil, err }
+
+func (registryV1) creation(r *CreateAgentRequest, _ string) (any, error) { return r, nil }
+func (registryV1) created(b []byte) (*CreateAgentResponse, error) {
+	var r CreateAgentResponse
+	err := json.Unmarshal(b, &r)
+	return &r, err
+}
+func (registryV1) detail(b []byte) (*AgentDetail, error) {
+	var r AgentDetail
+	err := json.Unmarshal(b, &r)
+	return &r, err
+}
+func (registryV1) preparation(kind string) string { return "/tlog/" + kind + "/prepare" }
+func (registryV1) headers(key string) (map[string]string, error) {
+	if err := validateRegistryIdempotencyKey(key); err != nil {
+		return nil, err
+	}
+	return map[string]string{"Content-Type": "application/json", "Idempotency-Key": key}, nil
+}
+func (registryV1) submission(b []byte, _ int, hash string) (*SubmissionResult, error) {
+	var r SubmissionResult
+	if err := json.Unmarshal(b, &r); err != nil {
+		return nil, NewParseError("dnsid: parsing registry submission response", err)
+	}
+	switch r.State {
+	case SubmissionStatePending, SubmissionStatePrepared, SubmissionStateSubmitting, SubmissionStateAccepted, SubmissionStateRejected, SubmissionStateIndeterminate:
+	default:
+		return nil, NewValidationError(fmt.Sprintf("dnsid: registry returned unknown submission state %q", r.State), nil)
+	}
+	if r.State == SubmissionStateAccepted && r.EntryHash != hash {
+		return nil, NewValidationError(fmt.Sprintf("dnsid: registry accepted entry hash %q, want %q for exact submitted bytes", r.EntryHash, hash), nil)
+	}
+	return &r, nil
+}
+func (registryV1) lifecycle(action, id string, reason RegistryRevocationReason) (string, any, error) {
+	switch action {
+	case "revoke":
+		if reason == RegistryRevocationReasonSuperseded {
+			return "", nil, NewArgumentError("dnsid: v1 does not support the superseded revocation reason", nil)
+		}
+		return "", &RevokeAgentRequest{AgentID: id, Reason: reason}, nil
+	case "retire":
+		return "", &RetireAgentRequest{AgentID: id}, nil
+	default:
+		return "", nil, nil
+	}
+}
+func (registryV1) lifecycleResult(b []byte, _ string) (*LifecycleResponse, error) {
+	var result LifecycleResponse
+	if len(b) > 0 {
+		if err := json.Unmarshal(b, &result); err != nil {
+			return nil, NewParseError("dnsid: parsing lifecycle response", err)
+		}
+	}
+	return &result, nil
+}
+
+func (registryV1) observe(_ *AgentDetail, _, _ string, _ uint64, previous *SubmissionResult) *SubmissionResult {
+	return nil
+}
+
+type registryV2 struct{}
+
+func (registryV2) events() string { return "/events" }
+func (registryV2) submissionError(err error, hash string) (*SubmissionResult, error) {
+	r := &SubmissionResult{State: SubmissionStateIndeterminate, EntryHash: hash}
+	var apiErr *RegistryAPIError
+	if errors.As(err, &apiErr) {
+		r.ErrorCode = apiErr.Code
+		r.RejectionPending = apiErr.StatusCode == 422 && (apiErr.Code == "invalid_entry" || apiErr.Code == "preparation_mismatch" || apiErr.Code == "signature_invalid")
+	}
+	return r, nil
+}
+
+type v2Record struct {
+	V  string `json:"v"`
+	GI string `json:"gi"`
+	KU string `json:"ku"`
+	EK string `json:"ek"`
+	LR string `json:"lr"`
+	SU string `json:"su"`
+	CU string `json:"cu"`
+}
+type v2Agent struct {
+	FQDN       string                 `json:"fqdn"`
+	Display    string                 `json:"fqdn_display"`
+	Name       string                 `json:"display_name"`
+	StreamID   string                 `json:"stream_id"`
+	State      string                 `json:"state"`
+	Cancelled  bool                   `json:"cancelled"`
+	Transition time.Time              `json:"last_transition_at"`
+	Reason     string                 `json:"revocation_reason"`
+	Record     v2Record               `json:"record"`
+	DNS        string                 `json:"dns"`
+	Head       *RegistryChainHead     `json:"chain_head"`
+	Pending    []RegistryPendingEntry `json:"pending_entries"`
+}
+
+func (registryV2) creation(r *CreateAgentRequest, key string) (any, error) {
+	if key != "" || r.GovernanceDomain != "" || r.RootDomain != "" || r.ZoneID != "" || r.Tier != "" || r.Environment != "" || r.Metadata != nil || r.Managed != nil && !*r.Managed {
+		return nil, &UnsupportedRegistry{API: RegistryAPIV2, Operation: "registration selectors, metadata, client publication, or keyed creation replay"}
+	}
+	if r.PublicKey == nil {
+		return nil, NewArgumentError("dnsid: v2 registration requires an operational public key", nil)
+	}
+	return struct {
+		FQDN string `json:"fqdn,omitempty"`
+		Name string `json:"display_name,omitempty"`
+		Key  any    `json:"public_key"`
+		CU   string `json:"capabilities_url,omitempty"`
+	}{r.Domain, r.Name, r.PublicKey, r.CapabilitiesURL}, nil
+}
+func (a registryV2) created(b []byte) (*CreateAgentResponse, error) {
+	d, err := a.detail(b)
+	if d == nil {
+		return nil, err
+	}
+	return &CreateAgentResponse{ID: d.ID, Domain: d.Domain, DomainDisplay: d.DomainDisplay, Name: d.Name, Status: d.Status, StatusURL: d.StatusURL, PublicationConfig: d.PublicationConfig}, err
+}
+func (registryV2) detail(b []byte) (*AgentDetail, error) {
+	var a v2Agent
+	if err := json.Unmarshal(b, &a); err != nil {
+		return nil, err
+	}
+	if a.StreamID == "" || a.FQDN == "" {
+		return nil, NewValidationError("dnsid: v2 response has no fqdn or stream_id", nil)
+	}
+	p := a.Record
+	d := &AgentDetail{ID: a.StreamID, Domain: a.FQDN, DomainDisplay: a.Display, Name: a.Name, Status: a.State, ServerStatus: a.State, Managed: "dnsid", DNSPublished: a.DNS == "published", StatusURL: p.SU, ChainHead: a.Head, PendingEntries: a.Pending, Cancelled: a.Cancelled, Raw: append(json.RawMessage(nil), b...), PublicationConfig: PublicationConfig{PublishProfile: p.V, GovernanceID: p.GI, KeyURL: p.KU, EntityKeyURL: p.EK, LogRef: p.LR, StatusURL: p.SU, CapabilitiesURL: p.CU}}
+	if !a.Cancelled {
+		status := &AgentStatus{State: AgentState(a.State), LastTransitionAt: a.Transition, RevocationReason: a.Reason}
+		if err := status.Validate(); err != nil {
+			return d, err
+		}
+		d.ProtocolStatus = status
+	}
+	return d, nil
+}
+func (registryV2) preparation(kind string) string { return "/prepare/" + kind }
+func (registryV2) headers(_ string) (map[string]string, error) {
+	return map[string]string{"Content-Type": "application/json"}, nil
+}
+func (registryV2) submission(b []byte, status int, hash string) (*SubmissionResult, error) {
+	var wire struct {
+		State string  `json:"state"`
+		Hash  string  `json:"entry_hash"`
+		Index *uint64 `json:"index"`
+		Ref   string  `json:"event_ref"`
+		KeyID string  `json:"key_id"`
+	}
+	r := &SubmissionResult{State: SubmissionStateIndeterminate, EntryHash: hash}
+	if json.Unmarshal(b, &wire) != nil || wire.Hash != hash {
+		return r, nil
+	}
+	switch {
+	case status == http.StatusOK && wire.State == "logged":
+		if wire.Index != nil && wire.Ref != "" {
+			r.State = SubmissionStateAccepted
+			r.Index = wire.Index
+			r.LogRef = wire.Ref
+			r.KeyID = wire.KeyID
+		}
+	case status == http.StatusAccepted && wire.State == "queued":
+		r.State = SubmissionStateSubmitting
+	}
+	return r, nil
+}
+func (registryV2) lifecycle(action, id string, reason RegistryRevocationReason) (string, any, error) {
+	if id == "" {
+		return "", nil, NewArgumentError("dnsid: saved stream ID is required", nil)
+	}
+	var body any
+	if action == "revoke" {
+		codes := map[RegistryRevocationReason]string{RegistryRevocationReasonOwnerRequest: "cessationOfOperation", RegistryRevocationReasonKeyCompromise: "keyCompromise", RegistryRevocationReasonPolicyViolation: "policyViolation", RegistryRevocationReasonSuperseded: "superseded"}
+		body = struct {
+			Reason string `json:"reason"`
+		}{codes[reason]}
+	}
+	return "?" + url.Values{"stream_id": {id}}.Encode(), body, nil
+}
+func (a registryV2) lifecycleResult(b []byte, id string) (*LifecycleResponse, error) {
+	d, err := a.detail(b)
+	if err != nil {
+		return nil, err
+	}
+	if d.ID != id {
+		return nil, NewValidationError("dnsid: lifecycle response identifies another registration", nil)
+	}
+	return &LifecycleResponse{ID: d.ID, Status: d.ServerStatus}, nil
+}
+
+func (registryV2) observe(d *AgentDetail, savedRef, savedID string, seq uint64, previous *SubmissionResult) *SubmissionResult {
+	hash := previous.EntryHash
+	r := &SubmissionResult{State: SubmissionStateIndeterminate, EntryHash: hash}
+	// The immutable stream is taken from saved lr, never the current name's lr.
+	if d.ID != savedID || d.PublicationConfig.LogRef != savedRef {
+		return r
+	}
+	if previous.RejectionPending {
+		r.State = SubmissionStateRejected
+		r.ErrorCode = previous.ErrorCode
+		return r
+	}
+	if d.Cancelled {
+		r.State = SubmissionStateRejected
+		r.ErrorCode = "cancelled"
+		return r
+	}
+	for _, p := range d.PendingEntries {
+		if p.EntryHash == hash {
+			r.State = SubmissionStateSubmitting
+			return r
+		}
+	}
+	if h := d.ChainHead; h != nil && h.EntryHash == hash {
+		r.State = SubmissionStateAccepted
+		r.Index = &h.Index
+		r.LogRef = h.LogRef
+		return r
+	}
+	if h := d.ChainHead; h != nil && h.Sequence >= seq {
+		return r
+	}
+	for _, p := range d.PendingEntries {
+		if p.Sequence >= seq {
+			return r
+		}
+	}
+	r.State = SubmissionStatePending
+	return r
+}
+
+// RegistrySubmissionReader reconciles persisted bytes before any retry. Pending
+// means they can be sent again; indeterminate requires verified saved-stream history.
+// A nil result means the API uses keyed resubmission rather than status observation.
+type RegistrySubmissionReader interface {
+	GetPreparedEventSubmission(context.Context, string, string, string, uint64, *SubmissionResult) (*SubmissionResult, error)
+}
+
+// GetPreparedEventSubmission reads the current registration without resubmitting.
+// savedRef must be the original stream reference, not a reference from this read.
+func (c *HTTPRegistryClient) GetPreparedEventSubmission(ctx context.Context, domain, savedRef, savedID string, seq uint64, previous *SubmissionResult) (*SubmissionResult, error) {
+	if previous == nil {
+		return nil, NewArgumentError("dnsid: saved submission is required", nil)
+	}
+	if c.api == RegistryAPIV1 {
+		return c.adapter().observe(nil, savedRef, savedID, seq, previous), nil
+	}
+	d, err := c.GetAgentStatus(ctx, domain)
+	if err != nil {
+		return nil, err
+	}
+	return c.adapter().observe(d, savedRef, savedID, seq, previous), nil
+}

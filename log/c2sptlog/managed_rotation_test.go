@@ -40,6 +40,14 @@ type managedRotationRegistry struct {
 	mutateEntry               func([]byte) []byte
 }
 
+func (*managedRotationRegistry) GetPreparedEventSubmission(context.Context, string, string, string, uint64, *dnsid.SubmissionResult) (*dnsid.SubmissionResult, error) {
+	return nil, nil
+}
+
+func (*managedRotationRegistry) RegistryTarget() dnsid.RegistryConfig {
+	return dnsid.RegistryConfig{RegistryURL: "https://registry.example", API: dnsid.RegistryAPIV1}
+}
+
 func (r *managedRotationRegistry) PrepareIssuance(context.Context, string, string) (*dnsid.PreparedRegistryEvent, error) {
 	return nil, errors.New("unexpected PrepareIssuance")
 }
@@ -241,7 +249,7 @@ func TestManagedOperationalKeyRotationAccepted(t *testing.T) {
 	if err != nil || event.PreviousOperationalSignature == "" || event.NewOperationalSignature == "" {
 		t.Fatalf("completed KEY_ROTATION signatures: event=%#v err=%v", event, err)
 	}
-	if len(persisted) != 4 || persisted[0].Submission != nil || persisted[1].Submission.State != dnsid.SubmissionStateAccepted || !persisted[2].Activated || !persisted[2].ApplicationSigningPaused || persisted[3].ApplicationSigningPaused {
+	if len(persisted) != 5 || persisted[0].Submission != nil || persisted[1].Submission.State != dnsid.SubmissionStateIndeterminate || persisted[2].Submission.State != dnsid.SubmissionStateAccepted || !persisted[3].Activated || !persisted[3].ApplicationSigningPaused || persisted[4].ApplicationSigningPaused {
 		t.Fatalf("persisted states = %#v", persisted)
 	}
 }

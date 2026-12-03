@@ -7,7 +7,10 @@ signs the registry-prepared canonical identity record with the local entity key 
 authority) or waits for registry-managed DNS publication and verifies the published record.
 
 The registry client comes from `config.RegistryClientFromEnvironment(nil)`: `DNSID_REGISTRY_URL` and
-`DNSID_API_KEY`, defaulting to the local registry at `http://127.0.0.1:7755`.
+`DNSID_API_KEY`, and `DNSID_REGISTRY_API`, defaulting to the original local registry at
+`http://127.0.0.1:7755`. Set `DNSID_REGISTRY_API=v2` for the alternate server.
+This example does not create an identity or countersign its ISSUANCE. Complete
+alternate issuance first; its client-controlled signature publication is unsupported.
 
 ## Local
 

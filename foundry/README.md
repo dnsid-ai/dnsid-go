@@ -3,7 +3,11 @@
 This subpackage implements Known Foundry named caller-key Live creation, not
 generic DNSid registration. It remains gated until the server's named-Live
 requirements are released. There is no sandbox fallback, replacement flow, or
-extra capability probe.
+extra capability probe. Foundry requires the `v1` management contract, including
+for injected clients. Injected clients must retain `RegistryTarget()` through
+wrappers. Recovery documents save and validate `registryApi: "v1"` alongside
+the registry URL and account binding; older records without that field are
+rejected rather than retargeted from current configuration.
 
 Contract source: `dnsid-sdk-compliance` commit `56d0e77`.
 

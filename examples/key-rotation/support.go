@@ -24,6 +24,7 @@ type demo struct {
 	provider     *dnsid.LocalKeyProvider
 	manager      *dnsid.IdentityManager
 	registry     *dnsid.HTTPRegistryClient
+	logClient    *c2sptlog.Client
 	profile      *jose.Profile
 	publication  *dnsid.VerifiedDomain
 	paused       bool
@@ -92,20 +93,37 @@ func openDemo(ctx context.Context) (*demo, error) {
 		return nil, fmt.Errorf("saved identity binding changed")
 	}
 	d.logReference = identity.LogRef
+	d.registry, err = config.RegistryClientFromEnvironment(nil)
+	if err != nil {
+		return nil, err
+	}
+	target := d.registry.RegistryTarget()
+	if d.rotation != nil && d.rotation.RegistryTarget != target {
+		return nil, fmt.Errorf("saved registry contract or URL changed")
+	}
 	// Terminal recovery must not run network-backed configuration discovery.
 	if d.rotation != nil && d.rotation.Activated {
 		d.manager, err = dnsid.NewIdentityManager(loaded.Dnsid, d.provider)
 	} else {
-		d.manager, err = config.Construct(ctx, loaded, config.Dependencies{KeyProvider: d.provider})
+		logs, logErr := config.LogRegistryFromTrust(ctx, loaded.LogTrust, loaded.Dnsid.Transport)
+		if logErr != nil {
+			return nil, logErr
+		}
+		d.manager, err = config.Construct(ctx, loaded, config.Dependencies{KeyProvider: d.provider, LogRegistry: logs})
+		if err != nil {
+			return nil, err
+		}
+		reader, readErr := logs.NewReader(d.logReference)
+		if readErr != nil {
+			return nil, readErr
+		}
+		client, ok := reader.(*c2sptlog.Client)
+		if !ok {
+			return nil, fmt.Errorf("proof-backed c2sp-tlog client is required")
+		}
+		d.logClient = client
 	}
 	if err != nil {
-		return nil, err
-	}
-	d.registry, err = dnsid.NewRegistryClient(loaded.Registry.RegistryURL)
-	if err != nil {
-		return nil, err
-	}
-	if err := d.registry.SetAuthToken(os.Getenv("DNSID_API_KEY")); err != nil {
 		return nil, err
 	}
 	// shortcut: one process owns this store; add locking and request draining before sharing it.
