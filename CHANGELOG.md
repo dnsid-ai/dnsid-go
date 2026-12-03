@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.49.1] - 2026-12-03
+
+### Bug Fixes
+
+- fix: report missing log reader for delegated governance ([#166](https://github.com/dnsid-ai/dnsid-go/pull/166))
+- fix: reuse fresh preloaded bundle for non-revocation ([#175](https://github.com/dnsid-ai/dnsid-go/pull/175))
+
+### Documentation
+
+- docs: add multiple trusted log providers example ([#165](https://github.com/dnsid-ai/dnsid-go/pull/165))
+
 ## [0.49.0] - 2026-11-24
 
 ### Features
