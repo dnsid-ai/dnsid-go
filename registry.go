@@ -736,16 +736,16 @@ func (c *HTTPRegistryClient) PublishSignature(ctx context.Context, domain, sig s
 
 // --- New RegistryClient methods ---
 
-// CreateAgent performs ordinary registration without retry-safe replay.
+// CreateAgent performs ordinary registration without automatic retries.
 // The registry resolves hosting; no legacy defaults are injected.
 // Use CreateLiveAgent for managed Live registration.
 func (c *HTTPRegistryClient) CreateAgent(ctx context.Context, req *CreateAgentRequest) (*CreateAgentResponse, error) {
 	return c.CreateAgentWithIdempotencyKey(ctx, req, "")
 }
 
-// CreateAgentWithIdempotencyKey creates an ordinary HTTP 201 registration.
-// Retry only with the same request and non-empty key on the original registry.
-// RegistryAPIV2 rejects non-empty creation keys. No SDK retry loop occurs.
+// CreateAgentWithIdempotencyKey creates an ordinary registration without automatic retries.
+// V1 accepts HTTP 201; retry with the same request and non-empty key on the original registry.
+// V2 requires an explicit domain and an empty key, and accepts HTTP 201 or a pre-issuance HTTP 200 replay.
 func (c *HTTPRegistryClient) CreateAgentWithIdempotencyKey(ctx context.Context, req *CreateAgentRequest, idempotencyKey string) (*CreateAgentResponse, error) {
 	return c.createAgent(ctx, req, idempotencyKey, nil)
 }
@@ -831,8 +831,8 @@ func (c *HTTPRegistryClient) createAgent(ctx context.Context, req *CreateAgentRe
 	if err == nil {
 		response, err = c.adapter().created(data)
 	}
-	if err == nil && status != http.StatusCreated {
-		err = NewValidationError(fmt.Sprintf("dnsid: registry returned HTTP %d, want HTTP 201", status), nil)
+	if err == nil && status != http.StatusCreated && !(c.api == RegistryAPIV2 && status == http.StatusOK) {
+		err = NewValidationError(fmt.Sprintf("dnsid: registry returned unexpected registration HTTP status %d", status), nil)
 	}
 	if err == nil {
 		err = validateRegistrationCreation(&normalized, response)
@@ -908,12 +908,11 @@ func (c *HTTPRegistryClient) UnregisterAgent(ctx context.Context, fqdn string) e
 	return err
 }
 
-// ListAgents lists the caller's agents. A nil opts requests the first page
+// ListAgents lists registrations. A nil opts requests the first page
 // with the server's default limit; use the response's NextCursor to page.
+// V2 defaults to registrations that have not ended; IDs are stream IDs.
+// V2 leaves Environment and UpdatedAt unset because its contract has neither field.
 func (c *HTTPRegistryClient) ListAgents(ctx context.Context, opts *ListAgentsOptions) (*AgentListResponse, error) {
-	if c.api == RegistryAPIV2 {
-		return nil, c.unsupported("ListAgents")
-	}
 	path := "/agent"
 	if opts != nil {
 		params := url.Values{}
@@ -921,11 +920,18 @@ func (c *HTTPRegistryClient) ListAgents(ctx context.Context, opts *ListAgentsOpt
 			params.Set("limit", fmt.Sprintf("%d", opts.Limit))
 		}
 		if opts.Cursor != "" {
-			params.Set("cursor", opts.Cursor)
+			cursorParam := "cursor"
+			if c.api == RegistryAPIV2 {
+				cursorParam = "next"
+			}
+			params.Set(cursorParam, opts.Cursor)
 		}
 		if encoded := params.Encode(); encoded != "" {
 			path += "?" + encoded
 		}
+	}
+	if c.api == RegistryAPIV2 {
+		return c.listV2(ctx, path)
 	}
 	return registryJSON[AgentListResponse](c, ctx, http.MethodGet, path, nil)
 }

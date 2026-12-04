@@ -147,7 +147,7 @@ func TestServerProcessSDKLifecycle(t *testing.T) {
 	retiring, _, _ := issue("retire")
 	_, err = api.RetireAgent(ctx, retiring.Domain, &dnsid.RetireAgentRequest{AgentID: retiring.ID})
 	must(t, err)
-	cancelled, err := api.RegisterAgent(ctx, &dnsid.AgentRegistrationInput{PublicKeyJWK: dnsid.GenerateEd25519KeyProvider().JWK()}, "")
+	cancelled, err := api.RegisterAgent(ctx, &dnsid.AgentRegistrationInput{Domain: "cancel.agents.example.test", PublicKeyJWK: dnsid.GenerateEd25519KeyProvider().JWK()}, "")
 	must(t, err)
 	_, err = api.CancelAgent(ctx, cancelled.Domain, cancelled.ID)
 	must(t, err)

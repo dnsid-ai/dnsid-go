@@ -55,7 +55,6 @@ func TestRegistryAPIV2_UnsupportedCallsDoNotSendRequests(t *testing.T) {
 	operations := []func() error{
 		func() error { _, e := c.CreateLiveAgent(ctx, nil, "key"); return e },
 		func() error { _, e := c.GetOrganizationOnboarding(ctx); return e },
-		func() error { _, e := c.ListAgents(ctx, nil); return e },
 		func() error { _, e := c.GetIdentityRecord(ctx, "agent.example.test", nil); return e },
 		func() error { _, e := c.SubmitSignature(ctx, "agent.example.test", nil); return e },
 
@@ -96,7 +95,7 @@ func TestRegistryAPIV2_AnonymousRegistrationRecovery(t *testing.T) {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return
 		}
-		w.WriteHeader(http.StatusCreated)
+		w.WriteHeader(http.StatusOK)
 		json.NewEncoder(w).Encode(registryV2TestAgent())
 	}))
 	defer srv.Close()

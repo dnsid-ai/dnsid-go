@@ -122,6 +122,7 @@ type v2Agent struct {
 	StreamID   string                 `json:"stream_id"`
 	State      string                 `json:"state"`
 	Transition time.Time              `json:"last_transition_at"`
+	CreatedAt  time.Time              `json:"created_at"`
 	Reason     string                 `json:"revocation_reason"`
 	Record     v2Record               `json:"record"`
 	DNS        string                 `json:"dns"`
@@ -133,11 +134,14 @@ func (registryV2) creation(r *CreateAgentRequest, key string) (any, error) {
 	if key != "" || r.GovernanceDomain != "" || r.RootDomain != "" || r.ZoneID != "" || r.Tier != "" || r.Environment != "" || r.Metadata != nil {
 		return nil, &UnsupportedRegistry{API: RegistryAPIV2, Operation: "RegisterAgent", Detail: NewArgumentError("dnsid: v2 registration does not support selectors, metadata, or keyed creation replay", nil)}
 	}
+	if r.Domain == "" {
+		return nil, NewArgumentError("dnsid: v2 registration requires a domain", nil)
+	}
 	if r.PublicKey == nil {
 		return nil, NewArgumentError("dnsid: v2 registration requires an operational public key", nil)
 	}
 	return struct {
-		FQDN string `json:"fqdn,omitempty"`
+		FQDN string `json:"fqdn"`
 		Name string `json:"display_name,omitempty"`
 		Key  any    `json:"public_key"`
 		CU   string `json:"capabilities_url,omitempty"`
@@ -159,7 +163,7 @@ func (registryV2) detail(b []byte) (*AgentDetail, error) {
 		return nil, NewValidationError("dnsid: v2 response has no fqdn or stream_id", nil)
 	}
 	p := a.Record
-	d := &AgentDetail{ID: a.StreamID, Domain: a.FQDN, DomainDisplay: a.Display, Name: a.Name, Status: a.State, ServerStatus: a.State, Managed: "dnsid", DNSPublished: a.DNS == "published", StatusURL: p.SU, ChainHead: a.Head, PendingEntries: a.Pending, Raw: append(json.RawMessage(nil), b...), PublicationConfig: PublicationConfig{PublishProfile: p.V, GovernanceID: p.GI, KeyURL: p.KU, EntityKeyURL: p.EK, LogRef: p.LR, StatusURL: p.SU, CapabilitiesURL: p.CU}}
+	d := &AgentDetail{ID: a.StreamID, Domain: a.FQDN, DomainDisplay: a.Display, Name: a.Name, Status: a.State, ServerStatus: a.State, Managed: "dnsid", DNSPublished: a.DNS == "published", StatusURL: p.SU, CreatedAt: a.CreatedAt, ChainHead: a.Head, PendingEntries: a.Pending, Raw: append(json.RawMessage(nil), b...), PublicationConfig: PublicationConfig{PublishProfile: p.V, GovernanceID: p.GI, KeyURL: p.KU, EntityKeyURL: p.EK, LogRef: p.LR, StatusURL: p.SU, CapabilitiesURL: p.CU}}
 	status := &AgentStatus{State: AgentState(a.State), LastTransitionAt: a.Transition, RevocationReason: a.Reason}
 	if err := status.Validate(); err != nil {
 		return d, err
@@ -167,6 +171,24 @@ func (registryV2) detail(b []byte) (*AgentDetail, error) {
 	d.ProtocolStatus = status
 	return d, nil
 }
+func (c *HTTPRegistryClient) listV2(ctx context.Context, path string) (*AgentListResponse, error) {
+	wire, err := registryJSON[struct {
+		Agents    []v2Agent `json:"agents"`
+		NextToken string    `json:"next_token"`
+	}](c, ctx, http.MethodGet, path, nil)
+	if err != nil {
+		return nil, err
+	}
+	result := &AgentListResponse{Agents: make([]AgentListItem, 0, len(wire.Agents)), NextCursor: wire.NextToken}
+	for _, agent := range wire.Agents {
+		result.Agents = append(result.Agents, AgentListItem{
+			ID: agent.StreamID, Domain: agent.FQDN, DomainDisplay: agent.Display,
+			Status: agent.State, CreatedAt: agent.CreatedAt,
+		})
+	}
+	return result, nil
+}
+
 func (registryV2) preparation(kind string) string { return "/prepare/" + kind }
 func (registryV2) headers(_ string) (map[string]string, error) {
 	return map[string]string{"Content-Type": "application/json"}, nil

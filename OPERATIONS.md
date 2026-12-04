@@ -29,7 +29,8 @@ log references, verification trust, or OIDC issuers.
 
 | Operation | Identity Digital (`v1`) | Open server (`v2`) |
 |---|---|---|
-| Registration | Existing selectors and optional keyed replay | Optional FQDN, display name, required public key, capabilities URL |
+| Registration | Existing selectors and optional keyed replay | Required FQDN and public key; optional display name and capabilities URL; HTTP 200 for a pre-issuance replay |
+| Listing | `limit`, `cursor`, `next_cursor` | `limit`, `next`, `next_token`; defaults to registrations that have not ended |
 | Publication configuration | `publication_config` | Exact URLs and tags from `record`; no derived URLs or `ka` |
 | Preparation | Keyed `/tlog/{event}/prepare` | Unkeyed `/prepare/{event}` |
 | Submission | Keyed `/tlog/events` | Unkeyed `/events`; exact-byte deduplication |
@@ -52,10 +53,20 @@ submitted; a retried cancel is done. Revoke before submission is refused. V2 map
 `RegistryRevocationReasonSuperseded` is v2-only.
 
 Creation is not automatically retried. `RegistrationError` retains the exact
-request, registry target, and any decoded creation facts. A lost creation
-response is unresolved, especially when the server assigned the name. Do not
-create again because a response was lost. After a lost lifecycle answer, read
-the registration and compare the saved ID before deciding what to do.
+request, registry target, and any decoded creation facts. V1 recovery requires
+the original request and idempotency key. V2 requires a caller-supplied FQDN:
+sending the same FQDN, public key JWK (including `kid`), display name, and
+capabilities URL again returns HTTP 200 with the original registration while it
+is PROVISIONING with no chain head or pending entries. Once ISSUANCE is submitted,
+read status instead. A retry after cancellation or name reuse can create a new
+registration; this replay is not permanent idempotency. Compare any known stream
+ID before accepting recovery results. After a lost lifecycle answer, read the
+registration and compare the saved ID before deciding what to do.
+
+`ListAgents` maps v2 `stream_id`, `fqdn`, `fqdn_display`, `state`, and `created_at`
+to the common item fields. `Environment` and `UpdatedAt` remain unset because v2
+does not supply them. Pass `NextCursor` back as `Cursor` without decoding it.
+Each page is a fresh query, not a snapshot.
 
 ### Submission recovery
 
