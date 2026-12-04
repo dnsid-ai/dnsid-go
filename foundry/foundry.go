@@ -679,6 +679,9 @@ func (i *FoundryIdentity) Active(ctx context.Context) (identity *FoundryIdentity
 	if doc.Domain != i.domain {
 		return nil, failure(Integrity, doc, fmt.Errorf("stored domain differs from handle"))
 	}
+	if doc.Rotation != nil || doc.RotationIntent != nil {
+		return nil, failure(Unresolved, doc, fmt.Errorf("rotation is pending; call Rotate to resume"))
+	}
 	if _, err := i.client.onboarding(ctx, doc); err != nil {
 		return nil, err
 	}

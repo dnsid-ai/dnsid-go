@@ -25,30 +25,33 @@ import (
 // RecoveryDocument is the non-secret, portable recovery state for an exact name.
 // Use ParseRecoveryDocument and Export to validate imported and exported state.
 type RecoveryDocument struct {
-	SchemaVersion     int                      `json:"schemaVersion"`
-	Phase             string                   `json:"phase"`
-	RegistryURL       string                   `json:"registryUrl"`
-	OrganizationID    string                   `json:"organizationId"`
-	Name              string                   `json:"name"`
-	GovernanceID      string                   `json:"governanceId"`
-	LogTrust          json.RawMessage          `json:"logTrust,omitempty"`
-	KeySource         config.KeySource         `json:"keySource"`
-	CurrentKeySource  *config.KeySource        `json:"currentKeySource,omitempty"`
-	InitialPublicKey  json.RawMessage          `json:"initialPublicKey"`
-	CurrentPublicKey  json.RawMessage          `json:"currentPublicKey,omitempty"`
-	CreationInput     CreationInput            `json:"creationInput"`
-	IdentityID        string                   `json:"identityId,omitempty"`
-	Domain            string                   `json:"domain,omitempty"`
-	RequestID         string                   `json:"requestId,omitempty"`
-	RegistryStatus    string                   `json:"registryStatus,omitempty"`
-	RegistryError     *dnsid.AgentError        `json:"registryError,omitempty"`
-	ProtocolState     string                   `json:"protocolState,omitempty"`
-	SigningPaused     bool                     `json:"signingPaused,omitempty"`
-	Proof             *ProofState              `json:"proof,omitempty"`
-	PublicationConfig *dnsid.PublicationConfig `json:"publicationConfig,omitempty"`
-	OIDCIssuerURL     string                   `json:"oidcIssuerUrl,omitempty"`
-	EntityPublicKey   json.RawMessage          `json:"entityPublicKey,omitempty"`
-	Issuance          *IssuanceState           `json:"issuance,omitempty"`
+	SchemaVersion     int                               `json:"schemaVersion"`
+	Phase             string                            `json:"phase"`
+	RegistryURL       string                            `json:"registryUrl"`
+	OrganizationID    string                            `json:"organizationId"`
+	Name              string                            `json:"name"`
+	GovernanceID      string                            `json:"governanceId"`
+	LogTrust          json.RawMessage                   `json:"logTrust,omitempty"`
+	KeySource         config.KeySource                  `json:"keySource"`
+	CurrentKeySource  *config.KeySource                 `json:"currentKeySource,omitempty"`
+	InitialPublicKey  json.RawMessage                   `json:"initialPublicKey"`
+	CurrentPublicKey  json.RawMessage                   `json:"currentPublicKey,omitempty"`
+	CreationInput     CreationInput                     `json:"creationInput"`
+	IdentityID        string                            `json:"identityId,omitempty"`
+	Domain            string                            `json:"domain,omitempty"`
+	RequestID         string                            `json:"requestId,omitempty"`
+	RegistryStatus    string                            `json:"registryStatus,omitempty"`
+	RegistryError     *dnsid.AgentError                 `json:"registryError,omitempty"`
+	ProtocolState     string                            `json:"protocolState,omitempty"`
+	SigningPaused     bool                              `json:"signingPaused,omitempty"`
+	Proof             *ProofState                       `json:"proof,omitempty"`
+	PublicationConfig *dnsid.PublicationConfig          `json:"publicationConfig,omitempty"`
+	OIDCIssuerURL     string                            `json:"oidcIssuerUrl,omitempty"`
+	EntityPublicKey   json.RawMessage                   `json:"entityPublicKey,omitempty"`
+	Issuance          *IssuanceState                    `json:"issuance,omitempty"`
+	Rotation          *c2sptlog.ManagedKeyRotationState `json:"rotation,omitempty"`
+	LastRotation      *c2sptlog.ManagedKeyRotationState `json:"lastRotation,omitempty"`
+	RotationIntent    *rotationIntent                   `json:"rotationIntent,omitempty"`
 	original          map[string]any
 }
 
