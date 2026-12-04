@@ -5,8 +5,118 @@ This guide documents the production behavior of `github.com/dnsid-ai/dnsid-go` a
 ## Compatibility and API versioning
 
 - The SDK publishes new `_dnsid` records with `v=dnsid-draft-01` and verifies both `v=dnsid-draft-01` and the pre-RFC `v=DNSid1` selector. Unknown, dated, or future TXT record selectors fail verification.
-- Registry control-plane calls use `/api/v1/...` paths. Both registry constructors accept HTTPS or HTTP on loopback (the local default); non-loopback HTTP requires `WithInsecureHTTP` through `NewRegistryClientWithOptions` and is intended only for testing.
+- Registry control-plane calls default to `/api/v1/...`. Select `RegistryAPIV2` explicitly for the alternate registry under `/v2`; see [Registry contracts and recovery](#registry-contracts-and-recovery). Both registry constructors accept HTTPS or HTTP on loopback (the local default); non-loopback HTTP requires `WithInsecureHTTP` and is intended only for testing.
 - Go, platform, dependency, DNSSEC, and FIPS support are defined in [COMPATIBILITY.md](COMPATIBILITY.md). Until the module reaches v1.0.0, breaking public API changes increment the minor version.
+
+## Registry contracts and recovery
+
+The Identity Digital API uses `/api/v1` by default. Select the
+[open DNSid Server](https://github.com/dnsid-ai/server) contract `0.3.0`
+with an explicit URL. The server changes `info.version` with every contract
+change from 0.3.0 on:
+
+```go
+client, err := dnsid.NewRegistryClientWithOptions(registryURL,
+    dnsid.WithRegistryAPI(dnsid.RegistryAPIV2),
+    dnsid.WithAuthToken(token),
+)
+```
+
+`DNSID_REGISTRY_API=v2` selects the same API when loading configuration.
+Unknown selections fail locally. The SDK does not probe routes, fall back,
+or follow redirects. API selection does not change public document URLs,
+log references, verification trust, or OIDC issuers.
+
+| Operation | Identity Digital (`v1`) | Open server (`v2`) |
+|---|---|---|
+| Registration | Existing selectors and optional keyed replay | Required FQDN and public key; optional display name and capabilities URL; HTTP 200 for a pre-issuance replay |
+| Listing | `limit`, `cursor`, `next_cursor` | `limit`, `next`, `next_token`; defaults to registrations that have not ended |
+| Publication configuration | `publication_config` | Exact URLs and tags from `record`; no derived URLs or `ka` |
+| Preparation | Keyed `/tlog/{event}/prepare` | Unkeyed `/prepare/{event}` |
+| Submission | Keyed `/tlog/events` | Unkeyed `/events`; exact-byte deduplication |
+| Revoke, retire, cancel | Existing behavior | Saved `stream_id` query condition protects replacement registrations |
+| Client signature publication, unregister, Live/proofs, onboarding, verification | Existing behavior | `UnsupportedRegistry` before a request |
+| Foundry | Supported | `UnsupportedRegistry` before provisioning, including with an injected client |
+
+V2 rejects GI/root/zone/tier/environment selectors, metadata, and a creation
+idempotency key before sending. It sends no `Managed`; every v2 registration is
+registry-managed.
+It requires a bearer token except on an explicitly configured loopback server.
+It supplies no OIDC issuer.
+
+Save each registration's immutable ID, publication configuration, registry URL,
+and registry API. For v2, the ID is `stream_id`, not the reusable FQDN.
+Pass this saved ID to revoke and retire requests and to
+`CancelAgent(ctx, domain, registration.ID)`. The v1 cancel call without an ID
+remains valid. A v2 cancel deletes a registration whose ISSUANCE was never
+submitted; a retried cancel is done. Revoke before submission is refused. V2 maps the existing revocation reasons to specification codes;
+`RegistryRevocationReasonSuperseded` is v2-only.
+
+Creation is not automatically retried. `RegistrationError` retains the exact
+request, registry target, and any decoded creation facts. V1 recovery requires
+the original request and idempotency key. V2 requires a caller-supplied FQDN:
+sending the same FQDN, public key JWK (including `kid`), display name, and
+capabilities URL again returns HTTP 200 with the original registration while it
+is PROVISIONING with no chain head or pending entries. Once ISSUANCE is submitted,
+read status instead. A retry after cancellation or name reuse can create a new
+registration; this replay is not permanent idempotency. Compare any known stream
+ID before accepting recovery results. After a lost lifecycle answer, read the
+registration and compare the saved ID before deciding what to do.
+
+`ListAgents` maps v2 `stream_id`, `fqdn`, `fqdn_display`, `state`, and `created_at`
+to the common item fields. `Environment` and `UpdatedAt` remain unset because v2
+does not supply them. Pass `NextCursor` back as `Cursor` without decoding it.
+Each page is a fresh query, not a snapshot.
+
+### Submission recovery
+
+Managed issuance and rotation save exact completed bytes and the registry target
+before POST. A missing saved API means v1; v2 records always save it explicitly.
+Resume rejects a missing saved URL or a different URL/API before a request. It
+does not fill a missing URL from the current client. Injected clients and
+wrappers must retain `RegistryTarget()` and forward
+the `SubmissionSearch` argument of `SubmitPreparedEvent`.
+
+V2 maps a matching-hash 200 `logged` answer to `accepted`, and a matching-hash
+202 `queued` answer to `submitting`. A missing or different hash, another
+success state, 503, other 5xx, a timeout, a lost response, or 409 `wrong_state`
+is indeterminate. A 422 validation rejection is final only after a read confirms
+the saved stream. A status read that returns 404 rejects the saved bytes with
+`errorCode` `not_found`.
+
+Every v2 `SubmitPreparedEvent` call reads registration status first, so resuming
+a queued or unknown outcome is the same call.
+Matching pending bytes remain submitting. A matching chain-head hash is
+accepted at the reported index and final reference. If the name was replaced
+or the head/pending sequence has reached the saved entry's sequence, the SDK
+calls the `SubmissionSearch` to look for the exact bytes in verified history of
+the saved stream. Otherwise it sends those same bytes again. It does not prepare a replacement event.
+
+History recovery requires a proof-verifying log client and trusted-checkpoint
+store. SDK issuance and rotation always pass a search callback. Supply its bound
+client in managed issuance options and in `ResumeManagedKeyRotationOptions.Client`.
+A missing recovery client, read failure, or verification failure leaves the
+submission indeterminate with the failure preserved as its cause. Ordinary queued submissions need
+no proof-polling configuration or repeated log scans. A queued entry returns
+`submitting`; resume the operation later to follow it. Bytes not found in verified history leave the operation
+indeterminate and signing paused. Without a search or a matching history entry,
+the SDK does not resubmit those bytes or prepare a new event. An application or
+operator must decide how to recover, such as revocation and reissuance.
+
+`ShouldRetrySameBytes()` is a replay recommendation, not a general resume flag.
+V2 registry errors return false because recovery must reconcile status before
+resending. For an indeterminate error, resume the saved operation through
+`ResumeManagedIssuance` or `ResumeManagedOperationalKeyRotation` even when this
+flag is false. False never permits changing saved bytes or preparing a replacement.
+
+The SDK does not depend on publication/append order. Rotation still verifies
+the new public key and lifecycle evidence, persists activation, and only then
+releases the signing pause. Issuance completion still requires the caller to
+verify public DNS, JWKS, and status.
+
+Run `bash scripts/test-server.sh ~/server` for the local interoperability checks.
+The script builds and runs the server binary and a separate TLS/SQLite/Tessera
+fixture, with local module replacements and no server dependency in this SDK.
 
 ## HTTP transport, timeouts, redirects, and retries
 
@@ -18,7 +128,7 @@ Core verification (`IdentityManager.VerifyDomain`) performs HTTPS JSON fetches f
 - Every SDK network operation creates requests with the caller's context. Context cancellation and deadlines abort DNS lookup, connect, TLS handshake, response read, registry polling, C2SP log scans, and OIDC HTTP calls where those paths use SDK request helpers.
 - `c2sptlog.NewVerificationRegistry` rejects arbitrary `RoundTripper` implementations and accepts a custom `BoundedResourceFetcher` only when it explicitly declares all required public-read guarantees. Private, loopback, proxying, or otherwise caller-owned transports remain available through lower-level `ParsePolicy`, `NewScanSource`, and `Register` composition.
 - Redirects are denied by default. JWKS fetches may follow HTTPS redirects that stay on the allowed host. Status fetches may follow HTTPS redirects, still using the safe dialer. Redirect targets with non-HTTPS schemes or userinfo are rejected.
-- Verification does not automatically retry failed DNS, JWKS, status, or log reads. Callers choose retry policy from the returned error type and `Transient()` flag. Registry prepared-event APIs expose `RegistryAPIError.RetrySameEntry()` and require retrying the exact same bytes and idempotency key for indeterminate submission states.
+- Verification does not automatically retry failed DNS, JWKS, status, or log reads. Callers choose retry policy from the returned error type and `Transient()` flag. Registry prepared-event APIs expose `RegistryAPIError.RetrySameEntry()`. V1 retries indeterminate submissions with the exact same bytes and idempotency key. V2 reads registration status first and sends those bytes only when the server has not taken them; advanced or replaced streams require verified history recovery.
 - JSON response sizes are bounded: JWKS and registry responses are limited to 1 MiB, status responses to 64 KiB, and C2SP scan resources to their configured scan limits.
 
 Example verification client with a hard request budget (set `DNSID_LOG_TRUST_PROFILE_FILE` to an independently trusted profile first):

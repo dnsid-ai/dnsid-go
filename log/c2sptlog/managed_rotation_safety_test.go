@@ -170,7 +170,7 @@ func TestManagedRotationRecoveryPersistsBeforeSubmissionOrActivation(t *testing.
 			blocked := true
 			var durable *ManagedKeyRotationState
 			store := ManagedKeyRotationStoreFunc(func(_ context.Context, state *ManagedKeyRotationState) error {
-				if blocked && (!accepted || state.Submission != nil) {
+				if blocked && (!accepted || state.Submission != nil && state.Submission.State == dnsid.SubmissionStateAccepted) {
 					return errors.New("storage unavailable")
 				}
 				durable = cloneManagedRotation(state)
