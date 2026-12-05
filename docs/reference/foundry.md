@@ -52,6 +52,7 @@ Package foundry implements Known Foundry named caller\-key Live creation. Import
   - [func ParseRecoveryDocument\(data \[\]byte\) \(\*RecoveryDocument, error\)](<#ParseRecoveryDocument>)
   - [func \(d \*RecoveryDocument\) Export\(\) \(\[\]byte, error\)](<#RecoveryDocument.Export>)
 - [type RegistryClient](<#RegistryClient>)
+- [type RotationIntent](<#RotationIntent>)
 - [type RotationResult](<#RotationResult>)
 - [type SigningPaused](<#SigningPaused>)
   - [func \(e \*SigningPaused\) Error\(\) string](<#SigningPaused.Error>)
@@ -117,7 +118,7 @@ func (c *Client) Create(ctx context.Context, name string) (identity *FoundryIden
 Create stops after the identity ID and domain are saved; it does not wait for public ACTIVE.
 
 <a name="CreationInput"></a>
-## type [CreationInput](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/document.go#L59-L66>)
+## type [CreationInput](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/document.go#L61-L68>)
 
 CreationInput freezes the complete non\-secret Live wire request.
 
@@ -317,7 +318,7 @@ func (i *FoundryIdentity) RegistryStatus() string
 RegistryStatus returns the last control\-plane observation, not protocol state.
 
 <a name="FoundryIdentity.Rotate"></a>
-### func \(\*FoundryIdentity\) [Rotate](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/rotation.go#L32>)
+### func \(\*FoundryIdentity\) [Rotate](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/rotation.go#L35>)
 
 ```go
 func (i *FoundryIdentity) Rotate(ctx context.Context) (result *RotationResult, err error)
@@ -368,7 +369,7 @@ type FoundryStore interface {
 ```
 
 <a name="IssuanceState"></a>
-## type [IssuanceState](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/document.go#L79-L85>)
+## type [IssuanceState](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/document.go#L81-L87>)
 
 IssuanceState retains local coordinator state separately from a verified accepted entry recovered from another replica. Its receipt never acknowledges the local entry bytes.
 
@@ -392,7 +393,7 @@ type OperationKey struct{ RegistryURL, OrganizationID, Name string }
 ```
 
 <a name="ProofState"></a>
-## type [ProofState](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/document.go#L69-L74>)
+## type [ProofState](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/document.go#L71-L76>)
 
 ProofState retains the exact server challenge and completed request.
 
@@ -406,7 +407,7 @@ type ProofState struct {
 ```
 
 <a name="RecoveryDocument"></a>
-## type [RecoveryDocument](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/document.go#L27-L56>)
+## type [RecoveryDocument](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/document.go#L27-L58>)
 
 RecoveryDocument is the non\-secret, portable recovery state for an exact name. Use ParseRecoveryDocument and Export to validate imported and exported state.
 
@@ -438,13 +439,15 @@ type RecoveryDocument struct {
     Issuance          *IssuanceState                    `json:"issuance,omitempty"`
     Rotation          *c2sptlog.ManagedKeyRotationState `json:"rotation,omitempty"`
     LastRotation      *c2sptlog.ManagedKeyRotationState `json:"lastRotation,omitempty"`
-    RotationIntent    *rotationIntent                   `json:"rotationIntent,omitempty"`
+    RotationIntent    *RotationIntent                   `json:"rotationIntent,omitempty"`
+    // LastRotationIntent retains the failed operation's pending-key reference.
+    LastRotationIntent *RotationIntent `json:"lastRotationIntent,omitempty"`
     // contains filtered or unexported fields
 }
 ```
 
 <a name="ParseRecoveryDocument"></a>
-### func [ParseRecoveryDocument](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/document.go#L89>)
+### func [ParseRecoveryDocument](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/document.go#L91>)
 
 ```go
 func ParseRecoveryDocument(data []byte) (*RecoveryDocument, error)
@@ -453,7 +456,7 @@ func ParseRecoveryDocument(data []byte) (*RecoveryDocument, error)
 ParseRecoveryDocument rejects corrupt, duplicate, invalid\-Unicode, and unsupported recovery documents. Unknown members are retained on export.
 
 <a name="RecoveryDocument.Export"></a>
-### func \(\*RecoveryDocument\) [Export](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/document.go#L158>)
+### func \(\*RecoveryDocument\) [Export](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/document.go#L190>)
 
 ```go
 func (d *RecoveryDocument) Export() ([]byte, error)
@@ -474,6 +477,20 @@ type RegistryClient interface {
     SubmitLiveProof(context.Context, string, *dnsid.LiveProofRequest) (*dnsid.LiveProofResponse, error)
     ReissueLiveProof(context.Context, string, *dnsid.LiveProofReissueRequest) (*dnsid.LiveProofReissueResponse, error)
     dnsid.RegistryPreparedEventClient
+}
+```
+
+<a name="RotationIntent"></a>
+## type [RotationIntent](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/rotation.go#L26-L31>)
+
+RotationIntent identifies one pending provider key before signed bytes are fixed.
+
+```go
+type RotationIntent struct {
+    // ID is reused as the registry idempotency key.
+    ID  string `json:"id"`
+    // Kid is the generated provider key's public identifier.
+    Kid string `json:"kid,omitempty"`
 }
 ```
 

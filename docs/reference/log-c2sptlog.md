@@ -1066,19 +1066,21 @@ type ManagedIssuanceStore interface {
 ```
 
 <a name="ManagedKeyRotationActivationError"></a>
-## type [ManagedKeyRotationActivationError](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/managed_rotation.go#L136-L139>)
+## type [ManagedKeyRotationActivationError](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/managed_rotation.go#L136-L141>)
 
 ManagedKeyRotationActivationError reports accepted registry submission with incomplete local activation, supersession, pause release, or persistence.
 
 ```go
 type ManagedKeyRotationActivationError struct {
     Rotation *ManagedKeyRotationState
-    Err      error
+    // RetryPublication permits polling only while public confirmation is incomplete.
+    RetryPublication bool
+    Err              error
 }
 ```
 
 <a name="ManagedKeyRotationActivationError.Error"></a>
-### func \(\*ManagedKeyRotationActivationError\) [Error](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/managed_rotation.go#L141>)
+### func \(\*ManagedKeyRotationActivationError\) [Error](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/managed_rotation.go#L143>)
 
 ```go
 func (e *ManagedKeyRotationActivationError) Error() string
@@ -1087,7 +1089,7 @@ func (e *ManagedKeyRotationActivationError) Error() string
 
 
 <a name="ManagedKeyRotationActivationError.Unwrap"></a>
-### func \(\*ManagedKeyRotationActivationError\) [Unwrap](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/managed_rotation.go#L148>)
+### func \(\*ManagedKeyRotationActivationError\) [Unwrap](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/managed_rotation.go#L150>)
 
 ```go
 func (e *ManagedKeyRotationActivationError) Unwrap() error
@@ -1138,7 +1140,7 @@ type ManagedKeyRotationState struct {
 ```
 
 <a name="ResumeManagedOperationalKeyRotation"></a>
-### func [ResumeManagedOperationalKeyRotation](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/managed_rotation.go#L256>)
+### func [ResumeManagedOperationalKeyRotation](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/managed_rotation.go#L258>)
 
 ```go
 func ResumeManagedOperationalKeyRotation(ctx context.Context, opts ResumeManagedKeyRotationOptions) (*ManagedKeyRotationState, error)
@@ -1154,7 +1156,7 @@ ResumeManagedOperationalKeyRotation continues a persisted rotation from its save
 Every state first validates the provider against the saved keys.
 
 <a name="RotateManagedOperationalKey"></a>
-### func [RotateManagedOperationalKey](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/managed_rotation.go#L159>)
+### func [RotateManagedOperationalKey](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/managed_rotation.go#L161>)
 
 ```go
 func RotateManagedOperationalKey(ctx context.Context, opts ManagedKeyRotationOptions) (*ManagedKeyRotationState, error)

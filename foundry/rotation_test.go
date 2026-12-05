@@ -5,6 +5,7 @@ package foundry
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -23,7 +24,7 @@ func TestWaitForRotationRequiresPublicConfirmation(t *testing.T) {
 					if lag == "submission" {
 						return &c2sptlog.ManagedKeyRotationState{}, nil
 					}
-					return nil, &c2sptlog.ManagedKeyRotationActivationError{Err: errors.New(lag + " is not visible")}
+					return nil, &c2sptlog.ManagedKeyRotationActivationError{RetryPublication: true, Err: errors.New(lag + " is not visible")}
 				}
 				return complete, nil
 			})
@@ -37,9 +38,10 @@ func TestWaitForRotationRequiresPublicConfirmation(t *testing.T) {
 func TestWaitForRotationDeadlineAndRejection(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
 	defer cancel()
+	stale := errors.New("ku is stale")
 	if result, err := waitForRotation(ctx, func() (*c2sptlog.ManagedKeyRotationState, error) {
-		return nil, &c2sptlog.ManagedKeyRotationActivationError{Err: errors.New("ku is stale")}
-	}); result != nil || !errors.Is(err, context.DeadlineExceeded) {
+		return nil, &c2sptlog.ManagedKeyRotationActivationError{RetryPublication: true, Err: stale}
+	}); result != nil || !errors.Is(err, context.DeadlineExceeded) || !errors.Is(err, stale) {
 		t.Fatalf("result=%+v error=%v", result, err)
 	}
 	rejected := &c2sptlog.ManagedKeyRotationSubmissionError{RetrySameBytes: false, Err: errors.New("rejected")}
@@ -51,7 +53,7 @@ func TestWaitForRotationDeadlineAndRejection(t *testing.T) {
 func TestRotationProviderReusesPendingKeyAndRetainsPrevious(t *testing.T) {
 	source := dnsid.GenerateEd25519KeyProvider()
 	oldKid, _ := source.JWK().KeyID()
-	intent := &rotationIntent{ID: "saved-operation"}
+	intent := &RotationIntent{ID: "saved-operation"}
 	saves := 0
 	provider := &rotationProvider{deadlineProvider: deadlineProvider{KeyProvider: source, ctx: context.Background()}, intent: intent,
 		save: func() error { saves++; return nil }}
@@ -81,7 +83,7 @@ func TestRotateRequiresActiveHandle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result, err := id.Rotate(context.Background()); err == nil || result != nil {
+	if result, err := id.Rotate(context.Background()); result != nil || !isKind(err, Integrity) || !strings.Contains(err.Error(), "call Active before Rotate") {
 		t.Fatalf("result=%+v err=%v", result, err)
 	}
 }

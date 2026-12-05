@@ -51,8 +51,10 @@ type RecoveryDocument struct {
 	Issuance          *IssuanceState                    `json:"issuance,omitempty"`
 	Rotation          *c2sptlog.ManagedKeyRotationState `json:"rotation,omitempty"`
 	LastRotation      *c2sptlog.ManagedKeyRotationState `json:"lastRotation,omitempty"`
-	RotationIntent    *rotationIntent                   `json:"rotationIntent,omitempty"`
-	original          map[string]any
+	RotationIntent    *RotationIntent                   `json:"rotationIntent,omitempty"`
+	// LastRotationIntent retains the failed operation's pending-key reference.
+	LastRotationIntent *RotationIntent `json:"lastRotationIntent,omitempty"`
+	original           map[string]any
 }
 
 // CreationInput freezes the complete non-secret Live wire request.
@@ -137,6 +139,36 @@ func ParseRecoveryDocument(data []byte) (*RecoveryDocument, error) {
 			return nil, err
 		}
 	}
+	for _, member := range []string{"rotation", "lastRotation"} {
+		if raw, ok := fields[member]; ok && string(raw) != "null" {
+			var state map[string]json.RawMessage
+			if err := json.Unmarshal(raw, &state); err != nil {
+				return nil, err
+			}
+			if encoded, ok := state["entry_bytes"]; ok {
+				var text string
+				if err := json.Unmarshal(encoded, &text); err != nil {
+					return nil, err
+				}
+				bytes, err := base64.RawURLEncoding.Strict().DecodeString(text)
+				if err != nil {
+					// Earlier Go-only rotation records used padded standard base64.
+					bytes, err = base64.StdEncoding.Strict().DecodeString(text)
+				}
+				if err != nil {
+					return nil, err
+				}
+				state["entry_bytes"], err = json.Marshal(bytes)
+				if err != nil {
+					return nil, err
+				}
+			}
+			fields[member], err = json.Marshal(state)
+			if err != nil {
+				return nil, err
+			}
+		}
+	}
 	normalized, err = json.Marshal(fields)
 	if err != nil {
 		return nil, err
@@ -171,6 +203,12 @@ func (d *RecoveryDocument) Export() ([]byte, error) {
 		issuance, _ := obj["issuance"].(map[string]any)
 		operation, _ := issuance["operation"].(map[string]any)
 		operation["entry_bytes"] = base64.RawURLEncoding.EncodeToString(d.Issuance.Operation.EntryBytes)
+	}
+	for member, state := range map[string]*c2sptlog.ManagedKeyRotationState{"rotation": d.Rotation, "lastRotation": d.LastRotation} {
+		if state != nil {
+			object, _ := obj[member].(map[string]any)
+			object["entry_bytes"] = base64.RawURLEncoding.EncodeToString(state.EntryBytes)
+		}
 	}
 	preserveUnknown(d.original, obj, reflect.TypeFor[RecoveryDocument]())
 	if err := noSecrets(obj); err != nil {

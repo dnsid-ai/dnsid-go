@@ -135,7 +135,9 @@ func (e *ManagedKeyRotationSubmissionError) ShouldRetrySameBytes() bool {
 // incomplete local activation, supersession, pause release, or persistence.
 type ManagedKeyRotationActivationError struct {
 	Rotation *ManagedKeyRotationState
-	Err      error
+	// RetryPublication permits polling only while public confirmation is incomplete.
+	RetryPublication bool
+	Err              error
 }
 
 func (e *ManagedKeyRotationActivationError) Error() string {
@@ -329,7 +331,7 @@ func submitManagedRotation(ctx context.Context, provider dnsid.KeyProvider, regi
 func finishManagedRotation(ctx context.Context, provider dnsid.KeyProvider, next *ManagedKeyRotationState, store ManagedKeyRotationStore, signing ApplicationSigningController, publication LocalPublicationVerifier) (*ManagedKeyRotationState, error) {
 	recoverable := next
 	if err := verifyManagedPublication(ctx, next, publication); err != nil {
-		return recoverable, &ManagedKeyRotationActivationError{Rotation: cloneManagedRotation(recoverable), Err: err}
+		return recoverable, &ManagedKeyRotationActivationError{Rotation: cloneManagedRotation(recoverable), RetryPublication: true, Err: err}
 	}
 	if err := reconcileManagedRotation(provider, next); err != nil {
 		return recoverable, &ManagedKeyRotationActivationError{Rotation: cloneManagedRotation(recoverable), Err: err}

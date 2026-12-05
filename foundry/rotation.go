@@ -22,8 +22,11 @@ type RotationResult struct {
 	OldKid  string `json:"oldKid"`
 }
 
-type rotationIntent struct {
-	ID  string `json:"id"`
+// RotationIntent identifies one pending provider key before signed bytes are fixed.
+type RotationIntent struct {
+	// ID is reused as the registry idempotency key.
+	ID string `json:"id"`
+	// Kid is the generated provider key's public identifier.
 	Kid string `json:"kid,omitempty"`
 }
 
@@ -51,6 +54,9 @@ func (i *FoundryIdentity) Rotate(ctx context.Context) (result *RotationResult, e
 	if doc.Domain != i.domain || doc.Phase != "complete" || doc.PublicationConfig == nil {
 		return nil, failure(Integrity, doc, fmt.Errorf("call Active before Rotate"))
 	}
+	if doc.SigningPaused && doc.Rotation == nil && doc.RotationIntent == nil {
+		return nil, failure(Unresolved, doc, fmt.Errorf("call Active to clear the saved signing pause before Rotate"))
+	}
 	if _, err = i.client.onboarding(ctx, doc); err != nil {
 		return nil, err
 	}
@@ -75,7 +81,7 @@ func (i *FoundryIdentity) Rotate(ctx context.Context) (result *RotationResult, e
 		if _, err = rand.Read(id[:]); err != nil {
 			return nil, err
 		}
-		doc.RotationIntent = &rotationIntent{ID: hex.EncodeToString(id[:])}
+		doc.RotationIntent = &RotationIntent{ID: hex.EncodeToString(id[:])}
 	}
 	if err = lease.Save(ctx, doc); err != nil {
 		return nil, err
@@ -150,6 +156,29 @@ func (i *FoundryIdentity) Rotate(ctx context.Context) (result *RotationResult, e
 		}
 	})
 	if err != nil {
+		var argument *dnsid.ArgumentError
+		var validation *dnsid.ValidationError
+		var registryError *dnsid.RegistryAPIError
+		rejected := doc.Rotation != nil && doc.Rotation.Submission != nil && doc.Rotation.Submission.State == dnsid.SubmissionStateRejected
+		neverSubmitted := doc.Rotation == nil && (errors.As(err, &argument) || errors.As(err, &validation) || errors.As(err, &registryError) && registryError.StatusCode >= 400 && registryError.StatusCode < 500 && !registryError.Transient())
+		if rejected || neverSubmitted {
+			current, keyErr := providerPublic(ctx, provider)
+			if keyErr == nil {
+				keyErr = matchCurrentKey(doc, current)
+			}
+			if keyErr == nil {
+				restored := *doc
+				restored.LastRotation, restored.LastRotationIntent = doc.Rotation, doc.RotationIntent
+				restored.Rotation, restored.RotationIntent = nil, nil
+				keyErr = i.observe(ctx, lease, &restored)
+				if keyErr == nil {
+					*doc = restored
+				}
+			}
+			if keyErr != nil {
+				return nil, failure(Unresolved, doc, errors.Join(err, keyErr))
+			}
+		}
 		return nil, i.client.wrap(doc, err)
 	}
 	// A completed resume restores the handle signer even when no pause callback runs.
@@ -174,30 +203,38 @@ func (i *FoundryIdentity) Rotate(ctx context.Context) (result *RotationResult, e
 
 func waitForRotation(ctx context.Context, step func() (*c2sptlog.ManagedKeyRotationState, error)) (*c2sptlog.ManagedKeyRotationState, error) {
 	var backoff pollBackoff
+	var lastError error
 	for {
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return nil, errors.Join(err, lastError)
 		}
 		state, err := step()
+		lastError = err
 		if err == nil && state != nil && state.Activated && !state.ApplicationSigningPaused {
 			return state, nil
 		}
 		if err != nil {
 			var activation *c2sptlog.ManagedKeyRotationActivationError
 			var submission *c2sptlog.ManagedKeyRotationSubmissionError
-			if !errors.As(err, &activation) && !(errors.As(err, &submission) && submission.ShouldRetrySameBytes()) && !retryable(ctx, err) {
+			retry := retryable(ctx, err)
+			if errors.As(err, &activation) {
+				retry = activation.RetryPublication
+			} else if errors.As(err, &submission) {
+				retry = submission.ShouldRetrySameBytes()
+			}
+			if !retry {
 				return nil, err
 			}
 		}
 		if err = backoff.wait(ctx); err != nil {
-			return nil, err
+			return nil, errors.Join(err, lastError)
 		}
 	}
 }
 
 type rotationProvider struct {
 	deadlineProvider
-	intent *rotationIntent
+	intent *RotationIntent
 	save   func() error
 }
 
