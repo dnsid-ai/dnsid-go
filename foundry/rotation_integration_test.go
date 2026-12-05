@@ -7,7 +7,9 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/tls"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"testing"
@@ -140,8 +142,28 @@ func (r *rotationTestRegistry) SubmitPreparedEvent(_ context.Context, _ string, 
 	if len(r.source.entries) == 1 {
 		r.source.entries = append(r.source.entries, bytes.Clone(raw))
 	}
-	r.f.publish(rotationPublicationKey{r.f.operational, r.newKey}, r.f.gi, testLR, dnsid.AgentStateActive)
+	if r.mode != "ku-lag" {
+		r.f.publish(rotationPublicationKey{r.f.operational, r.newKey}, r.f.gi, testLR, dnsid.AgentStateActive)
+	}
 	return result, nil
+}
+
+type rotationLagHTTPS struct {
+	dnsid.HTTPSFetcher
+	registry *rotationTestRegistry
+	switched bool
+}
+
+func (h *rotationLagHTTPS) FetchJSON(ctx context.Context, url string, options dnsid.FetchOptions) (json.RawMessage, *tls.Certificate, error) {
+	data, cert, err := h.HTTPSFetcher.FetchJSON(ctx, url, options)
+	if err == nil && url == "https://agent.example/ku" && !h.switched {
+		// Return the old signed-publication snapshot once, then serve the accepted key.
+		h.switched = true
+		h.registry.f.mu.Lock()
+		h.registry.f.publish(rotationPublicationKey{h.registry.f.operational, h.registry.newKey}, h.registry.f.gi, testLR, dnsid.AgentStateActive)
+		h.registry.f.mu.Unlock()
+	}
+	return data, cert, err
 }
 
 type interruptRotationStore struct {
@@ -185,7 +207,7 @@ func (l *interruptRotationLease) Save(ctx context.Context, doc *RecoveryDocument
 }
 
 func TestRotateRealTransactionAndRecovery(t *testing.T) {
-	for _, mode := range []string{"complete", "pending", "activated-crash", "rejected", "invalid-prepare", "prepare-denied"} {
+	for _, mode := range []string{"complete", "pending", "activated-crash", "rejected", "invalid-prepare", "prepare-denied", "ku-lag"} {
 		t.Run(mode, func(t *testing.T) {
 			f := newFixture(t)
 			id, err := f.client.Create(context.Background(), "agent")
@@ -222,6 +244,30 @@ func TestRotateRealTransactionAndRecovery(t *testing.T) {
 			}
 			registry := &rotationTestRegistry{fakeRegistry: f.registry, source: source, client: makeClient(), mode: mode}
 			f.client.deps.RegistryClient = registry
+			if mode == "ku-lag" {
+				f.client.deps.HTTPSFetcher = &rotationLagHTTPS{HTTPSFetcher: fakeHTTPS{f}, registry: registry}
+				id, err = f.client.Create(context.Background(), "agent")
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			if mode == "rejected" || mode == "invalid-prepare" || mode == "prepare-denied" {
+				lease, err := f.store.Lock(context.Background(), id.key)
+				if err != nil {
+					t.Fatal(err)
+				}
+				doc, err := lease.Load(context.Background())
+				if err != nil {
+					t.Fatal(err)
+				}
+				doc.LastRotation = &c2sptlog.ManagedKeyRotationState{PreviousKid: "last-completed-old-key", NewKid: oldKid, Activated: true}
+				if err = lease.Save(context.Background(), doc); err != nil {
+					t.Fatal(err)
+				}
+				if err = lease.Close(); err != nil {
+					t.Fatal(err)
+				}
+			}
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
 			interruption := &interruptRotationStore{FoundryStore: f.store, provider: f.operational, mode: mode, cancel: cancel}
@@ -234,6 +280,12 @@ func TestRotateRealTransactionAndRecovery(t *testing.T) {
 				doc := f.document("agent")
 				if doc.Rotation != nil || doc.RotationIntent != nil || doc.SigningPaused || doc.LastRotationIntent == nil {
 					t.Fatalf("failed rotation not archived/restored: %+v %v", doc.Rotation, err)
+				}
+				if doc.LastRotation == nil || doc.LastRotation.PreviousKid != "last-completed-old-key" {
+					t.Fatal("last completed rotation was erased")
+				}
+				if mode == "rejected" && (doc.FailedRotation == nil || doc.FailedRotation.Submission.State != dnsid.SubmissionStateRejected) {
+					t.Fatal("rejection not archived separately")
 				}
 				if _, err = id.Sign([]byte("old key restored")); err != nil {
 					t.Fatal(err)
@@ -284,6 +336,9 @@ func TestRotateRealTransactionAndRecovery(t *testing.T) {
 			newKid, _ := f.operational.JWK().KeyID()
 			if !result.Success || result.OldKid != oldKid || result.NewKid != newKid || newKid == oldKid {
 				t.Fatalf("wrong result: %+v", result)
+			}
+			if mode == "ku-lag" && len(registry.submissions) != 1 {
+				t.Fatal("publication lag resubmitted an accepted rotation")
 			}
 			for n, raw := range registry.submissions {
 				if !bytes.Equal(raw, registry.submissions[0]) || registry.ids[n] != registry.ids[0] {

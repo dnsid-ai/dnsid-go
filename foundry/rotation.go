@@ -57,6 +57,15 @@ func (i *FoundryIdentity) Rotate(ctx context.Context) (result *RotationResult, e
 	if doc.SigningPaused && doc.Rotation == nil && doc.RotationIntent == nil {
 		return nil, failure(Unresolved, doc, fmt.Errorf("call Active to clear the saved signing pause before Rotate"))
 	}
+	if i.client.deps.KeyProvider == nil {
+		source := doc.KeySource
+		if doc.CurrentKeySource != nil {
+			source = *doc.CurrentKeySource
+		}
+		if source.Provider != "" && source.Provider != "file" {
+			return nil, failure(UnsupportedContract, doc, fmt.Errorf("config-loaded cloud rotation requires durable provider lifecycle recovery; inject a provider with operator-managed recovery state"))
+		}
+	}
 	if _, err = i.client.onboarding(ctx, doc); err != nil {
 		return nil, err
 	}
@@ -168,7 +177,7 @@ func (i *FoundryIdentity) Rotate(ctx context.Context) (result *RotationResult, e
 			}
 			if keyErr == nil {
 				restored := *doc
-				restored.LastRotation, restored.LastRotationIntent = doc.Rotation, doc.RotationIntent
+				restored.FailedRotation, restored.LastRotationIntent = doc.Rotation, doc.RotationIntent
 				restored.Rotation, restored.RotationIntent = nil, nil
 				keyErr = i.observe(ctx, lease, &restored)
 				if keyErr == nil {

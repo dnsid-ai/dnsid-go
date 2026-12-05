@@ -23,6 +23,7 @@ func TestRotationDocumentPortableBytes(t *testing.T) {
 	raw := []byte{0xfb, 0xff, 0x01, 0x02}
 	doc.Rotation = &c2sptlog.ManagedKeyRotationState{EntryBytes: raw}
 	doc.LastRotation = &c2sptlog.ManagedKeyRotationState{EntryBytes: raw}
+	doc.FailedRotation = &c2sptlog.ManagedKeyRotationState{EntryBytes: raw}
 	doc.RotationIntent = &RotationIntent{ID: "operation", Kid: "pending"}
 	exported, err := doc.Export()
 	if err != nil {
@@ -32,7 +33,7 @@ func TestRotationDocumentPortableBytes(t *testing.T) {
 	if err = json.Unmarshal(exported, &object); err != nil {
 		t.Fatal(err)
 	}
-	for _, member := range []string{"rotation", "lastRotation"} {
+	for _, member := range []string{"rotation", "lastRotation", "failedRotation"} {
 		if got := object[member].(map[string]any)["entry_bytes"]; got != base64.RawURLEncoding.EncodeToString(raw) {
 			t.Fatalf("nonportable bytes: %v", got)
 		}
@@ -49,7 +50,7 @@ func TestRotationDocumentPortableBytes(t *testing.T) {
 		t.Fatalf("unstable round trip: %v", err)
 	}
 	// Accept existing Go-only snapshots on read, but normalize every export.
-	for _, member := range []string{"rotation", "lastRotation"} {
+	for _, member := range []string{"rotation", "lastRotation", "failedRotation"} {
 		object[member].(map[string]any)["entry_bytes"] = base64.StdEncoding.EncodeToString(raw)
 	}
 	legacy, _ := json.Marshal(object)

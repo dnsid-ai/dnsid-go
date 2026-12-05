@@ -604,6 +604,16 @@ func (c *Client) VerifyOperationalContinuity(ctx context.Context, domain, initia
 	return logVerificationError(verifyOperationalContinuity(events, domain, initialOperationalThumbprint, currentOperationalThumbprint, c.policy.now()), false)
 }
 
+type operationalKeyMismatchError struct {
+	domain    string
+	presented string
+	current   string
+}
+
+func (e *operationalKeyMismatchError) Error() string {
+	return fmt.Sprintf("dnsid: no active c2sp-tlog key binding for %s and key %s", e.domain, e.presented)
+}
+
 func verifyOperationalContinuity(events []dnsidlog.LogEvent, domain, initialOperationalThumbprint, currentOperationalThumbprint string, at time.Time) error {
 	genesis, err := issuanceEvent(events)
 	if err != nil {
@@ -621,7 +631,7 @@ func verifyOperationalContinuity(events []dnsidlog.LogEvent, domain, initialOper
 		return err
 	}
 	if snapshot.ActiveKeyThumbprint != currentOperationalThumbprint {
-		return fmt.Errorf("dnsid: no active c2sp-tlog key binding for %s and key %s", domain, currentOperationalThumbprint)
+		return &operationalKeyMismatchError{domain: domain, presented: currentOperationalThumbprint, current: snapshot.ActiveKeyThumbprint}
 	}
 	return nil
 }

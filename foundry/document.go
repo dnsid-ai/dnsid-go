@@ -52,6 +52,8 @@ type RecoveryDocument struct {
 	Rotation          *c2sptlog.ManagedKeyRotationState `json:"rotation,omitempty"`
 	LastRotation      *c2sptlog.ManagedKeyRotationState `json:"lastRotation,omitempty"`
 	RotationIntent    *RotationIntent                   `json:"rotationIntent,omitempty"`
+	// FailedRotation preserves a rejected operation without replacing the last completed rotation.
+	FailedRotation *c2sptlog.ManagedKeyRotationState `json:"failedRotation,omitempty"`
 	// LastRotationIntent retains the failed operation's pending-key reference.
 	LastRotationIntent *RotationIntent `json:"lastRotationIntent,omitempty"`
 	original           map[string]any
@@ -139,7 +141,7 @@ func ParseRecoveryDocument(data []byte) (*RecoveryDocument, error) {
 			return nil, err
 		}
 	}
-	for _, member := range []string{"rotation", "lastRotation"} {
+	for _, member := range []string{"rotation", "lastRotation", "failedRotation"} {
 		if raw, ok := fields[member]; ok && string(raw) != "null" {
 			var state map[string]json.RawMessage
 			if err := json.Unmarshal(raw, &state); err != nil {
@@ -204,7 +206,7 @@ func (d *RecoveryDocument) Export() ([]byte, error) {
 		operation, _ := issuance["operation"].(map[string]any)
 		operation["entry_bytes"] = base64.RawURLEncoding.EncodeToString(d.Issuance.Operation.EntryBytes)
 	}
-	for member, state := range map[string]*c2sptlog.ManagedKeyRotationState{"rotation": d.Rotation, "lastRotation": d.LastRotation} {
+	for member, state := range map[string]*c2sptlog.ManagedKeyRotationState{"rotation": d.Rotation, "lastRotation": d.LastRotation, "failedRotation": d.FailedRotation} {
 		if state != nil {
 			object, _ := obj[member].(map[string]any)
 			object["entry_bytes"] = base64.RawURLEncoding.EncodeToString(state.EntryBytes)
