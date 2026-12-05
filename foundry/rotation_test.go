@@ -45,7 +45,7 @@ func TestWaitForRotationDeadlineAndRejection(t *testing.T) {
 		t.Fatalf("result=%+v error=%v", result, err)
 	}
 	rejected := &c2sptlog.ManagedKeyRotationSubmissionError{RetrySameBytes: false, Err: errors.New("rejected")}
-	if _, err := waitForRotation(context.Background(), func() (*c2sptlog.ManagedKeyRotationState, error) { return nil, rejected }); err != rejected {
+	if _, err := waitForRotation(context.Background(), func() (*c2sptlog.ManagedKeyRotationState, error) { return nil, rejected }); !errors.Is(err, rejected) {
 		t.Fatal(err)
 	}
 }

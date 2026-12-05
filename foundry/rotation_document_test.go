@@ -72,7 +72,7 @@ func TestRotationDoesNotRetryPermanentActivation(t *testing.T) {
 	failed := &c2sptlog.ManagedKeyRotationActivationError{Err: dnsid.NewValidationError("provider binding changed", nil)}
 	calls := 0
 	_, err := waitForRotation(context.Background(), func() (*c2sptlog.ManagedKeyRotationState, error) { calls++; return nil, failed })
-	if err != failed || calls != 1 {
+	if !errors.Is(err, failed) || calls != 1 {
 		t.Fatalf("permanent activation retried: calls=%d error=%v", calls, err)
 	}
 }
