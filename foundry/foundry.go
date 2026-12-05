@@ -379,7 +379,7 @@ func (c *Client) Create(ctx context.Context, name string) (identity *FoundryIden
 			return nil, err
 		}
 	}
-	if doc.Phase == "complete" && !doc.SigningPaused {
+	if doc.Phase == "complete" && !doc.SigningPaused && doc.Rotation == nil && doc.RotationIntent == nil {
 		if err := signer.enable(current); err != nil {
 			return nil, err
 		}
@@ -501,6 +501,12 @@ func matchCurrentKey(doc *RecoveryDocument, current jwk.Key) error {
 		return failure(Integrity, doc, err)
 	}
 	if a != b {
+		rotation := doc.Rotation
+		kid, _ := current.KeyID()
+		// Reopen a paused handle after activation; Rotate validates the saved transaction.
+		if rotation != nil && rotation.Submission != nil && rotation.Submission.State == dnsid.SubmissionStateAccepted && rotation.Domain == doc.Domain && doc.PublicationConfig != nil && rotation.LogReference == doc.PublicationConfig.LogRef && kid == rotation.NewKid && b == rotation.NewThumbprint {
+			return nil
+		}
 		return failure(KeyMismatch, doc, fmt.Errorf("provider key differs from saved current binding"))
 	}
 	return nil
@@ -678,6 +684,9 @@ func (i *FoundryIdentity) Active(ctx context.Context) (identity *FoundryIdentity
 	}()
 	if doc.Domain != i.domain {
 		return nil, failure(Integrity, doc, fmt.Errorf("stored domain differs from handle"))
+	}
+	if doc.Rotation != nil || doc.RotationIntent != nil {
+		return nil, failure(Unresolved, doc, fmt.Errorf("rotation is pending; call Rotate to resume"))
 	}
 	if _, err := i.client.onboarding(ctx, doc); err != nil {
 		return nil, err

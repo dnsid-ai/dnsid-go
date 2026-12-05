@@ -40,6 +40,7 @@ Package foundry implements Known Foundry named caller\-key Live creation. Import
   - [func \(i \*FoundryIdentity\) Domain\(\) string](<#FoundryIdentity.Domain>)
   - [func \(i \*FoundryIdentity\) IdentityManager\(\) \(\*dnsid.IdentityManager, error\)](<#FoundryIdentity.IdentityManager>)
   - [func \(i \*FoundryIdentity\) RegistryStatus\(\) string](<#FoundryIdentity.RegistryStatus>)
+  - [func \(i \*FoundryIdentity\) Rotate\(ctx context.Context\) \(result \*RotationResult, err error\)](<#FoundryIdentity.Rotate>)
   - [func \(i \*FoundryIdentity\) Sign\(data \[\]byte\) \(\[\]byte, error\)](<#FoundryIdentity.Sign>)
   - [func \(i \*FoundryIdentity\) State\(\) dnsid.AgentState](<#FoundryIdentity.State>)
 - [type FoundryLease](<#FoundryLease>)
@@ -51,6 +52,8 @@ Package foundry implements Known Foundry named caller\-key Live creation. Import
   - [func ParseRecoveryDocument\(data \[\]byte\) \(\*RecoveryDocument, error\)](<#ParseRecoveryDocument>)
   - [func \(d \*RecoveryDocument\) Export\(\) \(\[\]byte, error\)](<#RecoveryDocument.Export>)
 - [type RegistryClient](<#RegistryClient>)
+- [type RotationIntent](<#RotationIntent>)
+- [type RotationResult](<#RotationResult>)
 - [type SigningPaused](<#SigningPaused>)
   - [func \(e \*SigningPaused\) Error\(\) string](<#SigningPaused.Error>)
 - [type UnsupportedRegistry](<#UnsupportedRegistry>)
@@ -115,7 +118,7 @@ func (c *Client) Create(ctx context.Context, name string) (identity *FoundryIden
 Create stops after the identity ID and domain are saved; it does not wait for public ACTIVE.
 
 <a name="CreationInput"></a>
-## type [CreationInput](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/document.go#L56-L63>)
+## type [CreationInput](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/document.go#L63-L70>)
 
 CreationInput freezes the complete non\-secret Live wire request.
 
@@ -279,7 +282,7 @@ func Create(ctx context.Context, name string) (*FoundryIdentity, error)
 Create loads environment configuration and the separate DNSID\_API\_KEY secret. Applications with file configuration or injected dependencies use New\(...\).Create.
 
 <a name="FoundryIdentity.Active"></a>
-### func \(\*FoundryIdentity\) [Active](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/foundry.go#L626>)
+### func \(\*FoundryIdentity\) [Active](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/foundry.go#L632>)
 
 ```go
 func (i *FoundryIdentity) Active(ctx context.Context) (identity *FoundryIdentity, err error)
@@ -313,6 +316,15 @@ func (i *FoundryIdentity) RegistryStatus() string
 ```
 
 RegistryStatus returns the last control\-plane observation, not protocol state.
+
+<a name="FoundryIdentity.Rotate"></a>
+### func \(\*FoundryIdentity\) [Rotate](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/rotation.go#L35>)
+
+```go
+func (i *FoundryIdentity) Rotate(ctx context.Context) (result *RotationResult, err error)
+```
+
+Rotate generates a key in the configured provider and waits for both public surfaces before enabling signing. An interrupted call resumes the saved rotation.
 
 <a name="FoundryIdentity.Sign"></a>
 ### func \(\*FoundryIdentity\) [Sign](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/foundry.go#L210>)
@@ -357,7 +369,7 @@ type FoundryStore interface {
 ```
 
 <a name="IssuanceState"></a>
-## type [IssuanceState](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/document.go#L76-L82>)
+## type [IssuanceState](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/document.go#L83-L89>)
 
 IssuanceState retains local coordinator state separately from a verified accepted entry recovered from another replica. Its receipt never acknowledges the local entry bytes.
 
@@ -381,7 +393,7 @@ type OperationKey struct{ RegistryURL, OrganizationID, Name string }
 ```
 
 <a name="ProofState"></a>
-## type [ProofState](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/document.go#L66-L71>)
+## type [ProofState](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/document.go#L73-L78>)
 
 ProofState retains the exact server challenge and completed request.
 
@@ -395,42 +407,49 @@ type ProofState struct {
 ```
 
 <a name="RecoveryDocument"></a>
-## type [RecoveryDocument](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/document.go#L27-L53>)
+## type [RecoveryDocument](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/document.go#L27-L60>)
 
 RecoveryDocument is the non\-secret, portable recovery state for an exact name. Use ParseRecoveryDocument and Export to validate imported and exported state.
 
 ```go
 type RecoveryDocument struct {
-    SchemaVersion     int                      `json:"schemaVersion"`
-    Phase             string                   `json:"phase"`
-    RegistryURL       string                   `json:"registryUrl"`
-    OrganizationID    string                   `json:"organizationId"`
-    Name              string                   `json:"name"`
-    GovernanceID      string                   `json:"governanceId"`
-    LogTrust          json.RawMessage          `json:"logTrust,omitempty"`
-    KeySource         config.KeySource         `json:"keySource"`
-    CurrentKeySource  *config.KeySource        `json:"currentKeySource,omitempty"`
-    InitialPublicKey  json.RawMessage          `json:"initialPublicKey"`
-    CurrentPublicKey  json.RawMessage          `json:"currentPublicKey,omitempty"`
-    CreationInput     CreationInput            `json:"creationInput"`
-    IdentityID        string                   `json:"identityId,omitempty"`
-    Domain            string                   `json:"domain,omitempty"`
-    RequestID         string                   `json:"requestId,omitempty"`
-    RegistryStatus    string                   `json:"registryStatus,omitempty"`
-    RegistryError     *dnsid.AgentError        `json:"registryError,omitempty"`
-    ProtocolState     string                   `json:"protocolState,omitempty"`
-    SigningPaused     bool                     `json:"signingPaused,omitempty"`
-    Proof             *ProofState              `json:"proof,omitempty"`
-    PublicationConfig *dnsid.PublicationConfig `json:"publicationConfig,omitempty"`
-    OIDCIssuerURL     string                   `json:"oidcIssuerUrl,omitempty"`
-    EntityPublicKey   json.RawMessage          `json:"entityPublicKey,omitempty"`
-    Issuance          *IssuanceState           `json:"issuance,omitempty"`
+    SchemaVersion     int                               `json:"schemaVersion"`
+    Phase             string                            `json:"phase"`
+    RegistryURL       string                            `json:"registryUrl"`
+    OrganizationID    string                            `json:"organizationId"`
+    Name              string                            `json:"name"`
+    GovernanceID      string                            `json:"governanceId"`
+    LogTrust          json.RawMessage                   `json:"logTrust,omitempty"`
+    KeySource         config.KeySource                  `json:"keySource"`
+    CurrentKeySource  *config.KeySource                 `json:"currentKeySource,omitempty"`
+    InitialPublicKey  json.RawMessage                   `json:"initialPublicKey"`
+    CurrentPublicKey  json.RawMessage                   `json:"currentPublicKey,omitempty"`
+    CreationInput     CreationInput                     `json:"creationInput"`
+    IdentityID        string                            `json:"identityId,omitempty"`
+    Domain            string                            `json:"domain,omitempty"`
+    RequestID         string                            `json:"requestId,omitempty"`
+    RegistryStatus    string                            `json:"registryStatus,omitempty"`
+    RegistryError     *dnsid.AgentError                 `json:"registryError,omitempty"`
+    ProtocolState     string                            `json:"protocolState,omitempty"`
+    SigningPaused     bool                              `json:"signingPaused,omitempty"`
+    Proof             *ProofState                       `json:"proof,omitempty"`
+    PublicationConfig *dnsid.PublicationConfig          `json:"publicationConfig,omitempty"`
+    OIDCIssuerURL     string                            `json:"oidcIssuerUrl,omitempty"`
+    EntityPublicKey   json.RawMessage                   `json:"entityPublicKey,omitempty"`
+    Issuance          *IssuanceState                    `json:"issuance,omitempty"`
+    Rotation          *c2sptlog.ManagedKeyRotationState `json:"rotation,omitempty"`
+    LastRotation      *c2sptlog.ManagedKeyRotationState `json:"lastRotation,omitempty"`
+    RotationIntent    *RotationIntent                   `json:"rotationIntent,omitempty"`
+    // FailedRotation preserves a rejected operation without replacing the last completed rotation.
+    FailedRotation *c2sptlog.ManagedKeyRotationState `json:"failedRotation,omitempty"`
+    // LastRotationIntent retains the failed operation's pending-key reference.
+    LastRotationIntent *RotationIntent `json:"lastRotationIntent,omitempty"`
     // contains filtered or unexported fields
 }
 ```
 
 <a name="ParseRecoveryDocument"></a>
-### func [ParseRecoveryDocument](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/document.go#L86>)
+### func [ParseRecoveryDocument](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/document.go#L93>)
 
 ```go
 func ParseRecoveryDocument(data []byte) (*RecoveryDocument, error)
@@ -439,7 +458,7 @@ func ParseRecoveryDocument(data []byte) (*RecoveryDocument, error)
 ParseRecoveryDocument rejects corrupt, duplicate, invalid\-Unicode, and unsupported recovery documents. Unknown members are retained on export.
 
 <a name="RecoveryDocument.Export"></a>
-### func \(\*RecoveryDocument\) [Export](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/document.go#L155>)
+### func \(\*RecoveryDocument\) [Export](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/document.go#L192>)
 
 ```go
 func (d *RecoveryDocument) Export() ([]byte, error)
@@ -460,6 +479,33 @@ type RegistryClient interface {
     SubmitLiveProof(context.Context, string, *dnsid.LiveProofRequest) (*dnsid.LiveProofResponse, error)
     ReissueLiveProof(context.Context, string, *dnsid.LiveProofReissueRequest) (*dnsid.LiveProofReissueResponse, error)
     dnsid.RegistryPreparedEventClient
+}
+```
+
+<a name="RotationIntent"></a>
+## type [RotationIntent](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/rotation.go#L26-L31>)
+
+RotationIntent identifies one pending provider key before signed bytes are fixed.
+
+```go
+type RotationIntent struct {
+    // ID is reused as the registry idempotency key.
+    ID  string `json:"id"`
+    // Kid is the generated provider key's public identifier.
+    Kid string `json:"kid,omitempty"`
+}
+```
+
+<a name="RotationResult"></a>
+## type [RotationResult](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/rotation.go#L19-L23>)
+
+RotationResult confirms public log inclusion and publication at ku. The old key remains available for operator\-controlled disablement.
+
+```go
+type RotationResult struct {
+    Success bool   `json:"success"`
+    NewKid  string `json:"newKid"`
+    OldKid  string `json:"oldKid"`
 }
 ```
 

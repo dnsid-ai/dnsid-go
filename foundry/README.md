@@ -99,6 +99,45 @@ unknown phases or versions, and inconsistent bindings. Unknown extension members
 survive rewriting. Reopen the same provider key or a verified successor at the
 destination. Checkpoint-store initialization and recovery remain application-owned.
 
-CLI integration, hosted cross-SDK scenarios, key-provisioning internals, rotation
-orchestration, and retire/revoke operations are outside this subpackage's create
-workflow. Same-name terminal replacement is disabled.
+## Operational key rotation
+
+After `Active`, call `result, err := id.Rotate(ctx)`. It generates a pending key in
+this handle's configured provider and uses the existing dual-signed KEY_ROTATION
+transaction. Success requires fresh signed `ku` publication and verified inclusion
+of the exact accepted rotation, not merely registry acceptance. The configured log
+registry must supply a trusted `*c2sptlog.Client`.
+
+Config-loaded cloud rotation is not supported until the loader can restore pending
+and retained provider state. `Rotate` returns `UnsupportedContract` before pausing
+or generating a key, so the existing identity remains usable. Use a file provider
+with persistent storage, or inject a cloud provider whose lifecycle state is saved
+and reopened by the operator. An immutable `keyRef` alone is not rotation recovery.
+
+`result.Success`, `result.NewKid`, and `result.OldKid` are returned only after
+confirmation. The old key is retained; operator tooling can disable it using
+`OldKid` after success. No cloud key is disabled or destroyed by this method.
+
+The default deadline is ten minutes; a caller-supplied context deadline replaces it.
+Pending submission and visibility checks retry from one second up to fifteen
+seconds. Cancellation preserves the pending key, exact signed bytes, and
+idempotency key in the existing recovery store. Signing stays paused until
+confirmation. Reopen with `Create` and call `Rotate` again to resume; `Active`
+refuses to bypass a pending rotation. Preserve the provider's key state too.
+
+Definitively rejected or never-submitted invalid rotations can restore the old
+signer only after fresh signed publication and ACTIVE log evidence confirm its
+binding. Failed state is archived in `FailedRotation`/`LastRotationIntent`, without
+replacing the last completed `LastRotation`. Accepted or uncertain submissions are never
+abandoned. If restoration evidence is unavailable, the error remains resumable
+and signing stays paused. Local activation/binding failures surface immediately;
+visibility timeouts retain their underlying cause.
+
+`Rotate` cannot clear a saved non-rotation signing pause: call `Active` first.
+The guard covers this handle and its manager, not other handles or processes.
+Operators must quiesce other signers and reopen them after confirmation.
+Rotation and archived rotation bytes export as unpadded base64url, like issuance;
+legacy Go padded-base64 rotation records remain readable.
+
+CLI integration, hosted cross-SDK scenarios, key-provisioning internals, and
+retire/revoke operations are outside this subpackage. Same-name terminal
+replacement is disabled.
