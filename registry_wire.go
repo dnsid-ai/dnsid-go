@@ -279,8 +279,12 @@ func (registryV2) observe(d *AgentDetail, savedRef, savedID string, seq uint64, 
 // crash can lose an applied answer. It sends only bytes the server has not taken.
 func (c *HTTPRegistryClient) submitV2(ctx context.Context, fqdn string, entry []byte, hash string, search SubmissionSearch) (*SubmissionResult, error) {
 	var saved struct {
-		LR  string  `json:"lr"`
-		Seq *uint64 `json:"seq"`
+		LR    string  `json:"lr"`
+		Seq   *uint64 `json:"seq"`
+		Type  string  `json:"type"`
+		NewKU struct {
+			Kid string `json:"kid"`
+		} `json:"new_ku"`
 	}
 	if json.Unmarshal(entry, &saved) != nil || saved.LR == "" || saved.Seq == nil {
 		return nil, NewArgumentError("dnsid: prepared event has no lr or seq", nil)
@@ -290,6 +294,20 @@ func (c *HTTPRegistryClient) submitV2(ctx context.Context, fqdn string, entry []
 		return nil, NewArgumentError("dnsid: prepared event lr has no saved stream ID", nil)
 	}
 	savedID := saved.LR[separator+1:]
+	accepted := func(result *SubmissionResult, fromStatus bool) *SubmissionResult {
+		if result == nil || result.State != SubmissionStateAccepted || result.EntryHash != hash || result.Index == nil || result.LogRef != fmt.Sprintf("%s@%d", saved.LR, *result.Index) {
+			return &SubmissionResult{State: SubmissionStateIndeterminate, EntryHash: hash, ErrorCode: "invalid_response"}
+		}
+		if saved.Type == "KEY_ROTATION" {
+			if fromStatus {
+				result.KeyID = saved.NewKU.Kid
+			}
+			if saved.NewKU.Kid == "" || result.KeyID != saved.NewKU.Kid {
+				return &SubmissionResult{State: SubmissionStateIndeterminate, EntryHash: hash, ErrorCode: "invalid_response"}
+			}
+		}
+		return result
+	}
 	a := registryV2{}
 	d, err := c.GetAgentStatus(ctx, fqdn)
 	var apiErr *RegistryAPIError
@@ -301,11 +319,18 @@ func (c *HTTPRegistryClient) submitV2(ctx context.Context, fqdn string, entry []
 		return nil, err
 	}
 	r := a.observe(d, saved.LR, savedID, *saved.Seq, hash)
+	if r.State == SubmissionStateAccepted {
+		return accepted(r, true), nil
+	}
 	if r.State == SubmissionStatePending {
 		headers, _ := a.headers("")
 		response, _, status, err := c.doRequest(ctx, http.MethodPost, "/agent/"+url.PathEscape(fqdn)+a.events(), bytes.NewReader(entry), headers)
 		if err == nil {
-			return a.submission(response, status, hash)
+			result, err := a.submission(response, status, hash)
+			if err == nil && result.State == SubmissionStateAccepted {
+				result = accepted(result, false)
+			}
+			return result, err
 		}
 		if !errors.As(err, &apiErr) || apiErr.StatusCode != http.StatusUnprocessableEntity || (apiErr.Code != "invalid_entry" && apiErr.Code != "preparation_mismatch" && apiErr.Code != "signature_invalid") {
 			return a.submissionError(err, hash)
@@ -333,5 +358,5 @@ func (c *HTTPRegistryClient) submitV2(ctx context.Context, fqdn string, entry []
 	if found == nil {
 		return r, nil
 	}
-	return found, nil
+	return accepted(found, true), nil
 }

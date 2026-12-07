@@ -1036,7 +1036,7 @@ func BeginManagedIssuance(ctx context.Context, opts ManagedIssuanceOptions) (*Ma
 BeginManagedIssuance starts one durable split ISSUANCE. Any existing state for the domain blocks preparation, including a completed issuance.
 
 <a name="CompleteManagedIssuance"></a>
-### func [CompleteManagedIssuance](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/managed_issuance.go#L244>)
+### func [CompleteManagedIssuance](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/managed_issuance.go#L250>)
 
 ```go
 func CompleteManagedIssuance(ctx context.Context, domain string, store ManagedIssuanceStore, activation ManagedIssuanceActivationController) (*ManagedIssuanceState, error)

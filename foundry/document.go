@@ -377,6 +377,9 @@ func (d *RecoveryDocument) validate() error {
 		if op.RegistryTarget.API == "" {
 			op.RegistryTarget.API = dnsid.RegistryAPIV1
 		}
+		if op.RegistryTarget.API == dnsid.RegistryAPIV1 && op.RegistryTarget.RegistryURL == "" {
+			op.RegistryTarget.RegistryURL = d.RegistryURL
+		}
 		if op.RegistryTarget != (dnsid.RegistryConfig{RegistryURL: d.RegistryURL, API: d.RegistryAPI}) {
 			return fmt.Errorf("foundry: issuance management target conflicts with recovery context")
 		}

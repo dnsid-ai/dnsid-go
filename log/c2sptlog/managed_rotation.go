@@ -276,7 +276,7 @@ func ResumeManagedOperationalKeyRotation(ctx context.Context, opts ResumeManaged
 	if rotation == nil || rotation.Domain == "" || rotation.LogReference == "" || len(rotation.EntryBytes) == 0 || validateManagedIdempotencyKey(rotation.IdempotencyKey) != nil || rotation.PreviousKid == "" || rotation.PreviousThumbprint == "" || rotation.NewKid == "" || rotation.NewThumbprint == "" {
 		return nil, dnsid.NewArgumentError("dnsid: complete persisted managed key rotation state is required", nil)
 	}
-	if err := validateManagedTarget(opts.RegistryClient, rotation.RegistryTarget); err != nil {
+	if err := validateManagedTarget(opts.RegistryClient, &rotation.RegistryTarget); err != nil {
 		return rotation, err
 	}
 

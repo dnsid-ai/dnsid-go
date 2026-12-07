@@ -205,12 +205,18 @@ func ResumeManagedIssuance(ctx context.Context, opts ResumeManagedIssuanceOption
 	if issuance == nil {
 		return nil, dnsid.NewValidationError("dnsid: no durable managed issuance exists for domain", nil)
 	}
-	if err := validateManagedTarget(opts.RegistryClient, issuance.RegistryTarget); err != nil {
+	savedTarget := issuance.RegistryTarget
+	if err := validateManagedTarget(opts.RegistryClient, &issuance.RegistryTarget); err != nil {
 		return issuance, err
 	}
 
 	if err := validatePersistedManagedIssuance(ctx, opts.Client, issuance, opts.EntityPublicKey, opts.KeyProvider); err != nil {
 		return issuance, dnsid.NewValidationError("dnsid: persisted managed issuance state failed integrity validation", err)
+	}
+	if issuance.RegistryTarget != savedTarget {
+		if err := persistManagedIssuance(ctx, opts.Store, issuance); err != nil {
+			return issuance, err
+		}
 	}
 	if issuance.Complete {
 		if issuance.ActivationBlocked {

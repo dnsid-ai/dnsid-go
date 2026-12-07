@@ -85,9 +85,10 @@ an ID still work; v2 requires the saved stream ID.
 
 Managed issuance and rotation records now contain `registry_target`; Foundry
 recovery documents save `registryApi: "v1"`. A missing saved API means v1;
-v2 records always save it explicitly. Resume rejects a missing saved URL or a
-changed URL/API before requests. It does not fill a missing URL from the current
-client; those records require an explicit operator recovery decision.
+v2 records always save it explicitly. Legacy v1 managed issuance and rotation
+records may inherit a missing URL from the supplied v1 client. A saved URL or
+API must still match before requests; v2 records cannot use this fallback.
+Foundry recovery documents still require their original registry URL.
 
 ### Alternate registry management
 

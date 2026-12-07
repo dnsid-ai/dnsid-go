@@ -6,19 +6,24 @@ import (
 	dnsid "github.com/dnsid-ai/dnsid-go"
 )
 
-func validateManagedTarget(registry dnsid.RegistryPreparedEventClient, saved dnsid.RegistryConfig) error {
+func validateManagedTarget(registry dnsid.RegistryPreparedEventClient, saved *dnsid.RegistryConfig) error {
 	if registry == nil {
 		return dnsid.NewArgumentError("dnsid: registry client is required", nil)
 	}
-	if saved.API == "" {
-		saved.API = dnsid.RegistryAPIV1
+	target := *saved
+	if target.API == "" {
+		target.API = dnsid.RegistryAPIV1
 	}
-	if err := saved.Validate(); err != nil {
+	if target.API == dnsid.RegistryAPIV1 && target.RegistryURL == "" {
+		target.RegistryURL = registry.RegistryTarget().RegistryURL
+	}
+	if err := target.Validate(); err != nil {
 		return err
 	}
-	if registry.RegistryTarget() != saved {
+	if registry.RegistryTarget() != target {
 		return dnsid.NewValidationError("dnsid: registry target differs from the saved operation", nil)
 	}
+	*saved = target
 	return nil
 }
 

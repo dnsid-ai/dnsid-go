@@ -72,9 +72,9 @@ Each page is a fresh query, not a snapshot.
 
 Managed issuance and rotation save exact completed bytes and the registry target
 before POST. A missing saved API means v1; v2 records always save it explicitly.
-Resume rejects a missing saved URL or a different URL/API before a request. It
-does not fill a missing URL from the current client. Injected clients and
-wrappers must retain `RegistryTarget()` and forward
+Legacy v1 records may inherit a missing URL from the supplied v1 client.
+Resume rejects a different saved URL/API or a v2 record without a URL before
+a request. Injected clients and wrappers must retain `RegistryTarget()` and forward
 the `SubmissionSearch` argument of `SubmitPreparedEvent`.
 
 V2 maps a matching-hash 200 `logged` answer to `accepted`, and a matching-hash
