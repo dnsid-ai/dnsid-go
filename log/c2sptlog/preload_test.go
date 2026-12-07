@@ -69,6 +69,9 @@ func TestClientPreloadHistory_BundleExpiryAndScope(t *testing.T) {
 			if events, err := prepared.RebuildHistory(ctx, bundle.FQDN); err != nil || len(events) != vector.Expected.EventCount {
 				t.Fatalf("unexpired history: events=%d err=%v", len(events), err)
 			}
+			if _, err := prepared.VerifyNonRevocation(ctx, bundle.FQDN, now); err != nil {
+				t.Fatalf("non-revocation from preloaded bundle: %v", err)
+			}
 			if mode == "fetched" && fetches != 1 {
 				t.Fatalf("preloaded history refetched %d times", fetches)
 			}

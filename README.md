@@ -127,10 +127,19 @@ Only covered metadata is authenticated. `Content-Type`, `Content-Encoding`, and
 when needed. Response authentication occurs after request data is sent and does
 not replace TLS confidentiality.
 
+## Registry selection
+
+Management calls default to the original `/api/v1` contract. For the alternate
+server, use `dnsid.WithRegistryAPI(dnsid.RegistryAPIV2)` or
+`DNSID_REGISTRY_API=v2`. Public document/log URLs and verification trust are
+independent. Alternate creation replay and lifecycle guarantees differ; see
+[registry contracts and recovery](OPERATIONS.md#registry-contracts-and-recovery).
+
 ## Next steps
 
 - **[QUICKSTART.md](QUICKSTART.md)** — sign as an agent, mint a JWT, and sign an HTTP request.
 - **[Trust policy example](examples/trust-policy/)** — status interval, entity-key pins, and log/bundle trust. [Full guide](https://docs.dnsid.ai/sdk-trust-policy/).
+- **[Multiple log providers](examples/multiple-log-providers/)** — combine two trusted profiles through configuration dependency injection.
 - **[Key rotation example](examples/key-rotation/)** — local keys, testnet publication, and durable restart recovery.
 - **[examples/](examples/)** — runnable programs for domain verification, key rotation, and Web Bot Auth.
 - **[docs.dnsid.ai](https://docs.dnsid.ai)** — protocol docs and account setup.
@@ -152,7 +161,7 @@ transport, cache, and error guidance are in **[OPERATIONS.md](OPERATIONS.md)**.
 
 **Official sources.** Source: `github.com/dnsid-ai/dnsid-go`. Package: `github.com/dnsid-ai/dnsid-go` on the Go module proxy (`pkg.go.dev/github.com/dnsid-ai/dnsid-go`). Releases: GitHub Releases on
 this repository, each with a CycloneDX SBOM attached. Forks, mirrors, and similarly named packages
-are not maintained by us. Report vulnerabilities per [SECURITY.md](SECURITY.md); never in a public issue.
+are not maintained by us. Report vulnerabilities per [SECURITY.md](https://github.com/dnsid-ai/dnsid-go/security/policy); never in a public issue.
 
 **Software is not identity.** This SDK ships no private keys or credentials; its optional embedded
 log trust profiles do not grant an identity. A DNSid identity is proven by control of a DNS zone,
