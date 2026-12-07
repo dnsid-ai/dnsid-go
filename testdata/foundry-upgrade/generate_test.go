@@ -12,7 +12,9 @@ import (
 	dnsid "github.com/dnsid-ai/dnsid-go"
 )
 
-// Copied into the pinned pre-merge checkout by scripts/test-registry-v1.sh.
+// Regenerates ../fixtures from the pre-registry SDK: copy this file into an
+// archive of 8e2402a as foundry/legacy_export_test.go and run
+// DNSID_LEGACY_FOUNDRY_DIR=<dir> go test -tags dnsid_foundry -run TestExportLegacyRegistryRecovery ./foundry.
 func TestExportLegacyRegistryRecovery(t *testing.T) {
 	dir := os.Getenv("DNSID_LEGACY_FOUNDRY_DIR")
 	if dir == "" {

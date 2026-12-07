@@ -116,18 +116,10 @@ the new public key and lifecycle evidence, persists activation, and only then
 releases the signing pause. Issuance completion still requires the caller to
 verify public DNS, JWKS, and status.
 
-For the local interoperability checks, clone the pinned server revision and run
-these commands from this SDK checkout:
-
-```sh
-server_dir="$(mktemp -d)"
-git clone https://github.com/dnsid-ai/server.git "$server_dir"
-git -C "$server_dir" checkout ccc35be53e8caf2dd1bc1a835b758e5b3331ad24
-bash scripts/test-server.sh "$server_dir"
-```
-
-The script builds and runs the server binary and a separate TLS/SQLite/Tessera
-fixture, with local module replacements and no server dependency in this SDK.
+Live v1 and v2 registry checks run in
+[dnsid-sdk-compliance](https://github.com/dnsid-ai/dnsid-sdk-compliance)
+(`make registry-interop`), shared with the Python and TypeScript SDKs, against
+registry images with real DNS and TLS.
 
 ## HTTP transport, timeouts, redirects, and retries
 
