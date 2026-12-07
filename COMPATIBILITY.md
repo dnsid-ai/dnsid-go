@@ -81,7 +81,11 @@ which may be nil; wrappers must forward it.
 `RegistryClient` now embeds `RegistryPreparedEventClient`. Custom implementations
 must provide its preparation/submission methods and `RegistryTarget`, and change
 cancel to `CancelAgent(ctx, fqdn, agentID ...string)`. Existing v1 calls without
-an ID still work; v2 requires the saved stream ID.
+an ID still work; v1 ignores any supplied cancel ID and cannot protect a replacement
+registration. v2 requires the saved stream ID.
+
+`foundry.UnsupportedRegistry` now aliases `dnsid.UnsupportedRegistry`. Its `Detail`
+is an `error`, not a `*foundry.Error`; use `errors.As` to recover typed details.
 
 Managed issuance and rotation records now contain `registry_target`; Foundry
 recovery documents save `registryApi: "v1"`. A missing saved API means v1;
@@ -94,10 +98,11 @@ Foundry recovery documents still require their original registry URL.
 
 Existing callers retain the original `/api/v1` contract. Select
 `WithRegistryAPI(RegistryAPIV2)` or `DNSID_REGISTRY_API=v2` for the alternate
-server's `/v2` contract, version `0.3.0` (`info.version` in its OpenAPI document).
-The server changes `info.version` with every contract change from 0.3.0 on.
-An explicit base URL is required for v2; only v1
-can use the loopback default. This selection is not protocol negotiation.
+server's [OpenAPI contract `0.3.0`](https://github.com/dnsid-ai/server/blob/ccc35be53e8caf2dd1bc1a835b758e5b3331ad24/api/openapi.yaml),
+at server commit `ccc35be53e8caf2dd1bc1a835b758e5b3331ad24`.
+An explicit base URL is required for v2; only v1 can use the loopback default.
+The SDK does not read `info.version` or negotiate compatibility. Later server
+contracts require separate compatibility validation.
 
 All registry clients now reject redirects, including original `/api/v1` clients
 and clients supplied through `WithRegistryHTTPClient`. Configure the final base

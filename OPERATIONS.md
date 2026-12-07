@@ -12,8 +12,8 @@ This guide documents the production behavior of `github.com/dnsid-ai/dnsid-go` a
 
 The Identity Digital API uses `/api/v1` by default. Select the
 [open DNSid Server](https://github.com/dnsid-ai/server) contract `0.3.0`
-with an explicit URL. The server changes `info.version` with every contract
-change from 0.3.0 on:
+with an explicit URL. The pinned contract and compatibility limits are in
+[COMPATIBILITY.md](COMPATIBILITY.md#alternate-registry-management):
 
 ```go
 client, err := dnsid.NewRegistryClientWithOptions(registryURL,
@@ -46,10 +46,12 @@ It supplies no OIDC issuer.
 
 Save each registration's immutable ID, publication configuration, registry URL,
 and registry API. For v2, the ID is `stream_id`, not the reusable FQDN.
-Pass this saved ID to revoke and retire requests and to
-`CancelAgent(ctx, domain, registration.ID)`. The v1 cancel call without an ID
-remains valid. A v2 cancel deletes a registration whose ISSUANCE was never
-submitted; a retried cancel is done. Revoke before submission is refused. V2 maps the existing revocation reasons to specification codes;
+Pass this saved ID to revoke and retire requests. For v2, also pass it to
+`CancelAgent(ctx, domain, registration.ID)`. v1 cancel sends no ID condition,
+even when an ID is supplied; it cannot protect a replacement registration.
+A v2 cancel deletes a registration whose ISSUANCE was never submitted; a retried
+cancel returning HTTP 404 with `error: not_found` is done. Revoke before submission
+is refused. V2 maps the existing revocation reasons to specification codes;
 `RegistryRevocationReasonSuperseded` is v2-only.
 
 Creation is not automatically retried. `RegistrationError` retains the exact
@@ -114,7 +116,16 @@ the new public key and lifecycle evidence, persists activation, and only then
 releases the signing pause. Issuance completion still requires the caller to
 verify public DNS, JWKS, and status.
 
-Run `bash scripts/test-server.sh ~/server` for the local interoperability checks.
+For the local interoperability checks, clone the pinned server revision and run
+these commands from this SDK checkout:
+
+```sh
+server_dir="$(mktemp -d)"
+git clone https://github.com/dnsid-ai/server.git "$server_dir"
+git -C "$server_dir" checkout ccc35be53e8caf2dd1bc1a835b758e5b3331ad24
+bash scripts/test-server.sh "$server_dir"
+```
+
 The script builds and runs the server binary and a separate TLS/SQLite/Tessera
 fixture, with local module replacements and no server dependency in this SDK.
 
