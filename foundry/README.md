@@ -22,6 +22,11 @@ go test -tags dnsid_foundry ./...
 
 The tag enables development builds; it does not certify a deployed server.
 
+For an opt-in test against dev or a running local registry, see the
+[registration smoke test](../scripts/registration-smoke/README.md). It checks
+transcript-free Live create/recovery and ordinary non-Live challenge submission.
+It creates identities and retains their keys and recovery state.
+
 `Create(ctx, name)` loads SDK environment configuration and the separate
 `DNSID_API_KEY` credential. File and code configuration use `New(loaded, deps)`
 and its `Create` method. Both use the same workflow. Injected providers and log
