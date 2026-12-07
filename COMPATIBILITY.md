@@ -98,9 +98,7 @@ Foundry recovery documents still require their original registry URL.
 
 Existing callers retain the original `/api/v1` contract. Select
 `WithRegistryAPI(RegistryAPIV2)` or `DNSID_REGISTRY_API=v2` for the alternate
-server's [OpenAPI contract `0.3.0`](https://github.com/dnsid-ai/server/blob/cbc3d3501ab5231bf755c8e9b4774ce831c7bd8d/api/openapi.yaml),
-at server commit `cbc3d3501ab5231bf755c8e9b4774ce831c7bd8d` (the settled contract in #257).
-Earlier v2 contract behavior is not supported; v1 behavior is unchanged.
+server's [OpenAPI contract `0.3.0`](https://github.com/dnsid-ai/server/blob/5b0c813a4f08e9ff03616c1eaa8e5d2e1ea439f8/api/openapi.yaml).
 An explicit base URL is required for v2; only v1 can use the loopback default.
 The SDK does not read `info.version` or negotiate compatibility. Later server
 contracts require separate compatibility validation.
@@ -117,9 +115,16 @@ as a query condition. Unregister, Foundry/Live/proof, and client signature
 publication are unavailable. No OIDC issuer is inferred. V2 submission reads
 status first and searches verified saved-stream history only when the status
 cannot locate the saved bytes. V2 requires a lowercase SHA-256 `entry_hash`
-on every chain head and limits capabilities URLs to 256 characters.
-Lifecycle `stream_moved` errors set `RegistrationReplaced` without fetching the
-replacement registration. A 422 validation refusal needs no follow-up status read.
+on every chain head and limits capabilities URLs to 256 ASCII characters (256 bytes).
+Lifecycle `stream_moved` errors set `RegistrationReplaced` without a status read.
+The flag means the saved stream is not current, not that re-registration occurred.
+Call `GetRegistration` if the current registration is needed. A 422 validation
+refusal needs no follow-up status read.
+
+A v2 list page can contain fewer than the requested limit and still return
+`NextCursor`. Continue until that cursor is empty. The server targets 1 MiB per
+page but returns an oversized single row alone; Go's 1 MiB response limit still
+applies to that row.
 
 `AwaitRegistryManagedPublication` now requires readers to return the immutable
 ID, registry URL/API, and publication configuration matching the local identity,

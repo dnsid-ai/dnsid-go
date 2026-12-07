@@ -911,6 +911,7 @@ func (c *HTTPRegistryClient) UnregisterAgent(ctx context.Context, fqdn string) e
 // ListAgents lists registrations. A nil opts requests the first page
 // with the server's default limit; use the response's NextCursor to page.
 // V2 defaults to registrations that have not ended; IDs are stream IDs.
+// A short v2 page may still have NextCursor; continue until it is empty.
 // V2 leaves Environment and UpdatedAt unset because its contract has neither field.
 func (c *HTTPRegistryClient) ListAgents(ctx context.Context, opts *ListAgentsOptions) (*AgentListResponse, error) {
 	path := "/agent"
@@ -1555,10 +1556,10 @@ type RegistryAPIError struct {
 	Message    string `json:"message,omitempty"`
 	Cause      error  `json:"-"`
 	// Registration optionally holds the current registration. Lifecycle calls
-	// do not fetch it; use GetRegistration when the replacement is needed.
+	// do not fetch it; use GetRegistration when the current registration is needed.
 	Registration *AgentRegistration `json:"-"`
 	// RegistrationReplaced reports a v2 lifecycle refusal with 409 stream_moved:
-	// the name belongs to a replacement, which the call did not change.
+	// the saved stream is not current. It does not prove re-registration occurred.
 	RegistrationReplaced bool `json:"-"`
 }
 
