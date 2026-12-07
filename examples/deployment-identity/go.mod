@@ -3,7 +3,7 @@ module github.com/dnsid-ai/dnsid-go/examples/deployment-identity
 go 1.26.10
 
 require (
-	github.com/aws/aws-sdk-go-v2/service/kms v1.61.1
+	github.com/aws/aws-sdk-go-v2/service/kms v1.63.2
 	github.com/dnsid-ai/dnsid-go v0.50.0
 	github.com/dnsid-ai/dnsid-go/key/aws v0.50.0
 	github.com/lestrrat-go/jwx/v3 v3.4.0
@@ -11,7 +11,7 @@ require (
 
 require (
 	filippo.io/mldsa v0.0.0-20260215214346-43d0283efc3e // indirect
-	github.com/WebDecoy/web-bot-auth v0.4.1 // indirect
+	github.com/WebDecoy/web-bot-auth v0.5.1 // indirect
 	github.com/aws/aws-sdk-go-v2 v1.48.2 // indirect
 	github.com/aws/aws-sdk-go-v2/config v1.33.23 // indirect
 	github.com/aws/aws-sdk-go-v2/credentials v1.21.5 // indirect
@@ -37,11 +37,11 @@ require (
 	github.com/transparency-dev/formats v0.1.1 // indirect
 	github.com/transparency-dev/merkle v0.0.2 // indirect
 	github.com/valyala/fastjson v1.6.10 // indirect
-	golang.org/x/crypto v0.58.0 // indirect
+	golang.org/x/crypto v0.59.0 // indirect
 	golang.org/x/mod v0.43.0 // indirect
-	golang.org/x/net v0.62.0 // indirect
+	golang.org/x/net v0.63.0 // indirect
 	golang.org/x/sys v0.50.0 // indirect
-	golang.org/x/text v0.43.0 // indirect
+	golang.org/x/text v0.44.0 // indirect
 )
 
 replace github.com/dnsid-ai/dnsid-go => ../..
