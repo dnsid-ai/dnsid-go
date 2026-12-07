@@ -1,4 +1,4 @@
-package registrydemo
+package main
 
 import (
 	"context"
@@ -8,7 +8,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"os"
 	"time"
 )
 
@@ -44,12 +43,7 @@ func (t localTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	return http.DefaultTransport.RoundTrip(copy)
 }
 
-func cachedDocument(ctx context.Context, client *http.Client, path, rawURL string) ([]byte, error) {
-	if data, err := os.ReadFile(path); err == nil {
-		return data, nil
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return nil, err
-	}
+func readDocument(ctx context.Context, client *http.Client, rawURL string) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
 		return nil, err
@@ -70,5 +64,5 @@ func cachedDocument(ctx context.Context, client *http.Client, path, rawURL strin
 	if len(data) > maximum {
 		return nil, fmt.Errorf("document at %s exceeds 1 MiB", rawURL)
 	}
-	return data, saveFile(path, data)
+	return data, nil
 }
