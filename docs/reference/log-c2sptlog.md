@@ -77,7 +77,7 @@ See https://docs.dnsid.ai for protocol guides and account setup.
   - [func \(c \*Client\) PrepareEvent\(event dnsidlog.LogEvent\) \(\*PreparedEvent, error\)](<#Client.PrepareEvent>)
   - [func \(c \*Client\) PrepareEventWithChain\(event dnsidlog.LogEvent, chain Chain\) \(\*PreparedEvent, error\)](<#Client.PrepareEventWithChain>)
   - [func \(c \*Client\) PreparedEntryBytes\(ctx context.Context, prepared \*PreparedEvent\) \(result \[\]byte, err error\)](<#Client.PreparedEntryBytes>)
-  - [func \(c \*Client\) ReadEvent\(ctx context.Context, ref dnsidlog.LogRef\) \(event dnsidlog.LogEvent, err error\)](<#Client.ReadEvent>)
+  - [func \(c \*Client\) ReadEvent\(ctx context.Context, ref dnsidlog.LogRef\) \(dnsidlog.LogEvent, error\)](<#Client.ReadEvent>)
   - [func \(c \*Client\) RebuildHistory\(ctx context.Context, domain string\) \(\[\]dnsidlog.LogEvent, error\)](<#Client.RebuildHistory>)
   - [func \(c \*Client\) RebuildHistoryThrough\(ctx context.Context, domain string, finalRef dnsidlog.LogRef\) \(result MigrationVerificationResult, err error\)](<#Client.RebuildHistoryThrough>)
   - [func \(c \*Client\) SignPreparedEvent\(ctx context.Context, prepared \*PreparedEvent, role SignerRole, kp dnsid.KeyProvider\) \(\*PreparedEvent, error\)](<#Client.SignPreparedEvent>)
@@ -352,7 +352,7 @@ ParsePreparedIssuance strictly parses a canonical ISSUANCE entry and returns its
 Callers must independently check the expected domain, governance identity, entity key, and local operational key before countersigning. The signed lr does not establish trust in the log. For rotation and other later events, use Client.ParsePreparedEvent with the identity's verified reference instead.
 
 <a name="Register"></a>
-## func [Register](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/client.go#L380>)
+## func [Register](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/client.go#L382>)
 
 ```go
 func Register(registry *dnsidlog.LogRegistry, opts ...Option) error
@@ -372,7 +372,7 @@ type Appender interface {
 ```
 
 <a name="ApplicationSigningController"></a>
-## type [ApplicationSigningController](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/managed_rotation.go#L52-L54>)
+## type [ApplicationSigningController](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/managed_rotation.go#L54-L56>)
 
 ApplicationSigningController pauses or resumes new application signatures.
 
@@ -383,7 +383,7 @@ type ApplicationSigningController interface {
 ```
 
 <a name="ApplicationSigningControllerFunc"></a>
-## type [ApplicationSigningControllerFunc](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/managed_rotation.go#L57>)
+## type [ApplicationSigningControllerFunc](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/managed_rotation.go#L59>)
 
 ApplicationSigningControllerFunc adapts a function to ApplicationSigningController.
 
@@ -392,7 +392,7 @@ type ApplicationSigningControllerFunc func(context.Context, bool) error
 ```
 
 <a name="ApplicationSigningControllerFunc.SetApplicationSigningPaused"></a>
-### func \(ApplicationSigningControllerFunc\) [SetApplicationSigningPaused](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/managed_rotation.go#L60>)
+### func \(ApplicationSigningControllerFunc\) [SetApplicationSigningPaused](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/managed_rotation.go#L62>)
 
 ```go
 func (f ApplicationSigningControllerFunc) SetApplicationSigningPaused(ctx context.Context, paused bool) error
@@ -530,7 +530,7 @@ type Client struct {
 ```
 
 <a name="New"></a>
-### func [New](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/client.go#L176>)
+### func [New](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/client.go#L178>)
 
 ```go
 func New(lr string, opts ...Option) (*Client, error)
@@ -539,7 +539,7 @@ func New(lr string, opts ...Option) (*Client, error)
 New constructs a Client bound to the parsed lr value. It returns an error if lr is not a valid c2sp\-tlog reference. Missing collaborators are not an error here: operations that need an absent Source or Appender fail when called.
 
 <a name="Client.AppendPreparedEntry"></a>
-### func \(\*Client\) [AppendPreparedEntry](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/client.go#L443>)
+### func \(\*Client\) [AppendPreparedEntry](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/client.go#L445>)
 
 ```go
 func (c *Client) AppendPreparedEntry(ctx context.Context, entry []byte) (dnsidlog.LogRef, error)
@@ -586,7 +586,7 @@ CheckAppend reports whether candidate, appended after history, is applied as the
 Errors are \*dnsid.ParseError or \*dnsid.ValidationError for malformed entries or entries for another stream, and \*dnsid.VerificationError otherwise: VerificationCodeSignatureInvalid when the candidate is not authorized by the stream's keys, VerificationCodeChainContinuity for a stale or unknown predecessor, VerificationCodeTerminalState, VerificationCodeDuplicateIssuance, or VerificationCodeKeyContinuity for an invalid transition, and VerificationCodeInvalidEvidence for other invalid candidates. History that does not replay cleanly is an error.
 
 <a name="Client.EntryBytes"></a>
-### func \(\*Client\) [EntryBytes](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/client.go#L412>)
+### func \(\*Client\) [EntryBytes](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/client.go#L414>)
 
 ```go
 func (c *Client) EntryBytes(event dnsidlog.LogEvent) ([]byte, error)
@@ -595,7 +595,7 @@ func (c *Client) EntryBytes(event dnsidlog.LogEvent) ([]byte, error)
 EntryBytes returns the canonical, fully contextualized entry bytes without appending them. ISSUANCE entries receive seq=0; later events require EntryBytesWithChain.
 
 <a name="Client.EntryBytesWithChain"></a>
-### func \(\*Client\) [EntryBytesWithChain](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/client.go#L428>)
+### func \(\*Client\) [EntryBytesWithChain](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/client.go#L430>)
 
 ```go
 func (c *Client) EntryBytesWithChain(event dnsidlog.LogEvent, chain Chain) ([]byte, error)
@@ -604,7 +604,7 @@ func (c *Client) EntryBytesWithChain(event dnsidlog.LogEvent, chain Chain) ([]by
 EntryBytesWithChain returns canonical contextualized entry bytes with the caller\-supplied logical stream\-chain metadata, without appending them.
 
 <a name="Client.KeyTimestamp"></a>
-### func \(\*Client\) [KeyTimestamp](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/client.go#L505>)
+### func \(\*Client\) [KeyTimestamp](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/client.go#L507>)
 
 ```go
 func (c *Client) KeyTimestamp(ctx context.Context, domain, keyThumbprint string) (timestamp time.Time, err error)
@@ -622,7 +622,7 @@ func (c *Client) ParsePreparedEvent(entry []byte) (*PreparedEvent, error)
 ParsePreparedEvent treats received bytes as untrusted, canonicalizes the envelope independently, and preserves unknown signed fields.
 
 <a name="Client.PreloadHistory"></a>
-### func \(\*Client\) [PreloadHistory](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/client.go#L945>)
+### func \(\*Client\) [PreloadHistory](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/client.go#L959>)
 
 ```go
 func (c *Client) PreloadHistory(ctx context.Context, domain string) (dnsidlog.LogReader, error)
@@ -658,16 +658,16 @@ func (c *Client) PreparedEntryBytes(ctx context.Context, prepared *PreparedEvent
 PreparedEntryBytes returns exact canonical bytes after validating all required signatures. It never appends.
 
 <a name="Client.ReadEvent"></a>
-### func \(\*Client\) [ReadEvent](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/client.go#L879>)
+### func \(\*Client\) [ReadEvent](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/client.go#L888>)
 
 ```go
-func (c *Client) ReadEvent(ctx context.Context, ref dnsidlog.LogRef) (event dnsidlog.LogEvent, err error)
+func (c *Client) ReadEvent(ctx context.Context, ref dnsidlog.LogRef) (dnsidlog.LogEvent, error)
 ```
 
 ReadEvent reads and verifies the single event addressed by a final event reference \<lr\>@\<index\>. The entry's inclusion proof must verify, its index must match the reference, and the entry must appear in the domain's verified lifecycle history; otherwise an error is returned.
 
 <a name="Client.RebuildHistory"></a>
-### func \(\*Client\) [RebuildHistory](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/client.go#L1000>)
+### func \(\*Client\) [RebuildHistory](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/client.go#L1018>)
 
 ```go
 func (c *Client) RebuildHistory(ctx context.Context, domain string) ([]dnsidlog.LogEvent, error)
@@ -703,7 +703,7 @@ func (c *Client) SignPreparedEventWithKey(ctx context.Context, prepared *Prepare
 SignPreparedEventWithKey validates every signature already present and adds role using the named active or pending key. It is intended for transitions such as KEY\_ROTATION whose new\-key proof must be made before activation.
 
 <a name="Client.VerifyBilateralBinding"></a>
-### func \(\*Client\) [VerifyBilateralBinding](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/client.go#L536>)
+### func \(\*Client\) [VerifyBilateralBinding](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/client.go#L538>)
 
 ```go
 func (c *Client) VerifyBilateralBinding(ctx context.Context, input dnsidlog.BilateralBindingInput) (binding dnsidlog.BilateralBinding, err error)
@@ -712,7 +712,7 @@ func (c *Client) VerifyBilateralBinding(ctx context.Context, input dnsidlog.Bila
 VerifyBilateralBinding verifies the signed ISSUANCE event against the current DNS record material and returns its trusted continuity anchor.
 
 <a name="Client.VerifyGovernanceRelationship"></a>
-### func \(\*Client\) [VerifyGovernanceRelationship](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/client.go#L673>)
+### func \(\*Client\) [VerifyGovernanceRelationship](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/client.go#L675>)
 
 ```go
 func (c *Client) VerifyGovernanceRelationship(ctx context.Context, domain, governanceID string) (err error)
@@ -721,7 +721,7 @@ func (c *Client) VerifyGovernanceRelationship(ctx context.Context, domain, gover
 VerifyGovernanceRelationship verifies that a verified ISSUANCE event for domain names governanceID as the governing organization.
 
 <a name="Client.VerifyLifecycleBinding"></a>
-### func \(\*Client\) [VerifyLifecycleBinding](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/client.go#L640>)
+### func \(\*Client\) [VerifyLifecycleBinding](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/client.go#L642>)
 
 ```go
 func (c *Client) VerifyLifecycleBinding(ctx context.Context, input dnsidlog.BilateralBindingInput, currentOperationalThumbprint string) (binding dnsidlog.BilateralBinding, err error)
@@ -730,7 +730,7 @@ func (c *Client) VerifyLifecycleBinding(ctx context.Context, input dnsidlog.Bila
 VerifyLifecycleBinding verifies the bilateral ISSUANCE binding and operational continuity over one verified lifecycle snapshot.
 
 <a name="Client.VerifyNonRevocation"></a>
-### func \(\*Client\) [VerifyNonRevocation](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/client.go#L699>)
+### func \(\*Client\) [VerifyNonRevocation](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/client.go#L701>)
 
 ```go
 func (c *Client) VerifyNonRevocation(ctx context.Context, domain string, at time.Time) (evidence dnsidlog.LoggedStateEvidence, err error)
@@ -739,7 +739,7 @@ func (c *Client) VerifyNonRevocation(ctx context.Context, domain string, at time
 VerifyNonRevocation verifies that domain's identity was neither revoked nor retired as of time at. It requires the configured Source to implement CompleteSource, because proving the absence of a REVOCATION entry needs a complete view of the stream and a positive maximum checkpoint age; without either it fails closed. Success returns the exact accepted proof boundaries, including every prior stream imported by migration.
 
 <a name="Client.VerifyOperationalContinuity"></a>
-### func \(\*Client\) [VerifyOperationalContinuity](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/client.go#L590>)
+### func \(\*Client\) [VerifyOperationalContinuity](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/client.go#L592>)
 
 ```go
 func (c *Client) VerifyOperationalContinuity(ctx context.Context, domain, initialOperationalThumbprint, currentOperationalThumbprint string) (err error)
@@ -748,7 +748,7 @@ func (c *Client) VerifyOperationalContinuity(ctx context.Context, domain, initia
 VerifyOperationalContinuity verifies that the current operational key is connected to the ISSUANCE key by the validated rotation chain.
 
 <a name="Client.WriteEvent"></a>
-### func \(\*Client\) [WriteEvent](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/client.go#L398>)
+### func \(\*Client\) [WriteEvent](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/client.go#L400>)
 
 ```go
 func (c *Client) WriteEvent(ctx context.Context, event dnsidlog.LogEvent) (dnsidlog.LogRef, error)
@@ -757,7 +757,7 @@ func (c *Client) WriteEvent(ctx context.Context, event dnsidlog.LogEvent) (dnsid
 WriteEvent canonicalizes, validates, and appends a fully signed lifecycle event, returning the final event reference \<lr\>@\<index\>. In every scope, only ISSUANCE and inbound MIGRATION events can be written this way \(they derive seq=0\); later events must supply chain metadata via WriteEventWithChain.
 
 <a name="Client.WriteEventWithChain"></a>
-### func \(\*Client\) [WriteEventWithChain](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/client.go#L454>)
+### func \(\*Client\) [WriteEventWithChain](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/client.go#L456>)
 
 ```go
 func (c *Client) WriteEventWithChain(ctx context.Context, event dnsidlog.LogEvent, chain Chain) (dnsidlog.LogRef, error)
@@ -872,7 +872,7 @@ func (s LifecycleState) Hash() string
 Hash returns base64url\-no\-pad\(SHA\-256\("dnsid\-c2sp\-state\-v1" || JCS\(state\)\)\).
 
 <a name="LocalPublicationVerifier"></a>
-## type [LocalPublicationVerifier](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/managed_rotation.go#L97-L99>)
+## type [LocalPublicationVerifier](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/managed_rotation.go#L102-L104>)
 
 LocalPublicationVerifier fully verifies new evidence for the local identity's own publication, without counterparty acceptance. \*dnsid.IdentityManager implements it.
 
@@ -883,7 +883,7 @@ type LocalPublicationVerifier interface {
 ```
 
 <a name="ManagedIssuanceActivationController"></a>
-## type [ManagedIssuanceActivationController](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/managed_issuance.go#L47-L49>)
+## type [ManagedIssuanceActivationController](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/managed_issuance.go#L48-L50>)
 
 ManagedIssuanceActivationController prevents ACTIVE publication while the bilateral ISSUANCE outcome is unresolved.
 
@@ -894,7 +894,7 @@ type ManagedIssuanceActivationController interface {
 ```
 
 <a name="ManagedIssuanceActivationControllerFunc"></a>
-## type [ManagedIssuanceActivationControllerFunc](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/managed_issuance.go#L53>)
+## type [ManagedIssuanceActivationControllerFunc](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/managed_issuance.go#L54>)
 
 ManagedIssuanceActivationControllerFunc adapts a function to the activation controller interface.
 
@@ -903,7 +903,7 @@ type ManagedIssuanceActivationControllerFunc func(context.Context, bool) error
 ```
 
 <a name="ManagedIssuanceActivationControllerFunc.SetManagedIssuanceActivationBlocked"></a>
-### func \(ManagedIssuanceActivationControllerFunc\) [SetManagedIssuanceActivationBlocked](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/managed_issuance.go#L56>)
+### func \(ManagedIssuanceActivationControllerFunc\) [SetManagedIssuanceActivationBlocked](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/managed_issuance.go#L57>)
 
 ```go
 func (f ManagedIssuanceActivationControllerFunc) SetManagedIssuanceActivationBlocked(ctx context.Context, blocked bool) error
@@ -912,7 +912,7 @@ func (f ManagedIssuanceActivationControllerFunc) SetManagedIssuanceActivationBlo
 SetManagedIssuanceActivationBlocked calls f.
 
 <a name="ManagedIssuanceInProgressError"></a>
-## type [ManagedIssuanceInProgressError](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/managed_issuance.go#L91-L93>)
+## type [ManagedIssuanceInProgressError](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/managed_issuance.go#L92-L94>)
 
 ManagedIssuanceInProgressError reports that durable state already owns the identity instance, so a fresh ISSUANCE must not be generated.
 
@@ -923,7 +923,7 @@ type ManagedIssuanceInProgressError struct {
 ```
 
 <a name="ManagedIssuanceInProgressError.Error"></a>
-### func \(\*ManagedIssuanceInProgressError\) [Error](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/managed_issuance.go#L95>)
+### func \(\*ManagedIssuanceInProgressError\) [Error](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/managed_issuance.go#L96>)
 
 ```go
 func (e *ManagedIssuanceInProgressError) Error() string
@@ -932,9 +932,9 @@ func (e *ManagedIssuanceInProgressError) Error() string
 
 
 <a name="ManagedIssuanceOperationError"></a>
-## type [ManagedIssuanceOperationError](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/managed_issuance.go#L102-L108>)
+## type [ManagedIssuanceOperationError](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/managed_issuance.go#L103-L109>)
 
-ManagedIssuanceOperationError reports a preparation or submission failure. State and retry flags are stable management semantics; RetrySameBytes is true only after completed bytes have been fixed and must be replayed unchanged.
+ManagedIssuanceOperationError reports a preparation or submission failure. RetrySameBytes recommends exact\-byte replay; false does not permit changing saved bytes or creating a replacement. Resume indeterminate operations.
 
 ```go
 type ManagedIssuanceOperationError struct {
@@ -947,7 +947,7 @@ type ManagedIssuanceOperationError struct {
 ```
 
 <a name="ManagedIssuanceOperationError.Error"></a>
-### func \(\*ManagedIssuanceOperationError\) [Error](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/managed_issuance.go#L110>)
+### func \(\*ManagedIssuanceOperationError\) [Error](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/managed_issuance.go#L111>)
 
 ```go
 func (e *ManagedIssuanceOperationError) Error() string
@@ -956,16 +956,16 @@ func (e *ManagedIssuanceOperationError) Error() string
 
 
 <a name="ManagedIssuanceOperationError.ShouldRetrySameBytes"></a>
-### func \(\*ManagedIssuanceOperationError\) [ShouldRetrySameBytes](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/managed_issuance.go#L129>)
+### func \(\*ManagedIssuanceOperationError\) [ShouldRetrySameBytes](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/managed_issuance.go#L132>)
 
 ```go
 func (e *ManagedIssuanceOperationError) ShouldRetrySameBytes() bool
 ```
 
-ShouldRetrySameBytes reports whether recovery must resubmit the exact persisted bytes with the same idempotency key.
+ShouldRetrySameBytes reports whether this error recommends exact\-byte replay. V2 registry errors return false because status must be reconciled first. Resume an indeterminate saved operation even when this flag is false; false never permits changing saved bytes or preparing a replacement.
 
 <a name="ManagedIssuanceOperationError.Transient"></a>
-### func \(\*ManagedIssuanceOperationError\) [Transient](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/managed_issuance.go#L125>)
+### func \(\*ManagedIssuanceOperationError\) [Transient](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/managed_issuance.go#L126>)
 
 ```go
 func (e *ManagedIssuanceOperationError) Transient() bool
@@ -974,7 +974,7 @@ func (e *ManagedIssuanceOperationError) Transient() bool
 Transient reports whether retrying the operation may succeed.
 
 <a name="ManagedIssuanceOperationError.Unwrap"></a>
-### func \(\*ManagedIssuanceOperationError\) [Unwrap](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/managed_issuance.go#L117>)
+### func \(\*ManagedIssuanceOperationError\) [Unwrap](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/managed_issuance.go#L118>)
 
 ```go
 func (e *ManagedIssuanceOperationError) Unwrap() error
@@ -983,7 +983,7 @@ func (e *ManagedIssuanceOperationError) Unwrap() error
 
 
 <a name="ManagedIssuanceOptions"></a>
-## type [ManagedIssuanceOptions](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/managed_issuance.go#L64-L74>)
+## type [ManagedIssuanceOptions](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/managed_issuance.go#L65-L75>)
 
 ManagedIssuanceOptions configures a new registry\-managed split ISSUANCE.
 
@@ -1002,12 +1002,13 @@ type ManagedIssuanceOptions struct {
 ```
 
 <a name="ManagedIssuanceState"></a>
-## type [ManagedIssuanceState](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/managed_issuance.go#L19-L34>)
+## type [ManagedIssuanceState](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/managed_issuance.go#L19-L35>)
 
-ManagedIssuanceState is the durable recovery record for one registry\-managed ISSUANCE. Once EntryBytes is set it is immutable and every retry reuses it with IdempotencyKey.
+ManagedIssuanceState is the durable recovery record for one registry\-managed ISSUANCE. Once EntryBytes is set it is immutable. Recovery retains those bytes and IdempotencyKey; only v1 sends the key as transport metadata.
 
 ```go
 type ManagedIssuanceState struct {
+    RegistryTarget        dnsid.RegistryConfig    `json:"registry_target"`
     Domain                string                  `json:"domain"`
     GovernanceID          string                  `json:"governance_id"`
     LogReference          string                  `json:"log_reference"`
@@ -1026,7 +1027,7 @@ type ManagedIssuanceState struct {
 ```
 
 <a name="BeginManagedIssuance"></a>
-### func [BeginManagedIssuance](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/managed_issuance.go#L135>)
+### func [BeginManagedIssuance](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/managed_issuance.go#L138>)
 
 ```go
 func BeginManagedIssuance(ctx context.Context, opts ManagedIssuanceOptions) (*ManagedIssuanceState, error)
@@ -1035,7 +1036,7 @@ func BeginManagedIssuance(ctx context.Context, opts ManagedIssuanceOptions) (*Ma
 BeginManagedIssuance starts one durable split ISSUANCE. Any existing state for the domain blocks preparation, including a completed issuance.
 
 <a name="CompleteManagedIssuance"></a>
-### func [CompleteManagedIssuance](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/managed_issuance.go#L227>)
+### func [CompleteManagedIssuance](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/managed_issuance.go#L250>)
 
 ```go
 func CompleteManagedIssuance(ctx context.Context, domain string, store ManagedIssuanceStore, activation ManagedIssuanceActivationController) (*ManagedIssuanceState, error)
@@ -1044,16 +1045,16 @@ func CompleteManagedIssuance(ctx context.Context, domain string, store ManagedIs
 CompleteManagedIssuance marks publication/setup convergence complete and releases the activation block. It requires an accepted exact\-byte result. Callers invoke it only after externally verifying required DNS, JWKS, and status resources; this log coordinator does not publish those resources.
 
 <a name="ResumeManagedIssuance"></a>
-### func [ResumeManagedIssuance](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/managed_issuance.go#L181>)
+### func [ResumeManagedIssuance](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/managed_issuance.go#L193>)
 
 ```go
 func ResumeManagedIssuance(ctx context.Context, opts ResumeManagedIssuanceOptions) (*ManagedIssuanceState, error)
 ```
 
-ResumeManagedIssuance resumes preparation with the same idempotency key when no completed bytes exist, or resubmits the exact persisted bytes otherwise.
+ResumeManagedIssuance resumes preparation with the same idempotency key when no completed bytes exist. Otherwise it resubmits the exact persisted bytes, or reads the registration and, if needed, the saved stream history.
 
 <a name="ManagedIssuanceStore"></a>
-## type [ManagedIssuanceStore](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/managed_issuance.go#L39-L43>)
+## type [ManagedIssuanceStore](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/managed_issuance.go#L40-L44>)
 
 ManagedIssuanceStore provides exclusive durable state for one identity instance. CreateManagedIssuance atomically persists initial when no operation exists and returns the existing operation otherwise.
 
@@ -1066,7 +1067,7 @@ type ManagedIssuanceStore interface {
 ```
 
 <a name="ManagedKeyRotationActivationError"></a>
-## type [ManagedKeyRotationActivationError](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/managed_rotation.go#L136-L139>)
+## type [ManagedKeyRotationActivationError](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/managed_rotation.go#L143-L146>)
 
 ManagedKeyRotationActivationError reports accepted registry submission with incomplete local activation, supersession, pause release, or persistence.
 
@@ -1078,7 +1079,7 @@ type ManagedKeyRotationActivationError struct {
 ```
 
 <a name="ManagedKeyRotationActivationError.Error"></a>
-### func \(\*ManagedKeyRotationActivationError\) [Error](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/managed_rotation.go#L141>)
+### func \(\*ManagedKeyRotationActivationError\) [Error](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/managed_rotation.go#L148>)
 
 ```go
 func (e *ManagedKeyRotationActivationError) Error() string
@@ -1087,7 +1088,7 @@ func (e *ManagedKeyRotationActivationError) Error() string
 
 
 <a name="ManagedKeyRotationActivationError.Unwrap"></a>
-### func \(\*ManagedKeyRotationActivationError\) [Unwrap](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/managed_rotation.go#L148>)
+### func \(\*ManagedKeyRotationActivationError\) [Unwrap](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/managed_rotation.go#L155>)
 
 ```go
 func (e *ManagedKeyRotationActivationError) Unwrap() error
@@ -1096,7 +1097,7 @@ func (e *ManagedKeyRotationActivationError) Unwrap() error
 
 
 <a name="ManagedKeyRotationOptions"></a>
-## type [ManagedKeyRotationOptions](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/managed_rotation.go#L69-L80>)
+## type [ManagedKeyRotationOptions](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/managed_rotation.go#L71-L82>)
 
 ManagedKeyRotationOptions configures a new managed operational\-key rotation. Store and ApplicationSigning are mandatory durability and safety boundaries.
 
@@ -1116,12 +1117,13 @@ type ManagedKeyRotationOptions struct {
 ```
 
 <a name="ManagedKeyRotationState"></a>
-## type [ManagedKeyRotationState](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/managed_rotation.go#L20-L33>)
+## type [ManagedKeyRotationState](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/managed_rotation.go#L21-L35>)
 
-ManagedKeyRotationState is the durable recovery record for one registry\-managed operational\-key rotation. EntryBytes and IdempotencyKey are immutable once first persisted and are reused verbatim on every retry. Activated with ApplicationSigningPaused false is the terminal state.
+ManagedKeyRotationState is the durable recovery record for one registry\-managed operational\-key rotation. EntryBytes and IdempotencyKey are immutable once first persisted and are retained for recovery. V1 sends the key on retries; v2 uses it only as the local operation key. Activated with ApplicationSigningPaused false is the terminal state.
 
 ```go
 type ManagedKeyRotationState struct {
+    RegistryTarget           dnsid.RegistryConfig    `json:"registry_target"`
     Domain                   string                  `json:"domain"`
     LogReference             string                  `json:"log_reference"`
     PreviousKid              string                  `json:"previous_kid"`
@@ -1138,7 +1140,7 @@ type ManagedKeyRotationState struct {
 ```
 
 <a name="ResumeManagedOperationalKeyRotation"></a>
-### func [ResumeManagedOperationalKeyRotation](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/managed_rotation.go#L256>)
+### func [ResumeManagedOperationalKeyRotation](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/managed_rotation.go#L271>)
 
 ```go
 func ResumeManagedOperationalKeyRotation(ctx context.Context, opts ResumeManagedKeyRotationOptions) (*ManagedKeyRotationState, error)
@@ -1146,7 +1148,7 @@ func ResumeManagedOperationalKeyRotation(ctx context.Context, opts ResumeManaged
 
 ResumeManagedOperationalKeyRotation continues a persisted rotation from its saved state:
 
-- not accepted: pause signing and resubmit the exact saved bytes with the same idempotency key;
+- not accepted: pause signing and resubmit the exact saved bytes with the same operation key through the adapter, which reconciles unknown outcomes;
 - accepted, not activated: pause signing, verify the new publication, then activate the new key and resume signing;
 - activated, signing paused: resume signing without network calls;
 - activated, signing resumed: return the state unchanged. This state is terminal. Archive it; the next rotation starts with a new state.
@@ -1154,7 +1156,7 @@ ResumeManagedOperationalKeyRotation continues a persisted rotation from its save
 Every state first validates the provider against the saved keys.
 
 <a name="RotateManagedOperationalKey"></a>
-### func [RotateManagedOperationalKey](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/managed_rotation.go#L159>)
+### func [RotateManagedOperationalKey](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/managed_rotation.go#L166>)
 
 ```go
 func RotateManagedOperationalKey(ctx context.Context, opts ManagedKeyRotationOptions) (*ManagedKeyRotationState, error)
@@ -1163,7 +1165,7 @@ func RotateManagedOperationalKey(ctx context.Context, opts ManagedKeyRotationOpt
 RotateManagedOperationalKey prepares and submits one registry\-managed C2SP KEY\_ROTATION. The registry exclusively owns publication and append recovery; this function activates locally only after an accepted result is bound to the exact persisted bytes and final event reference.
 
 <a name="ManagedKeyRotationStore"></a>
-## type [ManagedKeyRotationStore](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/managed_rotation.go#L36-L38>)
+## type [ManagedKeyRotationStore](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/managed_rotation.go#L38-L40>)
 
 ManagedKeyRotationStore durably saves each recoverable rotation state.
 
@@ -1174,7 +1176,7 @@ type ManagedKeyRotationStore interface {
 ```
 
 <a name="ManagedKeyRotationStoreFunc"></a>
-## type [ManagedKeyRotationStoreFunc](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/managed_rotation.go#L41>)
+## type [ManagedKeyRotationStoreFunc](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/managed_rotation.go#L43>)
 
 ManagedKeyRotationStoreFunc adapts a function to ManagedKeyRotationStore.
 
@@ -1183,7 +1185,7 @@ type ManagedKeyRotationStoreFunc func(context.Context, *ManagedKeyRotationState)
 ```
 
 <a name="ManagedKeyRotationStoreFunc.PersistManagedKeyRotation"></a>
-### func \(ManagedKeyRotationStoreFunc\) [PersistManagedKeyRotation](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/managed_rotation.go#L44>)
+### func \(ManagedKeyRotationStoreFunc\) [PersistManagedKeyRotation](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/managed_rotation.go#L46>)
 
 ```go
 func (f ManagedKeyRotationStoreFunc) PersistManagedKeyRotation(ctx context.Context, state *ManagedKeyRotationState) error
@@ -1192,7 +1194,7 @@ func (f ManagedKeyRotationStoreFunc) PersistManagedKeyRotation(ctx context.Conte
 PersistManagedKeyRotation calls f to persist state.
 
 <a name="ManagedKeyRotationSubmissionError"></a>
-## type [ManagedKeyRotationSubmissionError](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/managed_rotation.go#L103-L109>)
+## type [ManagedKeyRotationSubmissionError](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/managed_rotation.go#L108-L114>)
 
 ManagedKeyRotationSubmissionError reports a submission or persistence failure after exact completed entry bytes have been fixed.
 
@@ -1207,7 +1209,7 @@ type ManagedKeyRotationSubmissionError struct {
 ```
 
 <a name="ManagedKeyRotationSubmissionError.Error"></a>
-### func \(\*ManagedKeyRotationSubmissionError\) [Error](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/managed_rotation.go#L111>)
+### func \(\*ManagedKeyRotationSubmissionError\) [Error](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/managed_rotation.go#L116>)
 
 ```go
 func (e *ManagedKeyRotationSubmissionError) Error() string
@@ -1216,16 +1218,16 @@ func (e *ManagedKeyRotationSubmissionError) Error() string
 
 
 <a name="ManagedKeyRotationSubmissionError.ShouldRetrySameBytes"></a>
-### func \(\*ManagedKeyRotationSubmissionError\) [ShouldRetrySameBytes](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/managed_rotation.go#L130>)
+### func \(\*ManagedKeyRotationSubmissionError\) [ShouldRetrySameBytes](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/managed_rotation.go#L137>)
 
 ```go
 func (e *ManagedKeyRotationSubmissionError) ShouldRetrySameBytes() bool
 ```
 
-ShouldRetrySameBytes reports whether recovery must resubmit the exact persisted bytes with the same idempotency key.
+ShouldRetrySameBytes reports whether this error recommends exact\-byte replay. V2 registry errors return false because status must be reconciled first. Resume an indeterminate saved operation even when this flag is false; false never permits changing saved bytes or preparing a replacement.
 
 <a name="ManagedKeyRotationSubmissionError.Transient"></a>
-### func \(\*ManagedKeyRotationSubmissionError\) [Transient](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/managed_rotation.go#L126>)
+### func \(\*ManagedKeyRotationSubmissionError\) [Transient](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/managed_rotation.go#L131>)
 
 ```go
 func (e *ManagedKeyRotationSubmissionError) Transient() bool
@@ -1234,7 +1236,7 @@ func (e *ManagedKeyRotationSubmissionError) Transient() bool
 Transient reports whether retrying the operation may succeed.
 
 <a name="ManagedKeyRotationSubmissionError.Unwrap"></a>
-### func \(\*ManagedKeyRotationSubmissionError\) [Unwrap](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/managed_rotation.go#L118>)
+### func \(\*ManagedKeyRotationSubmissionError\) [Unwrap](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/managed_rotation.go#L123>)
 
 ```go
 func (e *ManagedKeyRotationSubmissionError) Unwrap() error
@@ -1351,7 +1353,7 @@ type Option func(*Client)
 ```
 
 <a name="WithAppender"></a>
-### func [WithAppender](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/client.go#L203>)
+### func [WithAppender](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/client.go#L205>)
 
 ```go
 func WithAppender(appender Appender) Option
@@ -1360,7 +1362,7 @@ func WithAppender(appender Appender) Option
 WithAppender sets the Appender used to write entries. Write operations require an Appender.
 
 <a name="WithMigrationVerificationLimits"></a>
-### func [WithMigrationVerificationLimits](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/client.go#L228>)
+### func [WithMigrationVerificationLimits](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/client.go#L230>)
 
 ```go
 func WithMigrationVerificationLimits(limits MigrationVerificationLimits) Option
@@ -1369,7 +1371,7 @@ func WithMigrationVerificationLimits(limits MigrationVerificationLimits) Option
 WithMigrationVerificationLimits configures recursion and imported\-history bounds. Zero fields use finite defaults.
 
 <a name="WithMigrationVerifier"></a>
-### func [WithMigrationVerifier](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/client.go#L222>)
+### func [WithMigrationVerifier](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/client.go#L224>)
 
 ```go
 func WithMigrationVerifier(verifier MigrationVerifier) Option
@@ -1378,7 +1380,7 @@ func WithMigrationVerifier(verifier MigrationVerifier) Option
 WithMigrationVerifier configures verification and stitching of inbound migrations. Without one, inbound migration fails closed.
 
 <a name="WithPolicy"></a>
-### func [WithPolicy](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/client.go#L209>)
+### func [WithPolicy](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/client.go#L211>)
 
 ```go
 func WithPolicy(policy Policy) Option
@@ -1387,7 +1389,7 @@ func WithPolicy(policy Policy) Option
 WithPolicy sets the checkpoint and proof verification policy. The zero Policy rejects all proofs because it has no log verifier.
 
 <a name="WithSource"></a>
-### func [WithSource](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/client.go#L197>)
+### func [WithSource](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/client.go#L199>)
 
 ```go
 func WithSource(source Source) Option
@@ -1396,7 +1398,7 @@ func WithSource(source Source) Option
 WithSource sets the Source the Client reads proven entries from. All read and verification operations require a Source.
 
 <a name="WithTrustedCheckpointStore"></a>
-### func [WithTrustedCheckpointStore](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/client.go#L216>)
+### func [WithTrustedCheckpointStore](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/client.go#L218>)
 
 ```go
 func WithTrustedCheckpointStore(store TrustedC2spCheckpointStore) Option
@@ -1690,7 +1692,7 @@ func (g ResourceFetchGuarantees) SupportsPublicReads() bool
 SupportsPublicReads reports whether all transport guarantees required for a public c2sp\-tlog policy and standard\-resource scan are present.
 
 <a name="ResumeManagedIssuanceOptions"></a>
-## type [ResumeManagedIssuanceOptions](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/managed_issuance.go#L79-L87>)
+## type [ResumeManagedIssuanceOptions](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/managed_issuance.go#L80-L88>)
 
 ResumeManagedIssuanceOptions identifies the authoritative persisted operation by Domain. Resume never trusts caller\-supplied recovery state, prepares a different event, or changes the idempotency key.
 
@@ -1707,12 +1709,15 @@ type ResumeManagedIssuanceOptions struct {
 ```
 
 <a name="ResumeManagedKeyRotationOptions"></a>
-## type [ResumeManagedKeyRotationOptions](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/managed_rotation.go#L83-L92>)
+## type [ResumeManagedKeyRotationOptions](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/managed_rotation.go#L85-L97>)
 
 ResumeManagedKeyRotationOptions resumes a previously persisted rotation.
 
 ```go
 type ResumeManagedKeyRotationOptions struct {
+    // Client supplies verified history of the saved stream. Set it for v2 recovery;
+    // a missing client raises an error if submission needs a history search.
+    Client             *Client
     KeyProvider        dnsid.KeyProvider
     RegistryClient     dnsid.RegistryPreparedEventClient
     Rotation           *ManagedKeyRotationState

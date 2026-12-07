@@ -58,6 +58,21 @@ type Client struct {
 // New validates configuration without discovery, provisioning, or registration.
 // LoadDeploymentFile and Merge can supply file and code configuration explicitly.
 func New(loaded config.Loaded, deps Dependencies) (*Client, error) {
+	if err := loaded.Registry.API.Validate(); err != nil {
+		return nil, err
+	}
+	api := loaded.Registry.API
+	if deps.RegistryClient != nil {
+		target := deps.RegistryClient.RegistryTarget()
+		if err := target.Validate(); err != nil {
+			return nil, err
+		}
+		loaded.Registry.RegistryURL, api = target.RegistryURL, target.API
+	}
+	if api == dnsid.RegistryAPIV2 {
+		return nil, &dnsid.UnsupportedRegistry{API: api, Operation: "Foundry onboarding"}
+	}
+	loaded.Registry.API = dnsid.RegistryAPIV1
 	if loaded.Dnsid.Identity != nil {
 		return nil, dnsid.NewArgumentError("foundry: ordinary identity selectors are not accepted", nil)
 	}
@@ -65,7 +80,7 @@ func New(loaded config.Loaded, deps Dependencies) (*Client, error) {
 		return nil, err
 	}
 	if loaded.Foundry.GovernanceID != "" {
-		if _, err := dnsid.NormalizeFQDN(loaded.Foundry.GovernanceID); err != nil {
+		if _, err := dnsid.NormalizeDNSName(loaded.Foundry.GovernanceID); err != nil {
 			return nil, err
 		}
 	}
@@ -318,7 +333,7 @@ func (c *Client) Create(ctx context.Context, name string) (identity *FoundryIden
 		}
 		source := c.loaded.KeySource
 		source.EntityKeyPath = ""
-		doc = &RecoveryDocument{SchemaVersion: 1, Phase: "creation-pending", RegistryURL: key.RegistryURL, OrganizationID: key.OrganizationID, Name: name, GovernanceID: onboarding.GovernanceDomain, LogTrust: trust, KeySource: source, InitialPublicKey: initial, RequestID: requestID, CreationInput: CreationInput{Name: name, PublicKey: initial, Environment: "production", Tier: "live", Managed: true}}
+		doc = &RecoveryDocument{SchemaVersion: 1, Phase: "creation-pending", RegistryURL: key.RegistryURL, RegistryAPI: dnsid.RegistryAPIV1, OrganizationID: key.OrganizationID, Name: name, GovernanceID: onboarding.GovernanceDomain, LogTrust: trust, KeySource: source, InitialPublicKey: initial, RequestID: requestID, CreationInput: CreationInput{Name: name, PublicKey: initial, Environment: "production", Tier: "live", Managed: true}}
 		if err := lease.Save(ctx, doc); err != nil {
 			return nil, c.wrap(doc, err)
 		}
@@ -388,29 +403,37 @@ func (c *Client) Create(ctx context.Context, name string) (identity *FoundryIden
 }
 
 func (c *Client) onboarding(ctx context.Context, doc *RecoveryDocument) (*dnsid.OrganizationOnboardingResponse, error) {
+	if doc != nil {
+		if err := doc.validate(); err != nil {
+			return nil, failure(Integrity, doc, err)
+		}
+		if doc.RegistryAPI != c.loaded.Registry.API || doc.RegistryURL != c.loaded.Registry.RegistryURL {
+			return nil, failure(Integrity, doc, fmt.Errorf("saved registry binding mismatch"))
+		}
+	}
 	value, err := c.deps.RegistryClient.GetOrganizationOnboarding(ctx)
 	if err != nil {
 		var api *dnsid.RegistryAPIError
 		if errors.As(err, &api) && (api.StatusCode == http.StatusNotFound || api.StatusCode == http.StatusMethodNotAllowed) {
 			detail := c.wrap(doc, err)
 			detail.Kind, detail.Resumable = UnsupportedContract, false
-			return nil, &UnsupportedRegistry{detail}
+			return nil, &UnsupportedRegistry{API: c.loaded.Registry.API, Operation: "GetOrganizationOnboarding", Detail: detail}
 		}
 		return nil, c.wrap(doc, err)
 	}
 	if value == nil || value.OrganizationID == "" || value.EK.Status == "" || (value.GI != nil && (value.MissingRequiredFields || value.GI.Domain == "" || value.GI.State == "")) {
-		return nil, &UnsupportedRegistry{failure(UnsupportedContract, doc, fmt.Errorf("incomplete Identity Digital onboarding contract"))}
+		return nil, &UnsupportedRegistry{API: c.loaded.Registry.API, Operation: "GetOrganizationOnboarding", Detail: failure(UnsupportedContract, doc, fmt.Errorf("incomplete Identity Digital onboarding contract"))}
 	}
 	if value.GovernanceDomain == "" || value.GI == nil {
 		outcome := failure(WorkflowOutcome, doc, fmt.Errorf("organization governance proof and entity delegation must be verified"))
 		outcome.Resumable = true
 		return nil, outcome
 	}
-	gi, err := dnsid.NormalizeFQDN(value.GovernanceDomain)
+	gi, err := dnsid.NormalizeDNSName(value.GovernanceDomain)
 	if err != nil {
 		return nil, failure(Integrity, doc, err)
 	}
-	proofGI, err := dnsid.NormalizeFQDN(value.GI.Domain)
+	proofGI, err := dnsid.NormalizeDNSName(value.GI.Domain)
 	if err != nil || proofGI != gi {
 		return nil, failure(Integrity, doc, fmt.Errorf("onboarding GI binding mismatch"))
 	}
@@ -423,7 +446,7 @@ func (c *Client) onboarding(ctx context.Context, doc *RecoveryDocument) (*dnsid.
 		return nil, failure(Integrity, doc, fmt.Errorf("unexpected organization ID"))
 	}
 	if expected := c.loaded.Foundry.GovernanceID; expected != "" {
-		normalized, err := dnsid.NormalizeFQDN(expected)
+		normalized, err := dnsid.NormalizeDNSName(expected)
 		if err != nil || normalized != gi {
 			return nil, failure(Integrity, doc, fmt.Errorf("unexpected governance ID"))
 		}
@@ -442,7 +465,7 @@ func (c *Client) checkBindings(doc *RecoveryDocument, onboarding *dnsid.Organiza
 	if err := doc.validate(); err != nil {
 		return failure(Integrity, doc, err)
 	}
-	if doc.RegistryURL != c.loaded.Registry.RegistryURL || doc.OrganizationID != onboarding.OrganizationID || doc.GovernanceID != onboarding.GovernanceDomain {
+	if doc.RegistryAPI != c.loaded.Registry.API || doc.RegistryURL != c.loaded.Registry.RegistryURL || doc.OrganizationID != onboarding.OrganizationID || doc.GovernanceID != onboarding.GovernanceDomain {
 		return failure(Integrity, doc, fmt.Errorf("saved registry/account/governance binding mismatch"))
 	}
 	trust, err := trustSnapshot(c.loaded.LogTrust)

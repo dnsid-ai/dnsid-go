@@ -48,6 +48,15 @@ expected to work. Cross a major version (e.g. `jwx/v3` → `v4`) only after it i
 Until the SDK reaches v1.0.0, breaking public API changes increment the minor version. Features
 increment the minor version and backward-compatible fixes increment the patch version.
 
+### Web Bot Auth draft -01
+
+The Web Bot Auth profile now targets
+[draft-ietf-webbotauth-httpsig-protocol-01](https://datatracker.ietf.org/doc/html/draft-ietf-webbotauth-httpsig-protocol-01).
+This is a breaking API and wire-format change from draft -00. Upgrade signers,
+directory servers, and verifiers together; this profile has no draft -00 fallback.
+Explicit `Config.DirectoryURL` values must identify the full directory endpoint;
+append `/.well-known/http-message-signatures-directory` to existing origin-only values.
+
 ### Unified registration
 
 Ordinary registration now preserves explicit GI/root selectors and omits legacy
@@ -60,6 +69,70 @@ returned immutable ID, publication configuration, and OIDC issuer. Recover
 failed attempts from `RegistrationError` with the same request and key; a failure
 does not establish that no agent exists. Publication configuration is not trust
 policy. Managed Live remains the separate HTTP 202 operation.
+
+### Managed recovery records and injected clients
+
+Prepared-event clients, including Foundry dependencies, must implement
+`RegistryTarget() dnsid.RegistryConfig` with a canonical URL and resolved
+`v1` or `v2` API. Wrappers embedding `RegistryPreparedEventClient` forward it
+automatically. `SubmitPreparedEvent` takes a final `dnsid.SubmissionSearch`,
+which may be nil; wrappers must forward it.
+
+`RegistryClient` now embeds `RegistryPreparedEventClient`. Custom implementations
+must provide its preparation/submission methods and `RegistryTarget`, and change
+cancel to `CancelAgent(ctx, fqdn, agentID ...string)`. Existing v1 calls without
+an ID still work; v1 ignores any supplied cancel ID and cannot protect a replacement
+registration. v2 requires the saved stream ID.
+
+`foundry.UnsupportedRegistry` now aliases `dnsid.UnsupportedRegistry`. Its `Detail`
+is an `error`, not a `*foundry.Error`; use `errors.As` to recover typed details.
+
+Managed issuance and rotation records now contain `registry_target`; Foundry
+recovery documents save `registryApi: "v1"`. A missing saved API means v1;
+v2 records always save it explicitly. Legacy v1 managed issuance and rotation
+records may inherit a missing URL from the supplied v1 client. A saved URL or
+API must still match before requests; v2 records cannot use this fallback.
+Foundry recovery documents still require their original registry URL.
+
+### Alternate registry management
+
+Existing callers retain the original `/api/v1` contract. Select
+`WithRegistryAPI(RegistryAPIV2)` or `DNSID_REGISTRY_API=v2` for the alternate
+server's [OpenAPI contract `0.3.0`](https://github.com/dnsid-ai/server/blob/5b0c813a4f08e9ff03616c1eaa8e5d2e1ea439f8/api/openapi.yaml).
+An explicit base URL is required for v2; only v1 can use the loopback default.
+The SDK does not read `info.version` or negotiate compatibility. Later server
+contracts require separate compatibility validation.
+
+All registry clients now reject redirects, including original `/api/v1` clients
+and clients supplied through `WithRegistryHTTPClient`. Configure the final base
+URL directly; previous loopback redirect allowances and custom redirect policies
+no longer apply to registry management calls.
+
+V2 creation has no keyed replay and rejects unsupported selectors and metadata.
+It sends no `Managed`; every v2 registration is registry-managed.
+Its immutable ID is `stream_id`; revoke, retire, and cancel send the saved ID
+as a query condition. Unregister, Foundry/Live/proof, and client signature
+publication are unavailable. No OIDC issuer is inferred. V2 submission reads
+status first and searches verified saved-stream history only when the status
+cannot locate the saved bytes. V2 requires a lowercase SHA-256 `entry_hash`
+on every chain head and limits capabilities URLs to 256 ASCII characters (256 bytes).
+Lifecycle `stream_moved` errors set `RegistrationReplaced` without a status read.
+The flag means the saved stream is not current, not that re-registration occurred.
+Call `GetRegistration` if the current registration is needed. A 422 validation
+refusal needs no follow-up status read.
+
+A v2 list page can contain fewer than the requested limit and still return
+`NextCursor`. Continue until that cursor is empty. The server targets 1 MiB per
+page but returns an oversized single row alone; Go's 1 MiB response limit still
+applies to that row.
+
+`AwaitRegistryManagedPublication` now requires readers to return the immutable
+ID, registry URL/API, and publication configuration matching the local identity,
+including on v1. Verified publication must also match that configuration and the
+local operational key or a verified successor.
+
+See [registry recovery](OPERATIONS.md#registry-contracts-and-recovery) for
+supported operations and unresolved-outcome handling.
 
 ### Since v0.36.0: breaking C2SP logical-identity correction
 
@@ -164,7 +237,7 @@ the root SDK requirement is locally replaced by `../..` in this repository.
 | Dependency | Pinned version | Role |
 |---|---|---|
 | `cloud.google.com/go/kms` | v1.36.1 | Official Google Cloud KMS client. |
-| `github.com/dnsid-ai/dnsid-go` | v0.46.1 | Root SDK integration (local replacement above). |
+| `github.com/dnsid-ai/dnsid-go` | See [`key/gcp/go.mod`](key/gcp/go.mod) | Root SDK integration (local replacement above). |
 | `github.com/googleapis/gax-go/v2` | v2.27.0 | Google API call options. |
 | `github.com/lestrrat-go/jwx/v3` | v3.2.0 | JOSE key representation. |
 | `google.golang.org/api` | v0.304.0 | Google client/authentication options and transport. |

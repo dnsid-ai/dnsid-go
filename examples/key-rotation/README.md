@@ -45,8 +45,10 @@ the rotation and recovery calls stay in the main file.
    key's authorization and the new key's proof of possession.
 3. Before submission, the complete signed bytes and idempotency key are saved
    durably, then application signing is paused.
-4. The registry publishes **only the new key** before appending the event. During
-   this interval, continuity verification fails closed.
+4. The registry converges publication and log inclusion in its server-defined
+   order. The alternate journals first and publishes the new key when its logged
+   rotation is finished. A publication-first coordinator can expose a temporary
+   continuity gap that verification rejects.
 5. After acceptance, the SDK verifies fresh TXT/JWKS and log continuity for its
    own identity before local activation. Counterparty acceptance policy does not
    apply to this check. Activation is saved before signing resumes.
@@ -57,13 +59,18 @@ Expected state output:
 
 ```text
 saved: prepared, activated=false, paused=true
+saved: indeterminate, activated=false, paused=true
 saved: accepted, activated=false, paused=true
 saved: accepted, activated=true, paused=true
 saved: accepted, activated=true, paused=false
 rotation verified: <old kid> -> <new kid>
 ```
 
-Each run makes one rotation or recovery attempt; there is no polling loop.
+Each run makes one rotation or recovery attempt. With `DNSID_REGISTRY_API=v2`,
+the example requires an explicit registry URL. Recovery reads status first and
+uses the saved stream's verified history if its head advanced or its name was
+reused. Publication verification and history recovery use the same log registry
+and trusted-checkpoint store. V1 retains keyed exact-byte resubmission.
 If the result is pending or a network/reconciliation error stops the example,
 rerun the **same command**. Recovery retries the saved operation, not a new rotation.
 A saved state with `activated` true and `paused` false is terminal. Resuming it
@@ -77,8 +84,8 @@ State is under `$DNSID_CONFIG_DIR/rotation-go/`:
 
 - `keys.json`: the durable active/pending key store, seeded once from the CLI's
   private JWK, never regenerated during recovery;
-- `rotation.json`: exact signed bytes, hash, idempotency key, provider binding,
-  acceptance, and activation/pause state;
+- `rotation.json`: registry URL/contract, exact signed bytes, hash, idempotency
+  key, provider binding, acceptance, and activation/pause state;
 - `old-message.json`: the pre-rotation signature used for the rejection check.
 
 Files are written with owner-only permissions and atomic replacement plus file
