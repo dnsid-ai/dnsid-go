@@ -831,7 +831,7 @@ func (c *HTTPRegistryClient) createAgent(ctx context.Context, req *CreateAgentRe
 	if err == nil {
 		response, err = c.adapter().created(data)
 	}
-	if err == nil && status != http.StatusCreated && !(c.api == RegistryAPIV2 && status == http.StatusOK) {
+	if err == nil && status != http.StatusCreated && (c.api != RegistryAPIV2 || status != http.StatusOK) {
 		err = NewValidationError(fmt.Sprintf("dnsid: registry returned unexpected registration HTTP status %d", status), nil)
 	}
 	if err == nil {
