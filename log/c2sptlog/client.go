@@ -156,6 +156,8 @@ type preloadedHistory struct {
 	expires time.Time
 	now     func() time.Time
 	scan    *completeScan
+	// complete is the evidence behind entries; VerifyNonRevocation reuses it while fresh.
+	complete *CompleteHistoryResult
 }
 
 func (h *preloadedHistory) checkExpiry() error {
@@ -713,8 +715,15 @@ func (c *Client) VerifyNonRevocation(ctx context.Context, domain string, at time
 		return dnsidlog.LoggedStateEvidence{}, dnsid.NewVerificationError(dnsid.VerificationCodeInvalidEvidence, false, "dnsid: c2sp-tlog non-revocation requires a positive maximum checkpoint age", nil)
 	}
 	ctx = withScanEvidence(ctx)
-	completeHistory, err := complete.RebuildCompleteHistory(ctx, c.ref, domain)
-	if err != nil {
+	// Reuse the history verified for binding while MaxCheckpointAge still accepts it; a second fetch adds no freshness guarantee.
+	var completeHistory CompleteHistoryResult
+	if h := c.preloaded; h != nil && h.domain == domain && h.complete != nil && h.checkExpiry() == nil &&
+		c.policy.now().Sub(h.complete.FreshnessTime) < c.policy.MaxCheckpointAge {
+		completeHistory = *h.complete
+		if evidence, ok := ctx.Value(scanEvidenceKey{}).(*scanEvidence); ok {
+			evidence.scan = h.scan
+		}
+	} else if completeHistory, err = complete.RebuildCompleteHistory(ctx, c.ref, domain); err != nil {
 		var verificationErr *dnsid.VerificationError
 		if errors.As(err, &verificationErr) {
 			return dnsidlog.LoggedStateEvidence{}, err
@@ -876,7 +885,12 @@ func (c *Client) verifyCompleteCheckpoint(history CompleteHistoryResult) (*Verif
 // reference <lr>@<index>. The entry's inclusion proof must verify, its index
 // must match the reference, and the entry must appear in the domain's
 // verified lifecycle history; otherwise an error is returned.
-func (c *Client) ReadEvent(ctx context.Context, ref dnsidlog.LogRef) (event dnsidlog.LogEvent, err error) {
+func (c *Client) ReadEvent(ctx context.Context, ref dnsidlog.LogRef) (dnsidlog.LogEvent, error) {
+	event, _, err := c.readEvent(ctx, ref)
+	return event, err
+}
+
+func (c *Client) readEvent(ctx context.Context, ref dnsidlog.LogRef) (event dnsidlog.LogEvent, entry []byte, err error) {
 	ctx, cancel := dnsid.VerificationContext(ctx)
 	defer cancel()
 	defer func() {
@@ -886,56 +900,56 @@ func (c *Client) ReadEvent(ctx context.Context, ref dnsidlog.LogRef) (event dnsi
 		err = logVerificationError(err, false)
 	}()
 	if c == nil || c.source == nil {
-		return dnsidlog.LogEvent{}, dnsid.NewArgumentError("dnsid: c2sp-tlog source is required", nil)
+		return dnsidlog.LogEvent{}, nil, dnsid.NewArgumentError("dnsid: c2sp-tlog source is required", nil)
 	}
 	wantRef, wantIndex, err := ParseFinalEventRef(ref)
 	if err != nil {
-		return dnsidlog.LogEvent{}, err
+		return dnsidlog.LogEvent{}, nil, err
 	}
 	if wantRef.String() != c.ref.String() {
-		return dnsidlog.LogEvent{}, dnsid.NewArgumentError("dnsid: c2sp-tlog final ref does not match client reference", nil)
+		return dnsidlog.LogEvent{}, nil, dnsid.NewArgumentError("dnsid: c2sp-tlog final ref does not match client reference", nil)
 	}
 	ctx = withScanEvidence(ctx)
 	proven, err := c.source.ReadEvent(ctx, ref)
 	if err != nil {
-		return dnsidlog.LogEvent{}, logVerificationError(err, true)
+		return dnsidlog.LogEvent{}, nil, logVerificationError(err, true)
 	}
 	if proven.Index != wantIndex {
-		return dnsidlog.LogEvent{}, fmt.Errorf("dnsid: c2sp-tlog proof index %d does not match final ref index %d", proven.Index, wantIndex)
+		return dnsidlog.LogEvent{}, nil, fmt.Errorf("dnsid: c2sp-tlog proof index %d does not match final ref index %d", proven.Index, wantIndex)
 	}
 	parsed, proof, err := c.verifyProvenEntry(proven)
 	if err != nil {
-		return dnsidlog.LogEvent{}, err
+		return dnsidlog.LogEvent{}, nil, err
 	}
 	if proof.Index != wantIndex {
-		return dnsidlog.LogEvent{}, fmt.Errorf("dnsid: c2sp-tlog proof index %d does not match final ref index %d", proof.Index, wantIndex)
+		return dnsidlog.LogEvent{}, nil, fmt.Errorf("dnsid: c2sp-tlog proof index %d does not match final ref index %d", proof.Index, wantIndex)
 	}
 	if proof.LogTime.IsZero() && !c.policy.skipProofVerify {
-		return dnsidlog.LogEvent{}, fmt.Errorf("dnsid: lifecycle verification requires an accepted checkpoint timestamp")
+		return dnsidlog.LogEvent{}, nil, fmt.Errorf("dnsid: lifecycle verification requires an accepted checkpoint timestamp")
 	}
 	if !proof.LogTime.IsZero() && parsed.event.Timestamp.After(proof.LogTime) {
-		return dnsidlog.LogEvent{}, fmt.Errorf("dnsid: c2sp-tlog event timestamp is after accepted log timestamp")
+		return dnsidlog.LogEvent{}, nil, fmt.Errorf("dnsid: c2sp-tlog event timestamp is after accepted log timestamp")
 	}
 	signed, err := CanonicalFromEntry(proven.Entry)
 	if err != nil {
-		return dnsidlog.LogEvent{}, err
+		return dnsidlog.LogEvent{}, nil, err
 	}
 	if err := c.advanceTrustedCheckpoints(ctx, []*VerifiedProof{proof}); err != nil {
-		return dnsidlog.LogEvent{}, err
+		return dnsidlog.LogEvent{}, nil, err
 	}
 	verified, _, err := c.rebuildVerifiedHistory(ctx, parsed.event.Domain)
 	if err != nil {
-		return dnsidlog.LogEvent{}, err
+		return dnsidlog.LogEvent{}, nil, err
 	}
 	for _, item := range verified {
 		if item.index <= wantIndex && string(item.signed) == string(signed) && candidateAuthorizedByCurrentHistory(parsed.event, signed, item.authorityEntity, item.authorityOperational) {
 			if err := ctx.Err(); err != nil {
-				return dnsidlog.LogEvent{}, err
+				return dnsidlog.LogEvent{}, nil, err
 			}
-			return parsed.event, nil
+			return parsed.event, proven.Entry, nil
 		}
 	}
-	return dnsidlog.LogEvent{}, fmt.Errorf("dnsid: c2sp-tlog final event is not in verified lifecycle")
+	return dnsidlog.LogEvent{}, nil, fmt.Errorf("dnsid: c2sp-tlog final event is not in verified lifecycle")
 }
 
 // PreloadHistory retrieves history while the caller fetches the operational key.
@@ -964,17 +978,21 @@ func (c *Client) PreloadHistory(ctx context.Context, domain string) (dnsidlog.Lo
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	var completeSource CompleteSource
 	switch s := source.(type) {
 	case *StreamBundleSource:
 		if s == nil {
 			return nil, dnsid.NewArgumentError("dnsid: c2sp-tlog source is required", nil)
 		}
 		history.expires, history.now = s.expires, s.now
+		completeSource = s
 	case *ScanSource:
+		completeSource = s
 	default:
 		return c, nil
 	}
-	entries, err := source.RebuildHistory(ctx, c.ref, domain)
+	// Both preloadable sources are complete; keep the completeness evidence with the entries.
+	complete, err := completeSource.RebuildCompleteHistory(ctx, c.ref, domain)
 	if err != nil {
 		return nil, logVerificationError(err, true)
 	}
@@ -984,7 +1002,7 @@ func (c *Client) PreloadHistory(ctx context.Context, domain string) (dnsidlog.Lo
 	if err := history.checkExpiry(); err != nil {
 		return nil, logVerificationError(err, false)
 	}
-	history.entries = entries
+	history.entries, history.complete = complete.Entries, &complete
 	if evidence, ok := ctx.Value(scanEvidenceKey{}).(*scanEvidence); ok {
 		history.scan = evidence.scan
 	}

@@ -28,6 +28,7 @@ type RecoveryDocument struct {
 	SchemaVersion     int                      `json:"schemaVersion"`
 	Phase             string                   `json:"phase"`
 	RegistryURL       string                   `json:"registryUrl"`
+	RegistryAPI       dnsid.RegistryAPI        `json:"registryApi"`
 	OrganizationID    string                   `json:"organizationId"`
 	Name              string                   `json:"name"`
 	GovernanceID      string                   `json:"governanceId"`
@@ -219,6 +220,12 @@ func (d *RecoveryDocument) validate() error {
 	if err := ValidateName(d.Name); err != nil {
 		return err
 	}
+	if d.RegistryAPI == "" {
+		d.RegistryAPI = dnsid.RegistryAPIV1
+	}
+	if d.RegistryAPI != dnsid.RegistryAPIV1 {
+		return fmt.Errorf("foundry: recovery requires the v1 management contract")
+	}
 	if d.RegistryURL == "" || d.OrganizationID == "" || d.GovernanceID == "" {
 		return fmt.Errorf("foundry: missing recovery bindings")
 	}
@@ -367,6 +374,15 @@ func (d *RecoveryDocument) validate() error {
 	}
 	if d.Issuance != nil && d.Issuance.Operation != nil {
 		op := d.Issuance.Operation
+		if op.RegistryTarget.API == "" {
+			op.RegistryTarget.API = dnsid.RegistryAPIV1
+		}
+		if op.RegistryTarget.API == dnsid.RegistryAPIV1 && op.RegistryTarget.RegistryURL == "" {
+			op.RegistryTarget.RegistryURL = d.RegistryURL
+		}
+		if op.RegistryTarget != (dnsid.RegistryConfig{RegistryURL: d.RegistryURL, API: d.RegistryAPI}) {
+			return fmt.Errorf("foundry: issuance management target conflicts with recovery context")
+		}
 		creationKid, _ := creation.KeyID()
 		if op.OperationalKid == "" || (creationKid != "" && op.OperationalKid != creationKid) {
 			return fmt.Errorf("foundry: issuance key ID conflicts with creation key")

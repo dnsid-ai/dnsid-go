@@ -60,6 +60,7 @@ func (t LogTrust) isZero() bool {
 // Registry holds registry control-plane settings.
 type Registry struct {
 	RegistryURL string
+	API         dnsid.RegistryAPI
 }
 
 // FoundryConfig holds optional account expectations for Known Foundry create.
@@ -167,6 +168,10 @@ func LoadEnvironment(getenv func(string) string) (Loaded, error) {
 	}
 
 	l.Registry.RegistryURL = env("DNSID_REGISTRY_URL")
+	l.Registry.API = dnsid.RegistryAPI(env("DNSID_REGISTRY_API"))
+	if err := l.Registry.API.Validate(); err != nil {
+		return Loaded{}, err
+	}
 	l.KeySource.CliDirectory = env("DNSID_CONFIG_DIR")
 	l.KeySource.KeyStorePath = env("DNSID_KEY_STORE")
 	return l, nil
@@ -301,6 +306,9 @@ func Merge(base, overlay Loaded) Loaded {
 	}
 	if overlay.Registry.RegistryURL != "" {
 		base.Registry.RegistryURL = overlay.Registry.RegistryURL
+	}
+	if overlay.Registry.API != "" {
+		base.Registry.API = overlay.Registry.API
 	}
 	if overlay.Foundry.OrganizationID != "" {
 		base.Foundry.OrganizationID = overlay.Foundry.OrganizationID
@@ -552,7 +560,7 @@ func IdentityManagerFromDnsid(ctx context.Context, dir string, overlay dnsid.Con
 }
 
 // RegistryClientFromEnvironment builds a registry client from
-// DNSID_REGISTRY_URL and DNSID_API_KEY. A nil getenv reads the process
+// DNSID_REGISTRY_URL, DNSID_REGISTRY_API, and DNSID_API_KEY. A nil getenv reads the process
 // environment. The constructor applies the loopback default when the URL is
 // absent. Explicit opts are applied after the environment credential and win.
 func RegistryClientFromEnvironment(getenv func(string) string, opts ...dnsid.RegistryClientOption) (*dnsid.HTTPRegistryClient, error) {
@@ -566,5 +574,6 @@ func RegistryClientFromEnvironment(getenv func(string) string, opts ...dnsid.Reg
 	if token := strings.TrimSpace(getenv("DNSID_API_KEY")); token != "" {
 		opts = append([]dnsid.RegistryClientOption{dnsid.WithAuthToken(token)}, opts...)
 	}
+	opts = append([]dnsid.RegistryClientOption{dnsid.WithRegistryAPI(loaded.Registry.API)}, opts...)
 	return dnsid.NewRegistryClientWithOptions(loaded.Registry.RegistryURL, opts...)
 }

@@ -127,6 +127,14 @@ Only covered metadata is authenticated. `Content-Type`, `Content-Encoding`, and
 when needed. Response authentication occurs after request data is sent and does
 not replace TLS confidentiality.
 
+## Registry selection
+
+Management calls default to the original `/api/v1` contract. For the alternate
+server, use `dnsid.WithRegistryAPI(dnsid.RegistryAPIV2)` or
+`DNSID_REGISTRY_API=v2`. Public document/log URLs and verification trust are
+independent. Alternate creation replay and lifecycle guarantees differ; see
+[registry contracts and recovery](OPERATIONS.md#registry-contracts-and-recovery).
+
 ## Next steps
 
 - **[QUICKSTART.md](QUICKSTART.md)** — sign as an agent, mint a JWT, and sign an HTTP request.

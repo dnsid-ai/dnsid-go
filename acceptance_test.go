@@ -253,8 +253,15 @@ func TestAwaitRegistryManagedPublication_SkipsAcceptanceButPublicVerifyDoesNot(t
 	if err != nil {
 		t.Fatal(err)
 	}
+	keys, err := json.Marshal(mustJWKSet(t, operational.JWK()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.https.responses["https://"+domain+"/ku.json"] = keys
 	reader := &sequenceRegistrationReader{registrations: []*AgentRegistration{{
-		Domain: domain, PublicationAuthority: PublicationAuthorityRegistry, RegistryStatus: RegistryStatusReady, DNSPublished: true,
+		ID: "original", RegistryURL: "https://registry.example", RegistryAPI: RegistryAPIV1,
+		PublicationConfig: PublicationConfig{PublishProfile: DefaultPublishProfile, GovernanceID: domain, LogRef: "testlog:agent", KeyURL: "https://" + domain + "/ku.json", EntityKeyURL: "https://" + domain + "/ek.json", StatusURL: "https://" + domain + "/status"},
+		Domain:            domain, PublicationAuthority: PublicationAuthorityRegistry, RegistryStatus: RegistryStatusReady, DNSPublished: true,
 	}}}
 	if _, err := local.AwaitRegistryManagedPublication(context.Background(), reader, nil); err != nil {
 		t.Fatalf("publication confirmation must not run acceptance: %v", err)
