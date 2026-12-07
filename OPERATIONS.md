@@ -487,7 +487,7 @@ Applications should log errors at their own boundaries. For verification failure
 | JWT expired/not yet valid/too long/wrong claims | `token_expired`, `token_not_yet_valid`, `lifetime_too_long`, `audience_mismatch`, `issuer_mismatch`, or `invalid_claims` | Usually permanent for that token. |
 | Revoked, retired, pending, or otherwise inactive identity | `*VerificationError`, `status_not_active`, permanent for current status | Do not authorize the identity; retry only after an expected lifecycle transition. |
 | Key age exceeded | `*VerificationError`, `key_age_exceeded`, permanent until rotation is published | Rotate the operational key and publish lifecycle evidence. |
-| Registry HTTP/API failure | `*RegistryAPIError` | Use `RetrySameEntry`, `SubmissionState`, and `Transient` for prepared-event recovery. |
+| Registry HTTP/API failure | `*RegistryAPIError` | Use `RetrySameEntry`, `SubmissionState`, and `Transient` for prepared-event recovery. After a v2 revoke, retire, or cancel answers 409 `wrong_state`, `Registration` holds the current registration and `RegistrationReplaced` reports whether the name now belongs to another stream. |
 
 ## Proxy and TLS options
 
