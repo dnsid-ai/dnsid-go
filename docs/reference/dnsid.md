@@ -174,7 +174,7 @@ var Version = resolveVersion()
 ```
 
 <a name="CreateDnsidHTTPClient"></a>
-## func [CreateDnsidHTTPClient](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L660>)
+## func [CreateDnsidHTTPClient](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L693>)
 
 ```go
 func CreateDnsidHTTPClient(transportConfig TransportConfig) (*http.Client, error)
@@ -506,7 +506,7 @@ func NewVerifier(opts ...IdentityManagerOption) (*IdentityManager, error)
 NewVerifier constructs an IdentityManager for verification without local identity configuration or key material. It is shorthand for NewIdentityManager with a zero Config and nil KeyProvider; pass a Config with nil Identity to NewIdentityManager to set verification or transport settings.
 
 <a name="IdentityManager.AwaitRegistryManagedPublication"></a>
-### func \(\*IdentityManager\) [AwaitRegistryManagedPublication](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L1742>)
+### func \(\*IdentityManager\) [AwaitRegistryManagedPublication](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L1923>)
 
 ```go
 func (m *IdentityManager) AwaitRegistryManagedPublication(ctx context.Context, client RegistryRegistrationReader, opts *WaitForStatusOptions) (*PublishedRecord, error)
@@ -560,7 +560,7 @@ func (m *IdentityManager) EntityKeyURL() string
 EntityKeyURL returns the HTTPS URL where the draft 01 entity \(ek\) JWKS should be served. It returns an empty string when no entity KeyProvider is configured. Draft 01 defines no default path, so an unset EntityKeyURL returns an empty string.
 
 <a name="IdentityManager.EvictDomain"></a>
-### func \(\*IdentityManager\) [EvictDomain](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L1687>)
+### func \(\*IdentityManager\) [EvictDomain](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L1688>)
 
 ```go
 func (m *IdentityManager) EvictDomain(domain string)
@@ -623,7 +623,7 @@ func (m *IdentityManager) OperationalKeyURL() string
 OperationalKeyURL returns the HTTPS URL where the operational \(ku\) JWKS should be served. This is the ku= value that CreateTXTRecord would produce. Draft 01 defines no default path, so an unset KeyURL returns an empty string.
 
 <a name="IdentityManager.PublishClientControlledRecord"></a>
-### func \(\*IdentityManager\) [PublishClientControlledRecord](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L1615>)
+### func \(\*IdentityManager\) [PublishClientControlledRecord](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L1760>)
 
 ```go
 func (m *IdentityManager) PublishClientControlledRecord(ctx context.Context, client RegistryClientControlledPublisher) (*PublishedRecord, error)
@@ -947,17 +947,27 @@ type RefreshingIdentityResolver interface {
 ```
 
 <a name="RegistrationError"></a>
-## type [RegistryConfig](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L27-L29>)
+## type [RegistryConfig](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L28-L31>)
 
 RegistryConfig contains DNSid registry control\-plane settings.
 
 ```go
 type RegistryConfig struct {
-    RegistryURL string
+    RegistryURL string      `json:"registry_url"`
+    API         RegistryAPI `json:"registry_api"`
 }
 ```
 
-<a name="RegistryPreparedEventClient"></a>
+<a name="RegistryConfig.Validate"></a>
+### func \(RegistryConfig\) [Validate](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry_api.go#L55>)
+
+```go
+func (target RegistryConfig) Validate() error
+```
+
+Validate requires a canonical registry URL. A missing saved API means v1. Plaintext authorization remains the responsibility of the actual client.
+
+<a name="RegistryPendingEntry"></a>
 ## type [SDKConformanceMetadata](<https://github.com/dnsid-ai/dnsid-go/blob/main/conformance.go#L7-L13>)
 
 SDKConformanceMetadata describes the exact protocol behavior and log\-binding revisions implemented by this SDK release.
@@ -1017,7 +1027,7 @@ type TrustedEntity struct {
 }
 ```
 
-<a name="ValidationError"></a>
+<a name="UnsupportedRegistry"></a>
 ## type [VerificationConfig](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L154-L162>)
 
 VerificationConfig contains protocol verification policy and counterparty acceptance settings. The zero value is spec\-strict: status is re\-fetched on every invocation, DNSSECModeAuto applies, and no acceptance decision is made.

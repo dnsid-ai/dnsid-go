@@ -40,6 +40,10 @@ type managedRotationRegistry struct {
 	mutateEntry               func([]byte) []byte
 }
 
+func (*managedRotationRegistry) RegistryTarget() dnsid.RegistryConfig {
+	return dnsid.RegistryConfig{RegistryURL: "https://registry.example", API: dnsid.RegistryAPIV1}
+}
+
 func (r *managedRotationRegistry) PrepareIssuance(context.Context, string, string) (*dnsid.PreparedRegistryEvent, error) {
 	return nil, errors.New("unexpected PrepareIssuance")
 }
@@ -81,7 +85,7 @@ func (r *managedRotationRegistry) PrepareKeyRotation(ctx context.Context, domain
 	return &dnsid.PreparedRegistryEvent{EntryBytes: entry}, nil
 }
 
-func (r *managedRotationRegistry) SubmitPreparedEvent(_ context.Context, _ string, entry []byte, idempotencyKey string) (*dnsid.SubmissionResult, error) {
+func (r *managedRotationRegistry) SubmitPreparedEvent(_ context.Context, _ string, entry []byte, idempotencyKey string, _ dnsid.SubmissionSearch) (*dnsid.SubmissionResult, error) {
 	if r.persistedBeforeSubmission != nil && !r.persistedBeforeSubmission() {
 		return nil, errors.New("submission happened before persistence")
 	}
