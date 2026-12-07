@@ -82,8 +82,9 @@ the `SubmissionSearch` argument of `SubmitPreparedEvent`.
 V2 maps a matching-hash 200 `logged` answer to `accepted`, and a matching-hash
 202 `queued` answer to `submitting`. A missing or different hash, another
 success state, 503, other 5xx, a timeout, a lost response, or 409 `wrong_state`
-is indeterminate. A 422 validation rejection is final only after a read confirms
-the saved stream. A status read that returns 404 with `error` `not_found` rejects
+or `stream_moved` is indeterminate. A 422 `invalid_entry`, `preparation_mismatch`,
+or `signature_invalid` rejects the saved bytes without another status read:
+the server reports a different stream as `stream_moved` before validation. A status read that returns 404 with `error` `not_found` rejects
 the saved bytes with `errorCode` `not_found`. Other 404 responses remain unresolved.
 
 Every v2 `SubmitPreparedEvent` call reads registration status first, so resuming
@@ -487,7 +488,7 @@ Applications should log errors at their own boundaries. For verification failure
 | JWT expired/not yet valid/too long/wrong claims | `token_expired`, `token_not_yet_valid`, `lifetime_too_long`, `audience_mismatch`, `issuer_mismatch`, or `invalid_claims` | Usually permanent for that token. |
 | Revoked, retired, pending, or otherwise inactive identity | `*VerificationError`, `status_not_active`, permanent for current status | Do not authorize the identity; retry only after an expected lifecycle transition. |
 | Key age exceeded | `*VerificationError`, `key_age_exceeded`, permanent until rotation is published | Rotate the operational key and publish lifecycle evidence. |
-| Registry HTTP/API failure | `*RegistryAPIError` | Use `RetrySameEntry`, `SubmissionState`, and `Transient` for prepared-event recovery. After a v2 revoke, retire, or cancel answers 409 `wrong_state`, `Registration` holds the current registration and `RegistrationReplaced` reports whether the name now belongs to another stream. |
+| Registry HTTP/API failure | `*RegistryAPIError` | Use `RetrySameEntry`, `SubmissionState`, and `Transient` for prepared-event recovery. A v2 lifecycle 409 `stream_moved` sets `RegistrationReplaced` without a status read; call `GetRegistration` if you need the replacement. A submission `stream_moved` still needs saved-stream recovery. |
 
 ## Proxy and TLS options
 

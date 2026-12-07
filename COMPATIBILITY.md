@@ -98,8 +98,9 @@ Foundry recovery documents still require their original registry URL.
 
 Existing callers retain the original `/api/v1` contract. Select
 `WithRegistryAPI(RegistryAPIV2)` or `DNSID_REGISTRY_API=v2` for the alternate
-server's [OpenAPI contract `0.3.0`](https://github.com/dnsid-ai/server/blob/ccc35be53e8caf2dd1bc1a835b758e5b3331ad24/api/openapi.yaml),
-at server commit `ccc35be53e8caf2dd1bc1a835b758e5b3331ad24`.
+server's [OpenAPI contract `0.3.0`](https://github.com/dnsid-ai/server/blob/cbc3d3501ab5231bf755c8e9b4774ce831c7bd8d/api/openapi.yaml),
+at server commit `cbc3d3501ab5231bf755c8e9b4774ce831c7bd8d` (the settled contract in #257).
+Earlier v2 contract behavior is not supported; v1 behavior is unchanged.
 An explicit base URL is required for v2; only v1 can use the loopback default.
 The SDK does not read `info.version` or negotiate compatibility. Later server
 contracts require separate compatibility validation.
@@ -115,7 +116,10 @@ Its immutable ID is `stream_id`; revoke, retire, and cancel send the saved ID
 as a query condition. Unregister, Foundry/Live/proof, and client signature
 publication are unavailable. No OIDC issuer is inferred. V2 submission reads
 status first and searches verified saved-stream history only when the status
-cannot locate the saved bytes.
+cannot locate the saved bytes. V2 requires a lowercase SHA-256 `entry_hash`
+on every chain head and limits capabilities URLs to 256 characters.
+Lifecycle `stream_moved` errors set `RegistrationReplaced` without fetching the
+replacement registration. A 422 validation refusal needs no follow-up status read.
 
 `AwaitRegistryManagedPublication` now requires readers to return the immutable
 ID, registry URL/API, and publication configuration matching the local identity,

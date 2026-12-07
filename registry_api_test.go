@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 )
@@ -21,7 +22,7 @@ func TestRegistryAPI_Selection(t *testing.T) {
 				}
 				if api == RegistryAPIV2 {
 					a := registryV2TestAgent()
-					a.Head = &RegistryChainHead{LogRef: "unchanged@0"}
+					a.Head = &RegistryChainHead{EntryHash: strings.Repeat("a", 64), LogRef: "unchanged@0"}
 					json.NewEncoder(w).Encode(a)
 				} else {
 					json.NewEncoder(w).Encode(AgentDetail{Domain: "agent.example.test", ChainHead: &RegistryChainHead{Type: "ISSUANCE", EventID: "event", Index: 0, LogRef: "unchanged@0"}})

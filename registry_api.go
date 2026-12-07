@@ -107,7 +107,7 @@ type RegistryChainHead struct {
 	Type      string `json:"type"`
 	EventID   string `json:"event_id"`
 	Sequence  uint64 `json:"seq"`
-	EntryHash string `json:"entry_hash,omitempty"`
+	EntryHash string `json:"entry_hash"`
 	Index     uint64 `json:"index"`
 	LogRef    string `json:"event_ref"`
 }
