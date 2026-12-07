@@ -134,6 +134,10 @@ server, use `dnsid.WithRegistryAPI(dnsid.RegistryAPIV2)` or
 `DNSID_REGISTRY_API=v2`. Public document/log URLs and verification trust are
 independent. Alternate creation replay and lifecycle guarantees differ; see
 [registry contracts and recovery](OPERATIONS.md#registry-contracts-and-recovery).
+For local registration through verified log issuance, see
+[`examples/server-v2`](examples/server-v2/) and
+[`examples/server-v1`](examples/server-v1/), with a
+[v1-to-v2 code migration](examples/server-v2/README.md#code-migration).
 
 ## Next steps
 
