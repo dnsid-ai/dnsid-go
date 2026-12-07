@@ -47,7 +47,7 @@ func (l *failingLease) Save(ctx context.Context, doc *RecoveryDocument) error {
 }
 
 func TestRecoveryAfterEachDurableWrite(t *testing.T) {
-	for boundary := 1; boundary <= 15; boundary++ {
+	for boundary := 1; boundary <= 16; boundary++ {
 		t.Run(strings.Repeat("x", boundary), func(t *testing.T) {
 			f := newFixture(t)
 			faults := &failingStore{FoundryStore: f.store, remaining: boundary}

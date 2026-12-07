@@ -5,6 +5,8 @@ package foundry
 import (
 	"errors"
 	"fmt"
+
+	dnsid "github.com/dnsid-ai/dnsid-go"
 )
 
 // ErrorKind classifies a Foundry workflow failure independently of server codes.
@@ -57,15 +59,7 @@ func (e *Error) Error() string {
 func (e *Error) Unwrap() error { return e.Cause }
 
 // UnsupportedRegistry means onboarding did not provide the required contract.
-type UnsupportedRegistry struct{ Detail *Error }
-
-// Error describes the unsupported registry contract.
-func (e *UnsupportedRegistry) Error() string {
-	return "foundry: unsupported registry: " + e.Detail.Error()
-}
-
-// Unwrap preserves structured workflow and HTTP facts.
-func (e *UnsupportedRegistry) Unwrap() error { return e.Detail }
+type UnsupportedRegistry = dnsid.UnsupportedRegistry
 
 // SigningPaused rejects application signatures until the identity is verified.
 type SigningPaused struct {

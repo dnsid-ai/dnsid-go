@@ -53,8 +53,6 @@ Package foundry implements Known Foundry named caller\-key Live creation. Import
 - [type SigningPaused](<#SigningPaused>)
   - [func \(e \*SigningPaused\) Error\(\) string](<#SigningPaused.Error>)
 - [type UnsupportedRegistry](<#UnsupportedRegistry>)
-  - [func \(e \*UnsupportedRegistry\) Error\(\) string](<#UnsupportedRegistry.Error>)
-  - [func \(e \*UnsupportedRegistry\) Unwrap\(\) error](<#UnsupportedRegistry.Unwrap>)
 
 
 <a name="IssuanceKey"></a>
@@ -105,7 +103,7 @@ func New(loaded config.Loaded, deps Dependencies) (*Client, error)
 New validates configuration without discovery, provisioning, or registration. LoadDeploymentFile and Merge can supply file and code configuration explicitly.
 
 <a name="Client.Create"></a>
-### func \(\*Client\) [Create](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/foundry.go#L217>)
+### func \(\*Client\) [Create](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/foundry.go#L232>)
 
 ```go
 func (c *Client) Create(ctx context.Context, name string) (identity *FoundryIdentity, err error)
@@ -114,7 +112,7 @@ func (c *Client) Create(ctx context.Context, name string) (identity *FoundryIden
 Create stops after the identity ID and domain are saved; it does not wait for public ACTIVE.
 
 <a name="CreationInput"></a>
-## type [CreationInput](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/document.go#L54-L61>)
+## type [CreationInput](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/document.go#L55-L62>)
 
 CreationInput freezes the complete non\-secret Live wire request.
 
@@ -147,7 +145,7 @@ type Dependencies struct {
 ```
 
 <a name="Error"></a>
-## type [Error](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/errors.go#L29-L39>)
+## type [Error](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/errors.go#L31-L41>)
 
 Error preserves known facts and the original cause across interrupted calls.
 
@@ -166,7 +164,7 @@ type Error struct {
 ```
 
 <a name="Error.Error"></a>
-### func \(\*Error\) [Error](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/errors.go#L42>)
+### func \(\*Error\) [Error](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/errors.go#L44>)
 
 ```go
 func (e *Error) Error() string
@@ -175,7 +173,7 @@ func (e *Error) Error() string
 Error returns the workflow facts, operator remedy, and cause.
 
 <a name="Error.Unwrap"></a>
-### func \(\*Error\) [Unwrap](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/errors.go#L57>)
+### func \(\*Error\) [Unwrap](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/errors.go#L59>)
 
 ```go
 func (e *Error) Unwrap() error
@@ -184,7 +182,7 @@ func (e *Error) Unwrap() error
 Unwrap retains cancellation, transport, and registry error classification.
 
 <a name="ErrorKind"></a>
-## type [ErrorKind](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/errors.go#L11>)
+## type [ErrorKind](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/errors.go#L13>)
 
 ErrorKind classifies a Foundry workflow failure independently of server codes.
 
@@ -258,7 +256,7 @@ func (s *FileFoundryStore) Lock(ctx context.Context, key OperationKey) (FoundryL
 Lock waits for the cross\-process lock until ctx expires. OS locks are also exclusive between independently opened file descriptors in the same process.
 
 <a name="FoundryIdentity"></a>
-## type [FoundryIdentity](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/foundry.go#L162-L173>)
+## type [FoundryIdentity](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/foundry.go#L177-L188>)
 
 FoundryIdentity is a durable identity handle. Observation accessors are safe during Sign and Active. Domain never changes after Create returns the handle.
 
@@ -269,7 +267,7 @@ type FoundryIdentity struct {
 ```
 
 <a name="Create"></a>
-### func [Create](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/foundry.go#L143>)
+### func [Create](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/foundry.go#L158>)
 
 ```go
 func Create(ctx context.Context, name string) (*FoundryIdentity, error)
@@ -278,7 +276,7 @@ func Create(ctx context.Context, name string) (*FoundryIdentity, error)
 Create loads environment configuration and the separate DNSID\_API\_KEY secret. Applications with file configuration or injected dependencies use New\(...\).Create.
 
 <a name="FoundryIdentity.Active"></a>
-### func \(\*FoundryIdentity\) [Active](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/foundry.go#L624>)
+### func \(\*FoundryIdentity\) [Active](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/foundry.go#L647>)
 
 ```go
 func (i *FoundryIdentity) Active(ctx context.Context) (identity *FoundryIdentity, err error)
@@ -287,7 +285,7 @@ func (i *FoundryIdentity) Active(ctx context.Context) (identity *FoundryIdentity
 Active completes durable setup and makes a new, isolated public observation on every call. Cancellation preserves progress and does not cancel the identity.
 
 <a name="FoundryIdentity.Domain"></a>
-### func \(\*FoundryIdentity\) [Domain](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/foundry.go#L176>)
+### func \(\*FoundryIdentity\) [Domain](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/foundry.go#L191>)
 
 ```go
 func (i *FoundryIdentity) Domain() string
@@ -296,7 +294,7 @@ func (i *FoundryIdentity) Domain() string
 Domain returns the immutable registry\-assigned domain.
 
 <a name="FoundryIdentity.IdentityManager"></a>
-### func \(\*FoundryIdentity\) [IdentityManager](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/foundry.go#L195>)
+### func \(\*FoundryIdentity\) [IdentityManager](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/foundry.go#L210>)
 
 ```go
 func (i *FoundryIdentity) IdentityManager() (*dnsid.IdentityManager, error)
@@ -305,7 +303,7 @@ func (i *FoundryIdentity) IdentityManager() (*dnsid.IdentityManager, error)
 IdentityManager returns the manager sharing this handle's signing controller. It returns SigningPaused until the publication configuration is saved. All subsequent successful calls return the same instance.
 
 <a name="FoundryIdentity.RegistryStatus"></a>
-### func \(\*FoundryIdentity\) [RegistryStatus](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/foundry.go#L186>)
+### func \(\*FoundryIdentity\) [RegistryStatus](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/foundry.go#L201>)
 
 ```go
 func (i *FoundryIdentity) RegistryStatus() string
@@ -314,7 +312,7 @@ func (i *FoundryIdentity) RegistryStatus() string
 RegistryStatus returns the last control\-plane observation, not protocol state.
 
 <a name="FoundryIdentity.Sign"></a>
-### func \(\*FoundryIdentity\) [Sign](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/foundry.go#L208>)
+### func \(\*FoundryIdentity\) [Sign](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/foundry.go#L223>)
 
 ```go
 func (i *FoundryIdentity) Sign(data []byte) ([]byte, error)
@@ -323,7 +321,7 @@ func (i *FoundryIdentity) Sign(data []byte) ([]byte, error)
 Sign signs raw bytes without adding a JOSE or other application format.
 
 <a name="FoundryIdentity.State"></a>
-### func \(\*FoundryIdentity\) [State](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/foundry.go#L179>)
+### func \(\*FoundryIdentity\) [State](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/foundry.go#L194>)
 
 ```go
 func (i *FoundryIdentity) State() dnsid.AgentState
@@ -356,7 +354,7 @@ type FoundryStore interface {
 ```
 
 <a name="IssuanceState"></a>
-## type [IssuanceState](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/document.go#L66-L72>)
+## type [IssuanceState](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/document.go#L67-L73>)
 
 IssuanceState retains local coordinator state separately from a verified accepted entry recovered from another replica. Its receipt never acknowledges the local entry bytes.
 
@@ -380,7 +378,7 @@ type OperationKey struct{ RegistryURL, OrganizationID, Name string }
 ```
 
 <a name="RecoveryDocument"></a>
-## type [RecoveryDocument](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/document.go#L26-L51>)
+## type [RecoveryDocument](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/document.go#L26-L52>)
 
 RecoveryDocument is the non\-secret, portable recovery state for an exact name. Use ParseRecoveryDocument and Export to validate imported and exported state.
 
@@ -389,6 +387,7 @@ type RecoveryDocument struct {
     SchemaVersion     int                      `json:"schemaVersion"`
     Phase             string                   `json:"phase"`
     RegistryURL       string                   `json:"registryUrl"`
+    RegistryAPI       dnsid.RegistryAPI        `json:"registryApi"`
     OrganizationID    string                   `json:"organizationId"`
     Name              string                   `json:"name"`
     GovernanceID      string                   `json:"governanceId"`
@@ -414,7 +413,7 @@ type RecoveryDocument struct {
 ```
 
 <a name="ParseRecoveryDocument"></a>
-### func [ParseRecoveryDocument](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/document.go#L76>)
+### func [ParseRecoveryDocument](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/document.go#L77>)
 
 ```go
 func ParseRecoveryDocument(data []byte) (*RecoveryDocument, error)
@@ -423,7 +422,7 @@ func ParseRecoveryDocument(data []byte) (*RecoveryDocument, error)
 ParseRecoveryDocument rejects corrupt, duplicate, invalid\-Unicode, and unsupported recovery documents. Unknown members are retained on export.
 
 <a name="RecoveryDocument.Export"></a>
-### func \(\*RecoveryDocument\) [Export](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/document.go#L152>)
+### func \(\*RecoveryDocument\) [Export](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/document.go#L153>)
 
 ```go
 func (d *RecoveryDocument) Export() ([]byte, error)
@@ -446,7 +445,7 @@ type RegistryClient interface {
 ```
 
 <a name="SigningPaused"></a>
-## type [SigningPaused](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/errors.go#L71-L77>)
+## type [SigningPaused](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/errors.go#L65-L71>)
 
 SigningPaused rejects application signatures until the identity is verified.
 
@@ -461,7 +460,7 @@ type SigningPaused struct {
 ```
 
 <a name="SigningPaused.Error"></a>
-### func \(\*SigningPaused\) [Error](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/errors.go#L80>)
+### func \(\*SigningPaused\) [Error](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/errors.go#L74>)
 
 ```go
 func (e *SigningPaused) Error() string
@@ -470,30 +469,12 @@ func (e *SigningPaused) Error() string
 Error describes why application signing is paused.
 
 <a name="UnsupportedRegistry"></a>
-## type [UnsupportedRegistry](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/errors.go#L60>)
+## type [UnsupportedRegistry](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/errors.go#L62>)
 
 UnsupportedRegistry means onboarding did not provide the required contract.
 
 ```go
-type UnsupportedRegistry struct{ Detail *Error }
+type UnsupportedRegistry = dnsid.UnsupportedRegistry
 ```
-
-<a name="UnsupportedRegistry.Error"></a>
-### func \(\*UnsupportedRegistry\) [Error](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/errors.go#L63>)
-
-```go
-func (e *UnsupportedRegistry) Error() string
-```
-
-Error describes the unsupported registry contract.
-
-<a name="UnsupportedRegistry.Unwrap"></a>
-### func \(\*UnsupportedRegistry\) [Unwrap](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/errors.go#L68>)
-
-```go
-func (e *UnsupportedRegistry) Unwrap() error
-```
-
-Unwrap preserves structured workflow and HTTP facts.
 
 Generated by [gomarkdoc](<https://github.com/princjef/gomarkdoc>)

@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.50.0] - 2026-12-07
+
+### Features
+
+- feat(registry)!: open server api ([#178](https://github.com/dnsid-ai/dnsid-go/pull/178))
+
+### Bug Fixes
+
+- fix: report missing log reader for delegated governance ([#166](https://github.com/dnsid-ai/dnsid-go/pull/166))
+- fix: reuse fresh preloaded bundle for non-revocation ([#175](https://github.com/dnsid-ai/dnsid-go/pull/175))
+- fix(registry): follow the settled v2 contract ([#180](https://github.com/dnsid-ai/dnsid-go/pull/180))
+
+### Documentation
+
+- docs: add multiple trusted log providers example ([#165](https://github.com/dnsid-ai/dnsid-go/pull/165))
+
+### Testing
+
+- test: cover registry compatibility and legacy recovery ([#179](https://github.com/dnsid-ai/dnsid-go/pull/179))
+
 ## [0.49.0] - 2026-11-24
 
 ### Features

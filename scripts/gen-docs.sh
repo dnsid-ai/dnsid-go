@@ -94,12 +94,7 @@ ChallengeRequest dnsid-registry
 CreateAgentRequest dnsid-registry
 CreateAgentResponse dnsid-registry
 LiveAgentRegistrationInput dnsid-registry
-LiveChallengeTranscript dnsid-registry
 LiveProvisioningResponse dnsid-registry
-LiveProofRequest dnsid-registry
-LiveProofResponse dnsid-registry
-LiveProofReissueRequest dnsid-registry
-LiveProofReissueResponse dnsid-registry
 PublicationConfig dnsid-registry
 EventListOptions dnsid-registry
 EventListResponse dnsid-registry
@@ -115,6 +110,10 @@ OperationsAgentListResponse dnsid-registry
 PreparedRegistryEvent dnsid-registry
 PublicationAuthority dnsid-registry
 PublishedRecord dnsid-registry
+RegistryAPI dnsid-registry
+RegistryChainHead dnsid-registry
+RegistryPendingEntry dnsid-registry
+SubmissionSearch dnsid-registry
 RegistryClient dnsid-registry
 RegistryClientControlledPublisher dnsid-registry
 RegistryClientOption dnsid-registry
@@ -140,6 +139,7 @@ AgentError dnsid-errors
 ArgumentError dnsid-errors
 ParseError dnsid-errors
 RegistryAPIError dnsid-errors
+UnsupportedRegistry dnsid-errors
 RegistrationError dnsid-errors
 RegistryWorkflowError dnsid-errors
 ValidationError dnsid-errors

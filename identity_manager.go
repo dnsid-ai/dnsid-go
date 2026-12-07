@@ -1196,7 +1196,6 @@ func (m *IdentityManager) verifyReusableDomain(ctx context.Context, normalized s
 	statusResults := make(chan statusResult, 1)
 	go func() {
 		reader, readerErr := m.logReaderFor(rec.LogRef)
-		originalReader := reader
 		preloadDone := make(chan error, 1)
 		go func() {
 			if readerErr == nil {
@@ -1255,7 +1254,9 @@ func (m *IdentityManager) verifyReusableDomain(ctx context.Context, normalized s
 			result.err = err
 			return
 		}
-		vd.logReader = originalReader // Do not retain preloaded entries in the identity cache.
+		// Keep the preloaded reader so VerifyLogEvidence can reuse its fresh bundle.
+		// History queries fetch again once workCtx ends.
+		vd.logReader = reader
 		result.vd = vd
 	}()
 	go func() {

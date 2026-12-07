@@ -358,7 +358,9 @@ func TestIdentityManagerAwaitRegistryManagedPublicationRejectsVerificationOnlyPr
 		t.Fatalf("NewIdentityManager verifier: %v", err)
 	}
 	reader := &sequenceRegistrationReader{registrations: []*AgentRegistration{{
-		Domain: "agent.example.com", PublicationAuthority: PublicationAuthorityRegistry,
+		ID: "original", RegistryURL: "https://registry.example", RegistryAPI: RegistryAPIV1,
+		PublicationConfig: PublicationConfig{PublishProfile: DefaultPublishProfile, GovernanceID: config.GovernanceID, LogRef: config.LogRef, KeyURL: config.KeyURL, EntityKeyURL: config.EntityKeyURL, StatusURL: config.StatusURL},
+		Domain:            "agent.example.com", PublicationAuthority: PublicationAuthorityRegistry,
 		RegistryStatus: RegistryStatusReady, DNSPublished: true,
 	}}}
 	if _, err := manager.AwaitRegistryManagedPublication(context.Background(), reader, nil); err == nil || !strings.Contains(err.Error(), "unexpected DNSid version") {
@@ -1083,7 +1085,7 @@ func TestHTTPRegistryClient_PrepareAndSubmitKeyRotation(t *testing.T) {
 	if string(response.EntryBytes) != string(prepared) {
 		t.Fatalf("prepared response = %#v", response)
 	}
-	result, err := client.SubmitPreparedEvent(context.Background(), "agent.example.com", completed, "rotation-1")
+	result, err := client.SubmitPreparedEvent(context.Background(), "agent.example.com", completed, "rotation-1", nil)
 	if err != nil {
 		t.Fatalf("SubmitPreparedEvent: %v", err)
 	}
@@ -1144,7 +1146,7 @@ func TestHTTPRegistryClient_SubmitPreparedEventRejectsAcceptedHashMismatch(t *te
 	defer srv.Close()
 
 	client := &HTTPRegistryClient{baseURL: srv.URL, client: srv.Client()}
-	if _, err := client.SubmitPreparedEvent(context.Background(), "agent.example.com", entry, "submission-1"); err == nil || !strings.Contains(err.Error(), "exact submitted bytes") {
+	if _, err := client.SubmitPreparedEvent(context.Background(), "agent.example.com", entry, "submission-1", nil); err == nil || !strings.Contains(err.Error(), "exact submitted bytes") {
 		t.Fatalf("SubmitPreparedEvent error = %v, want entry hash mismatch", err)
 	}
 }
@@ -1156,7 +1158,7 @@ func TestHTTPRegistryClient_SubmitPreparedEventRejectsUnknownState(t *testing.T)
 	defer srv.Close()
 
 	client := &HTTPRegistryClient{baseURL: srv.URL, client: srv.Client()}
-	_, err := client.SubmitPreparedEvent(context.Background(), "agent.example.com", []byte(`{"kind":"dnsid.lifecycle"}`), "submission-1")
+	_, err := client.SubmitPreparedEvent(context.Background(), "agent.example.com", []byte(`{"kind":"dnsid.lifecycle"}`), "submission-1", nil)
 	var validationErr *ValidationError
 	if !errors.As(err, &validationErr) {
 		t.Fatalf("SubmitPreparedEvent error = %T %v, want *ValidationError", err, err)
