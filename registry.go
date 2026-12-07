@@ -1186,9 +1186,8 @@ func (c *HTTPRegistryClient) lifecycle(ctx context.Context, fqdn, action, id str
 			if readErr != nil {
 				return nil, errors.Join(err, readErr)
 			}
-			if current.ID != id {
-				return nil, NewValidationError("dnsid: lifecycle target was replaced by another registration", err)
-			}
+			apiErr.Registration = current
+			apiErr.RegistrationReplaced = current.ID != id
 		}
 		return nil, err
 	}
@@ -1560,6 +1559,12 @@ type RegistryAPIError struct {
 	Code       string `json:"error,omitempty"`
 	Message    string `json:"message,omitempty"`
 	Cause      error  `json:"-"`
+	// Registration is the registration read after a v2 lifecycle call
+	// answered 409 wrong_state.
+	Registration *AgentRegistration `json:"-"`
+	// RegistrationReplaced reports that Registration has another stream ID:
+	// the name now belongs to a replacement, which the call did not change.
+	RegistrationReplaced bool `json:"-"`
 }
 
 // Error implements error, formatting the HTTP status with the registry's

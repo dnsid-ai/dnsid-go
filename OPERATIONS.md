@@ -116,18 +116,10 @@ the new public key and lifecycle evidence, persists activation, and only then
 releases the signing pause. Issuance completion still requires the caller to
 verify public DNS, JWKS, and status.
 
-For the local interoperability checks, clone the pinned server revision and run
-these commands from this SDK checkout:
-
-```sh
-server_dir="$(mktemp -d)"
-git clone https://github.com/dnsid-ai/server.git "$server_dir"
-git -C "$server_dir" checkout ccc35be53e8caf2dd1bc1a835b758e5b3331ad24
-bash scripts/test-server.sh "$server_dir"
-```
-
-The script builds and runs the server binary and a separate TLS/SQLite/Tessera
-fixture, with local module replacements and no server dependency in this SDK.
+Live v1 and v2 registry checks run in
+[dnsid-sdk-compliance](https://github.com/dnsid-ai/dnsid-sdk-compliance)
+(`make registry-interop`), shared with the Python and TypeScript SDKs, against
+registry images with real DNS and TLS.
 
 ## HTTP transport, timeouts, redirects, and retries
 
@@ -495,7 +487,7 @@ Applications should log errors at their own boundaries. For verification failure
 | JWT expired/not yet valid/too long/wrong claims | `token_expired`, `token_not_yet_valid`, `lifetime_too_long`, `audience_mismatch`, `issuer_mismatch`, or `invalid_claims` | Usually permanent for that token. |
 | Revoked, retired, pending, or otherwise inactive identity | `*VerificationError`, `status_not_active`, permanent for current status | Do not authorize the identity; retry only after an expected lifecycle transition. |
 | Key age exceeded | `*VerificationError`, `key_age_exceeded`, permanent until rotation is published | Rotate the operational key and publish lifecycle evidence. |
-| Registry HTTP/API failure | `*RegistryAPIError` | Use `RetrySameEntry`, `SubmissionState`, and `Transient` for prepared-event recovery. |
+| Registry HTTP/API failure | `*RegistryAPIError` | Use `RetrySameEntry`, `SubmissionState`, and `Transient` for prepared-event recovery. After a v2 revoke, retire, or cancel answers 409 `wrong_state`, `Registration` holds the current registration and `RegistrationReplaced` reports whether the name now belongs to another stream. |
 
 ## Proxy and TLS options
 
