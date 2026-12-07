@@ -18,6 +18,7 @@ import (
 	"time"
 
 	dnsid "github.com/dnsid-ai/dnsid-go"
+	"github.com/dnsid-ai/dnsid-go/jose"
 	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
 	"github.com/dnsid-ai/dnsid-go/log/c2sptlog"
 	"github.com/dnsid-ai/server/components/auth/anonymous"
@@ -176,6 +177,42 @@ func TestAlternateRegistrySDKLifecycle(t *testing.T) {
 	if registration.PublicationAuthority != dnsid.PublicationAuthorityRegistry || registration.ID == registration.Domain || registration.RegistryAPI != dnsid.RegistryAPIV2 || registration.OIDCIssuerURL != "" {
 		t.Fatalf("registration: %+v", registration)
 	}
+	// A lost creation answer is recovered by replaying the same request, not a key.
+	replayed, err := api.RegisterAgent(ctx, &dnsid.AgentRegistrationInput{Domain: registration.Domain, Name: "interop", PublicKeyJWK: key.JWK()}, "")
+	must(t, err)
+	if replayed.ID != registration.ID || replayed.PublicationConfig != registration.PublicationConfig {
+		t.Fatalf("replay changed bindings: %+v", replayed)
+	}
+	_, err = api.RegisterAgent(ctx, &dnsid.AgentRegistrationInput{Domain: registration.Domain, Name: "changed", PublicKeyJWK: key.JWK()}, "")
+	if !errors.As(err, &apiError) || apiError.StatusCode != http.StatusConflict || apiError.Code != "agent_exists" {
+		t.Fatalf("changed creation replay: %v", err)
+	}
+	listed, err := api.RegisterAgent(ctx, &dnsid.AgentRegistrationInput{Domain: "list.agents.example.test", PublicKeyJWK: key.JWK()}, "")
+	must(t, err)
+	seen := map[string]bool{}
+	cursor := ""
+	for page := 0; page < 2; page++ {
+		result, err := api.ListAgents(ctx, &dnsid.ListAgentsOptions{Limit: 1, Cursor: cursor})
+		must(t, err)
+		if len(result.Agents) != 1 {
+			t.Fatalf("page %d: %+v", page, result)
+		}
+		item := result.Agents[0]
+		want := registration
+		if item.ID == listed.ID {
+			want = listed
+		}
+		if seen[item.ID] || item.ID != want.ID || item.Domain != want.Domain || item.Status != "PROVISIONING" || item.CreatedAt.IsZero() || item.Environment != "" || !item.UpdatedAt.IsZero() {
+			t.Fatalf("list item: %+v", item)
+		}
+		seen[item.ID] = true
+		cursor = result.NextCursor
+		if (page == 0) != (cursor != "") {
+			t.Fatalf("page %d cursor=%q", page, cursor)
+		}
+	}
+	_, err = api.CancelAgent(ctx, listed.Domain, listed.ID)
+	must(t, err)
 	policy, err := c2sptlog.ParsePolicy(log.PolicyDocument())
 	must(t, err)
 	source, err := c2sptlog.NewScanSource(policy, c2sptlog.ScanSourceConfig{Transport: baseTransport})
@@ -241,6 +278,18 @@ func TestAlternateRegistrySDKLifecycle(t *testing.T) {
 	if blocked {
 		t.Fatal("activation remained blocked")
 	}
+	checkSigning := func() {
+		t.Helper()
+		profile := jose.NewFromIdentityManager(manager, key, jose.Config{})
+		compact, err := profile.CreateJWS([]byte("interop"))
+		must(t, err)
+		payload, _, err := profile.VerifyJWS(ctx, compact)
+		must(t, err)
+		if string(payload) != "interop" {
+			t.Fatal("signed payload changed")
+		}
+	}
+	checkSigning()
 	rotationPath := filepath.Join(t.TempDir(), "rotation.json")
 	paused := false
 	stop()
@@ -285,6 +334,12 @@ func TestAlternateRegistrySDKLifecycle(t *testing.T) {
 	if !rotation.Activated || paused || posts.Load() != 2 || key.JWK(rotation.PreviousKid) != nil {
 		t.Fatalf("rotation=%+v paused=%v posts=%d", rotation, paused, posts.Load())
 	}
+	checkSigning()
+	history, err := binding.RebuildHistory(ctx, registration.Domain)
+	must(t, err)
+	if len(history) != 2 {
+		t.Fatalf("duplicate lifecycle entries: %d", len(history))
+	}
 	// An old submitting recovery record must still confirm after rotation.
 	must(t, os.WriteFile(issuance.path, pendingJSON, 0600))
 	initialKeyPath := filepath.Join(t.TempDir(), "initial.json")
@@ -316,6 +371,11 @@ func TestAlternateRegistrySDKLifecycle(t *testing.T) {
 			t.Fatal(ctx.Err())
 		case <-time.After(5 * time.Millisecond):
 		}
+	}
+	history, err = binding.RebuildHistory(ctx, registration.Domain)
+	must(t, err)
+	if len(history) != 3 || history[2].Type != dnsidlog.LogEventRevocation {
+		t.Fatalf("revocation history=%+v", history)
 	}
 	other := dnsid.GenerateEd25519KeyProvider()
 	replacement, err := api.RegisterAgent(ctx, &dnsid.AgentRegistrationInput{Domain: registration.Domain, PublicKeyJWK: other.JWK()}, "")
@@ -365,6 +425,14 @@ func TestAlternateRegistrySDKLifecycle(t *testing.T) {
 	must(t, err)
 	_, err = api.WaitForStatus(ctx, retiring.Domain, []string{"RETIRED"}, &dnsid.WaitForStatusOptions{PollInterval: 5 * time.Millisecond, Timeout: 10 * time.Second})
 	must(t, err)
+	// Verify retirement evidence through the trusted public log reader.
+	retireReader, err := c2sptlog.New(retiring.PublicationConfig.LogRef, c2sptlog.WithPolicy(policy), c2sptlog.WithSource(source), c2sptlog.WithTrustedCheckpointStore(c2sptlog.NewMemoryTrustedC2spCheckpointStore()))
+	must(t, err)
+	history, err = retireReader.RebuildHistory(ctx, retiring.Domain)
+	must(t, err)
+	if len(history) != 2 || history[1].Type != dnsidlog.LogEventRetirement {
+		t.Fatalf("retirement history=%+v", history)
+	}
 	// Real token authentication uses the same SDK bearer transport.
 	tokenDir := t.TempDir()
 	auth, err := token.Open(tokenDir)
