@@ -3,6 +3,7 @@ package dnsid
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -140,6 +141,9 @@ func (registryV2) creation(r *CreateAgentRequest, key string) (any, error) {
 	if r.PublicKey == nil {
 		return nil, NewArgumentError("dnsid: v2 registration requires an operational public key", nil)
 	}
+	if len(r.CapabilitiesURL) > 256 {
+		return nil, NewArgumentError("dnsid: v2 capabilities_url exceeds 256 characters", nil)
+	}
 	return struct {
 		FQDN string `json:"fqdn"`
 		Name string `json:"display_name,omitempty"`
@@ -161,6 +165,12 @@ func (registryV2) detail(b []byte) (*AgentDetail, error) {
 	}
 	if a.StreamID == "" || a.FQDN == "" {
 		return nil, NewValidationError("dnsid: v2 response has no fqdn or stream_id", nil)
+	}
+	if a.Head != nil {
+		hash, err := hex.DecodeString(a.Head.EntryHash)
+		if err != nil || len(hash) != 32 || a.Head.EntryHash != strings.ToLower(a.Head.EntryHash) {
+			return nil, NewValidationError("dnsid: v2 chain_head requires a lowercase SHA-256 entry_hash", nil)
+		}
 	}
 	p := a.Record
 	d := &AgentDetail{ID: a.StreamID, Domain: a.FQDN, DomainDisplay: a.Display, Name: a.Name, Status: a.State, ServerStatus: a.State, Managed: "dnsid", DNSPublished: a.DNS == "published", StatusURL: p.SU, CreatedAt: a.CreatedAt, ChainHead: a.Head, PendingEntries: a.Pending, Raw: append(json.RawMessage(nil), b...), PublicationConfig: PublicationConfig{PublishProfile: p.V, GovernanceID: p.GI, KeyURL: p.KU, EntityKeyURL: p.EK, LogRef: p.LR, StatusURL: p.SU, CapabilitiesURL: p.CU}}
@@ -335,18 +345,7 @@ func (c *HTTPRegistryClient) submitV2(ctx context.Context, fqdn string, entry []
 		if !errors.As(err, &apiErr) || apiErr.StatusCode != http.StatusUnprocessableEntity || (apiErr.Code != "invalid_entry" && apiErr.Code != "preparation_mismatch" && apiErr.Code != "signature_invalid") {
 			return a.submissionError(err, hash)
 		}
-		// A 422 rejects these bytes only while the name still holds the saved stream.
-		d, err = c.GetAgentStatus(ctx, fqdn)
-		if errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusNotFound && apiErr.Code == "not_found" {
-			return &SubmissionResult{State: SubmissionStateRejected, EntryHash: hash, ErrorCode: "not_found"}, nil
-		}
-		if err != nil {
-			return nil, err
-		}
-		if d.ID == savedID && d.PublicationConfig.LogRef == saved.LR {
-			return &SubmissionResult{State: SubmissionStateRejected, EntryHash: hash, ErrorCode: apiErr.Code}, nil
-		}
-		r = &SubmissionResult{State: SubmissionStateIndeterminate, EntryHash: hash, ErrorCode: apiErr.Code}
+		return &SubmissionResult{State: SubmissionStateRejected, EntryHash: hash, ErrorCode: apiErr.Code}, nil
 	}
 	if r.State != SubmissionStateIndeterminate || search == nil {
 		return r, nil

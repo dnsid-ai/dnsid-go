@@ -911,6 +911,7 @@ func (c *HTTPRegistryClient) UnregisterAgent(ctx context.Context, fqdn string) e
 // ListAgents lists registrations. A nil opts requests the first page
 // with the server's default limit; use the response's NextCursor to page.
 // V2 defaults to registrations that have not ended; IDs are stream IDs.
+// A short v2 page may still have NextCursor; continue until it is empty.
 // V2 leaves Environment and UpdatedAt unset because its contract has neither field.
 func (c *HTTPRegistryClient) ListAgents(ctx context.Context, opts *ListAgentsOptions) (*AgentListResponse, error) {
 	path := "/agent"
@@ -1181,13 +1182,8 @@ func (c *HTTPRegistryClient) lifecycle(ctx context.Context, fqdn, action, id str
 		if c.api == RegistryAPIV2 && action == "cancel" && errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusNotFound && apiErr.Code == "not_found" {
 			return &LifecycleResponse{ID: id}, nil
 		}
-		if c.api == RegistryAPIV2 && errors.As(err, &apiErr) && apiErr.Code == "wrong_state" {
-			current, readErr := c.GetRegistration(ctx, fqdn)
-			if readErr != nil {
-				return nil, errors.Join(err, readErr)
-			}
-			apiErr.Registration = current
-			apiErr.RegistrationReplaced = current.ID != id
+		if c.api == RegistryAPIV2 && errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusConflict && apiErr.Code == "stream_moved" {
+			apiErr.RegistrationReplaced = true
 		}
 		return nil, err
 	}
@@ -1559,11 +1555,11 @@ type RegistryAPIError struct {
 	Code       string `json:"error,omitempty"`
 	Message    string `json:"message,omitempty"`
 	Cause      error  `json:"-"`
-	// Registration is the registration read after a v2 lifecycle call
-	// answered 409 wrong_state.
+	// Registration optionally holds the current registration. Lifecycle calls
+	// do not fetch it; use GetRegistration when the current registration is needed.
 	Registration *AgentRegistration `json:"-"`
-	// RegistrationReplaced reports that Registration has another stream ID:
-	// the name now belongs to a replacement, which the call did not change.
+	// RegistrationReplaced reports a v2 lifecycle refusal with 409 stream_moved:
+	// the saved stream is not current. It does not prove re-registration occurred.
 	RegistrationReplaced bool `json:"-"`
 }
 

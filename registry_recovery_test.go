@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -34,7 +35,7 @@ func TestRegistryAPIV2_UnresolvedResponses(t *testing.T) {
 		{"busy submission", false, 503, `{"error":"busy"}`, SubmissionStateIndeterminate, true},
 		{"server failure", false, 500, `{"error":"internal"}`, SubmissionStateIndeterminate, true},
 		{"proxy submission", false, 404, `<html>not found</html>`, SubmissionStateIndeterminate, true},
-		{"invalid bytes confirmed on same stream", false, 422, `{"error":"invalid_entry"}`, SubmissionStateRejected, false},
+		{"invalid bytes", false, 422, `{"error":"invalid_entry"}`, SubmissionStateRejected, false},
 		{"unrelated 422", false, 422, `{"error":"other"}`, SubmissionStateIndeterminate, true},
 		{"invalid acknowledgment", false, 202, `{`, SubmissionStateIndeterminate, false},
 		{"wrong hash", false, 202, `{"state":"queued","entry_hash":"wrong"}`, SubmissionStateIndeterminate, false},
@@ -92,7 +93,7 @@ func TestRegistryAPIV2_UnresolvedResponses(t *testing.T) {
 			if tc.preflight {
 				wantPosts = 0
 			}
-			if posts != wantPosts || gets < 1 || searches != 0 {
+			if posts != wantPosts || gets != 1 || searches != 0 {
 				t.Fatalf("gets=%d posts=%d searches=%d", gets, posts, searches)
 			}
 		})
@@ -115,7 +116,7 @@ func TestRegistryAPIV2_ReconcilesSavedStreamBeforeSending(t *testing.T) {
 		{name: "queued", pending: []RegistryPendingEntry{{EntryHash: hash, Sequence: 0}}, want: SubmissionStateSubmitting},
 		{name: "accepted head", head: &RegistryChainHead{EntryHash: hash, LogRef: ref + "@0", Index: 0}, want: SubmissionStateAccepted},
 		{name: "invalid head reference", head: &RegistryChainHead{EntryHash: hash, LogRef: ref + "@1", Index: 0}, want: SubmissionStateIndeterminate},
-		{name: "later head", head: &RegistryChainHead{EntryHash: "later", Sequence: 1}, search: true, want: SubmissionStateAccepted},
+		{name: "later head", head: &RegistryChainHead{EntryHash: strings.Repeat("a", 64), Sequence: 1}, search: true, want: SubmissionStateAccepted},
 		{name: "competing queued entry", pending: []RegistryPendingEntry{{EntryHash: "other", Sequence: 0}}, search: true, want: SubmissionStateAccepted},
 		{name: "replacement", replacement: true, search: true, want: SubmissionStateAccepted},
 	} {
