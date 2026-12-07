@@ -1178,7 +1178,7 @@ func (c *HTTPRegistryClient) lifecycle(ctx context.Context, fqdn, action, id str
 	if err != nil {
 		var apiErr *RegistryAPIError
 		// A cancel deletes the registration, so a retried cancel of the saved stream is 404.
-		if c.api == RegistryAPIV2 && action == "cancel" && errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusNotFound {
+		if c.api == RegistryAPIV2 && action == "cancel" && errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusNotFound && apiErr.Code == "not_found" {
 			return &LifecycleResponse{ID: id}, nil
 		}
 		if c.api == RegistryAPIV2 && errors.As(err, &apiErr) && apiErr.Code == "wrong_state" {

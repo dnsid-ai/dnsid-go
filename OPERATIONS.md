@@ -81,8 +81,8 @@ V2 maps a matching-hash 200 `logged` answer to `accepted`, and a matching-hash
 202 `queued` answer to `submitting`. A missing or different hash, another
 success state, 503, other 5xx, a timeout, a lost response, or 409 `wrong_state`
 is indeterminate. A 422 validation rejection is final only after a read confirms
-the saved stream. A status read that returns 404 rejects the saved bytes with
-`errorCode` `not_found`.
+the saved stream. A status read that returns 404 with `error` `not_found` rejects
+the saved bytes with `errorCode` `not_found`. Other 404 responses remain unresolved.
 
 Every v2 `SubmitPreparedEvent` call reads registration status first, so resuming
 a queued or unknown outcome is the same call.

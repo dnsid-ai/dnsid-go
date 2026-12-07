@@ -256,7 +256,7 @@ func TestAlternateRegistrySDKLifecycle(t *testing.T) {
 	rotation, err := c2sptlog.RotateManagedOperationalKey(rotationCtx, c2sptlog.ManagedKeyRotationOptions{Domain: registration.Domain, Client: binding, KeyProvider: key, RegistryClient: api, IdempotencyKey: "rotation", Store: c2sptlog.ManagedKeyRotationStoreFunc(func(_ context.Context, value *c2sptlog.ManagedKeyRotationState) error {
 		return save(rotationPath, value)
 	}), ApplicationSigning: c2sptlog.ApplicationSigningControllerFunc(func(_ context.Context, b bool) error { paused = b; return nil }), Publication: manager})
-	if err != nil || rotation == nil || rotation.Submission.State != dnsid.SubmissionStateIndeterminate || !paused {
+	if !errors.As(err, &apiError) || apiError.Cause == nil || rotation == nil || rotation.Submission.State != dnsid.SubmissionStateIndeterminate || !paused {
 		t.Fatalf("lost-response rotation=%+v paused=%v err=%v", rotation, paused, err)
 	}
 	runCtx2, stop2 := context.WithCancel(ctx)

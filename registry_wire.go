@@ -103,7 +103,7 @@ func (registryV2) submissionError(err error, hash string) (*SubmissionResult, er
 	if errors.As(err, &apiErr) {
 		r.ErrorCode = apiErr.Code
 	}
-	return r, nil
+	return r, err
 }
 
 type v2Record struct {
@@ -293,7 +293,7 @@ func (c *HTTPRegistryClient) submitV2(ctx context.Context, fqdn string, entry []
 	a := registryV2{}
 	d, err := c.GetAgentStatus(ctx, fqdn)
 	var apiErr *RegistryAPIError
-	if errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusNotFound {
+	if errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusNotFound && apiErr.Code == "not_found" {
 		// Only a registration with nothing submitted is deleted, by a cancel.
 		return &SubmissionResult{State: SubmissionStateRejected, EntryHash: hash, ErrorCode: "not_found"}, nil
 	}
@@ -312,7 +312,7 @@ func (c *HTTPRegistryClient) submitV2(ctx context.Context, fqdn string, entry []
 		}
 		// A 422 rejects these bytes only while the name still holds the saved stream.
 		d, err = c.GetAgentStatus(ctx, fqdn)
-		if errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusNotFound {
+		if errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusNotFound && apiErr.Code == "not_found" {
 			return &SubmissionResult{State: SubmissionStateRejected, EntryHash: hash, ErrorCode: "not_found"}, nil
 		}
 		if err != nil {
