@@ -103,6 +103,12 @@ dnsid auth login                                   # one-time org login -> ~/.dn
 dnsid init --env production --domain <your-fqdn>   # agent identity     -> ~/.dnsid/<your-fqdn>/
 ```
 
+For the alternate server, set `DNSID_REGISTRY_API=v2` with its registry URL.
+Keep the default for the original registry. The alternate requires a separate
+issuance step before publication; it has no creation replay, Foundry/Live, or
+OIDC issuer. See [supported operations and recovery](OPERATIONS.md#registry-contracts-and-recovery)
+before creating an identity. Public document and log URLs do not change.
+
 Under `dnsid local run`, `config.IdentityManagerFromEnvironment` reads the identity and key
 location from the exported `DNSID_*` variables; for a hosted identity in `~/.dnsid`, use
 `config.IdentityManagerFromDnsid(ctx, "", ...)`. Either gives you a manager that can both verify
@@ -191,8 +197,8 @@ the current application's authenticated peer chains through `Peer` or `req.TLS`.
 The default coverage requires authority, not method or path. Sign extra components
 with `AdditionalComponentIDs` and require them at the recipient with
 `VerificationOptions.RequiredComponents`. Directories must not use `Content-Encoding`.
-For a custom discovery endpoint, explicitly set `SignatureAgentType: "jwks_uri"`. This targets the WBA protocol and
-directory drafts at revision `00`, not general WBA interoperability.
+The profile targets WBA draft `-01`. For a custom discovery endpoint, set
+`Config.DirectoryURL` to its full HTTPS URL.
 
 Runnable signing version: [`examples/webbotauth`](examples/webbotauth).
 

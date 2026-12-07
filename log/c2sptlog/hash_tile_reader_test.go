@@ -75,7 +75,9 @@ func TestCheckpointReader_ReusesVerifiedScanBeforeExplicitProof(t *testing.T) {
 				if loadErr != nil {
 					t.Fatal(loadErr)
 				}
-				_, err = reader.RebuildHistory(context.Background(), "agent.example")
+				if _, err = reader.RebuildHistory(context.Background(), "agent.example"); err == nil {
+					_, err = reader.VerifyNonRevocation(context.Background(), "agent.example", checkpointTime)
+				}
 			case "non-revocation":
 				_, err = client.VerifyNonRevocation(context.Background(), "agent.example", checkpointTime)
 			}

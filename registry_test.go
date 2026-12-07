@@ -367,7 +367,9 @@ func TestIdentityManagerAwaitRegistryManagedPublicationRejectsVerificationOnlyPr
 		t.Fatalf("NewIdentityManager verifier: %v", err)
 	}
 	reader := &sequenceRegistrationReader{registrations: []*AgentRegistration{{
-		Domain: "agent.example.com", PublicationAuthority: PublicationAuthorityRegistry,
+		ID: "original", RegistryURL: "https://registry.example", RegistryAPI: RegistryAPIV1,
+		PublicationConfig: PublicationConfig{PublishProfile: DefaultPublishProfile, GovernanceID: config.GovernanceID, LogRef: config.LogRef, KeyURL: config.KeyURL, EntityKeyURL: config.EntityKeyURL, StatusURL: config.StatusURL},
+		Domain:            "agent.example.com", PublicationAuthority: PublicationAuthorityRegistry,
 		RegistryStatus: RegistryStatusReady, DNSPublished: true,
 	}}}
 	if _, err := manager.AwaitRegistryManagedPublication(context.Background(), reader, nil); err == nil || !strings.Contains(err.Error(), "unexpected DNSid version") {
@@ -951,6 +953,23 @@ func TestHTTPRegistryClient_RevokeAgent(t *testing.T) {
 	}
 }
 
+func TestHTTPRegistryClient_RevokeAgentPolicyViolation(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req map[string]string
+		json.NewDecoder(r.Body).Decode(&req)
+		if req["reason"] != "policy_violation" {
+			t.Errorf("reason = %q, want policy_violation", req["reason"])
+		}
+		json.NewEncoder(w).Encode(LifecycleResponse{ID: "ag_123", Status: "REVOKED"})
+	}))
+	defer srv.Close()
+
+	client := &HTTPRegistryClient{baseURL: srv.URL, client: srv.Client(), token: "tok", allowInsecure: true}
+	if _, err := client.RevokeAgent(context.Background(), "agent.example.com", &RevokeAgentRequest{AgentID: "ag_123", Reason: RegistryRevocationReasonPolicyViolation}); err != nil {
+		t.Fatalf("RevokeAgent: %v", err)
+	}
+}
+
 func TestHTTPRegistryClient_RetireAgent(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost || r.URL.Path != "/api/v1/agent/agent.example.com/retire" {
@@ -1154,6 +1173,9 @@ func TestHTTPRegistryClient_PrepareAndSubmitKeyRotation(t *testing.T) {
 		body, _ := io.ReadAll(r.Body)
 		switch r.URL.Path {
 		case "/api/v1/agent/agent.example.com/tlog/issuance/prepare":
+			if r.Method != http.MethodGet {
+				t.Errorf("issuance method = %q", r.Method)
+			}
 			if len(body) != 0 {
 				t.Errorf("issuance body = %q", body)
 			}
@@ -1196,7 +1218,7 @@ func TestHTTPRegistryClient_PrepareAndSubmitKeyRotation(t *testing.T) {
 	if string(response.EntryBytes) != string(prepared) {
 		t.Fatalf("prepared response = %#v", response)
 	}
-	result, err := client.SubmitPreparedEvent(context.Background(), "agent.example.com", completed, "rotation-1")
+	result, err := client.SubmitPreparedEvent(context.Background(), "agent.example.com", completed, "rotation-1", nil)
 	if err != nil {
 		t.Fatalf("SubmitPreparedEvent: %v", err)
 	}
@@ -1257,7 +1279,7 @@ func TestHTTPRegistryClient_SubmitPreparedEventRejectsAcceptedHashMismatch(t *te
 	defer srv.Close()
 
 	client := &HTTPRegistryClient{baseURL: srv.URL, client: srv.Client()}
-	if _, err := client.SubmitPreparedEvent(context.Background(), "agent.example.com", entry, "submission-1"); err == nil || !strings.Contains(err.Error(), "exact submitted bytes") {
+	if _, err := client.SubmitPreparedEvent(context.Background(), "agent.example.com", entry, "submission-1", nil); err == nil || !strings.Contains(err.Error(), "exact submitted bytes") {
 		t.Fatalf("SubmitPreparedEvent error = %v, want entry hash mismatch", err)
 	}
 }
@@ -1269,7 +1291,7 @@ func TestHTTPRegistryClient_SubmitPreparedEventRejectsUnknownState(t *testing.T)
 	defer srv.Close()
 
 	client := &HTTPRegistryClient{baseURL: srv.URL, client: srv.Client()}
-	_, err := client.SubmitPreparedEvent(context.Background(), "agent.example.com", []byte(`{"kind":"dnsid.lifecycle"}`), "submission-1")
+	_, err := client.SubmitPreparedEvent(context.Background(), "agent.example.com", []byte(`{"kind":"dnsid.lifecycle"}`), "submission-1", nil)
 	var validationErr *ValidationError
 	if !errors.As(err, &validationErr) {
 		t.Fatalf("SubmitPreparedEvent error = %T %v, want *ValidationError", err, err)

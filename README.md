@@ -127,10 +127,19 @@ Only covered metadata is authenticated. `Content-Type`, `Content-Encoding`, and
 when needed. Response authentication occurs after request data is sent and does
 not replace TLS confidentiality.
 
+## Registry selection
+
+Management calls default to the original `/api/v1` contract. For the alternate
+server, use `dnsid.WithRegistryAPI(dnsid.RegistryAPIV2)` or
+`DNSID_REGISTRY_API=v2`. Public document/log URLs and verification trust are
+independent. Alternate creation replay and lifecycle guarantees differ; see
+[registry contracts and recovery](OPERATIONS.md#registry-contracts-and-recovery).
+
 ## Next steps
 
 - **[QUICKSTART.md](QUICKSTART.md)** — sign as an agent, mint a JWT, and sign an HTTP request.
 - **[Trust policy example](examples/trust-policy/)** — status interval, entity-key pins, and log/bundle trust. [Full guide](https://docs.dnsid.ai/sdk-trust-policy/).
+- **[Multiple log providers](examples/multiple-log-providers/)** — combine two trusted profiles through configuration dependency injection.
 - **[Key rotation example](examples/key-rotation/)** — local keys, testnet publication, and durable restart recovery.
 - **[examples/](examples/)** — runnable programs for domain verification, key rotation, and Web Bot Auth.
 - **[docs.dnsid.ai](https://docs.dnsid.ai)** — protocol docs and account setup.
@@ -152,7 +161,7 @@ transport, cache, and error guidance are in **[OPERATIONS.md](OPERATIONS.md)**.
 
 **Official sources.** Source: `github.com/dnsid-ai/dnsid-go`. Package: `github.com/dnsid-ai/dnsid-go` on the Go module proxy (`pkg.go.dev/github.com/dnsid-ai/dnsid-go`). Releases: GitHub Releases on
 this repository, each with a CycloneDX SBOM attached. Forks, mirrors, and similarly named packages
-are not maintained by us. Report vulnerabilities per [SECURITY.md](SECURITY.md); never in a public issue.
+are not maintained by us. Report vulnerabilities per [SECURITY.md](https://github.com/dnsid-ai/dnsid-go/security/policy); never in a public issue.
 
 **Software is not identity.** This SDK ships no private keys or credentials; its optional embedded
 log trust profiles do not grant an identity. A DNSid identity is proven by control of a DNS zone,
@@ -164,7 +173,7 @@ and your resolver. Optional cloud providers also use provider defaults and crede
 
 - DNS TXT lookup of `_dnsid.<domain>` through your system resolver (no hardcoded resolver)
 - HTTPS GET to the JWKS and status URLs published in that TXT record
-- Opt-in only, never contacted unless you configure them: `https://log.dnsid.ai` / `log.dev.dnsid.ai` / `log.partners.dnsid.ai` (C2SP transparency log via `log/c2sptlog`, bundled public trust roots), cloud KMS endpoints via `key/aws` or `key/gcp`
+- Opt-in only, never contacted unless you configure them: `https://log.dnsid.ai` / `log.dev.dnsid.ai` / `log.partners.dnsid.ai` / `log.stg.dnsid.ai` / `log.knownsystems.ai` / `log.dev.knownsystems.ai` / `log.stg.knownsystems.ai` (C2SP transparency log via `log/c2sptlog`, bundled public trust roots), cloud KMS endpoints via `key/aws` or `key/gcp`
 - `key/gcp` uses the official Google KMS client over gRPC/TLS (default `cloudkms.googleapis.com:443`). Opening fetches the public key; signing sends the raw payload to KMS, not just a digest. Application Default Credentials (ADC) discovery may probe metadata; token acquisition and refresh vary by environment and credential type (for example OAuth token service, STS federation, IAM Credentials impersonation, or configured external credential sources). Some flows use self-signed JWTs without token exchange. Endpoint/auth options and credential configuration can change destinations; this is not a fixed egress allowlist or a claim that every flow calls all these services. See [provider lifecycle](docs/reference/key-gcp.md) and [transport operations](OPERATIONS.md#proxy-and-tls-options).
 - The DNSid SDK itself has no telemetry, usage reporting, update checks, or crash reporting; this does not describe every upstream cloud-client option or feature
 

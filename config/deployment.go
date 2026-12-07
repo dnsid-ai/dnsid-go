@@ -56,7 +56,8 @@ func LoadDeploymentFile(path string) (Loaded, error) {
 			PolicyURL string                 `json:"policyUrl"`
 		} `json:"logTrust"`
 		Registry struct {
-			RegistryURL string `json:"registryUrl"`
+			RegistryURL string            `json:"registryUrl"`
+			API         dnsid.RegistryAPI `json:"api"`
 		} `json:"registry"`
 		Foundry   FoundryConfig `json:"foundry"`
 		KeySource KeySource     `json:"keySource"`
@@ -65,7 +66,10 @@ func LoadDeploymentFile(path string) (Loaded, error) {
 	if err != nil {
 		return Loaded{}, err
 	}
-	l := Loaded{KeySource: file.KeySource, Registry: Registry{RegistryURL: file.Registry.RegistryURL}, Foundry: file.Foundry}
+	l := Loaded{KeySource: file.KeySource, Registry: Registry{RegistryURL: file.Registry.RegistryURL, API: file.Registry.API}, Foundry: file.Foundry}
+	if err := l.Registry.API.Validate(); err != nil {
+		return Loaded{}, err
+	}
 	for _, value := range []*string{&l.KeySource.Provider, &l.KeySource.KeyRef, &l.KeySource.CliDirectory, &l.KeySource.KeyStorePath, &l.KeySource.EntityKeyPath, &l.Foundry.OrganizationID, &l.Foundry.GovernanceID} {
 		if strings.TrimSpace(*value) == "" {
 			*value = ""

@@ -1,5 +1,70 @@
 # Changelog
 
+## [0.50.0] - 2026-12-07
+
+### Features
+
+- feat(registry)!: open server api ([#178](https://github.com/dnsid-ai/dnsid-go/pull/178))
+
+### Bug Fixes
+
+- fix: report missing log reader for delegated governance ([#166](https://github.com/dnsid-ai/dnsid-go/pull/166))
+- fix: reuse fresh preloaded bundle for non-revocation ([#175](https://github.com/dnsid-ai/dnsid-go/pull/175))
+- fix(registry): follow the settled v2 contract ([#180](https://github.com/dnsid-ai/dnsid-go/pull/180))
+
+### Documentation
+
+- docs: add multiple trusted log providers example ([#165](https://github.com/dnsid-ai/dnsid-go/pull/165))
+
+### Testing
+
+- test: cover registry compatibility and legacy recovery ([#179](https://github.com/dnsid-ai/dnsid-go/pull/179))
+
+## [0.49.0] - 2026-11-24
+
+### Features
+
+- feat(registry): add policy_violation revocation reason ([#143](https://github.com/dnsid-ai/dnsid-go/pull/143))
+- feat: add the Known logs to the managed verification catalog ([#142](https://github.com/dnsid-ai/dnsid-go/pull/142))
+- feat!: update Web Bot Auth to draft -01; no draft -00 fallback. Upgrade signers, directory servers, and verifiers together. Append `/.well-known/http-message-signatures-directory` to origin-only `Config.DirectoryURL` values. See [migration guidance](https://github.com/dnsid-ai/dnsid-go/blob/main/COMPATIBILITY.md#web-bot-auth-draft--01) ([#158](https://github.com/dnsid-ai/dnsid-go/pull/158))
+
+### Bug Fixes
+
+- fix: compare record and redirect hosts in canonical form ([#155](https://github.com/dnsid-ai/dnsid-go/pull/155))
+- fix: apply 246-octet limit only to identity FQDNs ([#159](https://github.com/dnsid-ai/dnsid-go/pull/159))
+- fix: accept public IPv4 behind the well-known NAT64 prefix in the SSRF guard ([#156](https://github.com/dnsid-ai/dnsid-go/pull/156))
+- fix: support alternate registry lifecycle responses ([#163](https://github.com/dnsid-ai/dnsid-go/pull/163))
+- fix: correct release compatibility and WBA migration notes ([#164](https://github.com/dnsid-ai/dnsid-go/pull/164))
+
+### Other
+
+- Single-cloud multi-region operational keys (Known Foundry #61) ([#145](https://github.com/dnsid-ai/dnsid-go/pull/145))
+
+## [0.48.0] - 2026-11-11
+
+### Features
+
+- feat: trust new stream-bundle keys and add the staging log to the managed catalog ([#138](https://github.com/dnsid-ai/dnsid-go/pull/138))
+
+## [0.47.0] - 2026-11-10
+
+### Features
+
+- feat!: optional Google Cloud KMS Ed25519 provider; all configuration-selected key providers now require fresh verified publication at startup and DNS/HTTPS/log availability; caller-injected initial setup retains caller-owned binding checks and provider lifetime responsibility ([#130](https://github.com/dnsid-ai/dnsid-go/pull/130))
+- feat: explicit AWS/GCP KMS-first operational key setup (#58) ([#136](https://github.com/dnsid-ai/dnsid-go/pull/136))
+- feat: add Known Foundry named creation ([#132](https://github.com/dnsid-ai/dnsid-go/pull/132))
+- feat: trust dnsid-dev's secret-held stream-bundle key ([#137](https://github.com/dnsid-ai/dnsid-go/pull/137))
+
+### Bug Fixes
+
+- fix: omit blank deployment key-source strings ([#126](https://github.com/dnsid-ai/dnsid-go/pull/126))
+
+### Testing
+
+- ci(security): bump shared workflow to v1.4.1 ([#127](https://github.com/dnsid-ai/dnsid-go/pull/127))
+- ci(security): bump shared workflow to v1.5.0 ([#129](https://github.com/dnsid-ai/dnsid-go/pull/129))
+- test: guard operational local-key startup warnings (#57) ([#131](https://github.com/dnsid-ai/dnsid-go/pull/131))
+
 ## [0.46.1] - 2026-11-04
 
 ### Features

@@ -191,4 +191,4 @@ do not backfill, delete, or retag releases to bypass that check.
 
 ## Reporting security issues
 
-See [SECURITY.md](SECURITY.md) — do not file public issues for vulnerabilities.
+See [SECURITY.md](https://github.com/dnsid-ai/dnsid-go/security/policy) — do not file public issues for vulnerabilities.

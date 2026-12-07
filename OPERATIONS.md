@@ -5,20 +5,136 @@ This guide documents the production behavior of `github.com/dnsid-ai/dnsid-go` a
 ## Compatibility and API versioning
 
 - The SDK publishes new `_dnsid` records with `v=dnsid-draft-01` and verifies both `v=dnsid-draft-01` and the pre-RFC `v=DNSid1` selector. Unknown, dated, or future TXT record selectors fail verification.
-- Registry control-plane calls use `/api/v1/...` paths. Both registry constructors accept HTTPS or HTTP on loopback (the local default); non-loopback HTTP requires `WithInsecureHTTP` through `NewRegistryClientWithOptions` and is intended only for testing.
+- Registry control-plane calls default to `/api/v1/...`. Select `RegistryAPIV2` explicitly for the alternate registry under `/v2`; see [Registry contracts and recovery](#registry-contracts-and-recovery). Both registry constructors accept HTTPS or HTTP on loopback (the local default); non-loopback HTTP requires `WithInsecureHTTP` and is intended only for testing.
 - Go, platform, dependency, DNSSEC, and FIPS support are defined in [COMPATIBILITY.md](COMPATIBILITY.md). Until the module reaches v1.0.0, breaking public API changes increment the minor version.
+
+## Registry contracts and recovery
+
+The Identity Digital API uses `/api/v1` by default. Select the
+[open DNSid Server](https://github.com/dnsid-ai/server) contract `0.3.0`
+with an explicit URL. The pinned contract and compatibility limits are in
+[COMPATIBILITY.md](COMPATIBILITY.md#alternate-registry-management):
+
+```go
+client, err := dnsid.NewRegistryClientWithOptions(registryURL,
+    dnsid.WithRegistryAPI(dnsid.RegistryAPIV2),
+    dnsid.WithAuthToken(token),
+)
+```
+
+`DNSID_REGISTRY_API=v2` selects the same API when loading configuration.
+Unknown selections fail locally. The SDK does not probe routes, fall back,
+or follow redirects. API selection does not change public document URLs,
+log references, verification trust, or OIDC issuers.
+
+| Operation | Identity Digital (`v1`) | Open server (`v2`) |
+|---|---|---|
+| Registration | Existing selectors and optional keyed replay | Required FQDN and public key; optional display name and capabilities URL; HTTP 200 for a pre-issuance replay |
+| Listing | `limit`, `cursor`, `next_cursor` | `limit`, `next`, `next_token`; defaults to registrations that have not ended |
+| Publication configuration | `publication_config` | Exact URLs and tags from `record`; no derived URLs or `ka` |
+| Preparation | Keyed `/tlog/{event}/prepare` | Unkeyed `/prepare/{event}` |
+| Submission | Keyed `/tlog/events` | Unkeyed `/events`; exact-byte deduplication |
+| Revoke, retire, cancel | Existing behavior | Saved `stream_id` query condition protects replacement registrations |
+| Client signature publication, unregister, Live/proofs, onboarding, verification | Existing behavior | `UnsupportedRegistry` before a request |
+| Foundry | Supported | `UnsupportedRegistry` before provisioning, including with an injected client |
+
+V2 rejects GI/root/zone/tier/environment selectors, metadata, and a creation
+idempotency key before sending. It sends no `Managed`; every v2 registration is
+registry-managed.
+It requires a bearer token except on an explicitly configured loopback server.
+It supplies no OIDC issuer.
+
+Save each registration's immutable ID, publication configuration, registry URL,
+and registry API. For v2, the ID is `stream_id`, not the reusable FQDN.
+Pass this saved ID to revoke and retire requests. For v2, also pass it to
+`CancelAgent(ctx, domain, registration.ID)`. v1 cancel sends no ID condition,
+even when an ID is supplied; it cannot protect a replacement registration.
+A v2 cancel deletes a registration whose ISSUANCE was never submitted; a retried
+cancel returning HTTP 404 with `error: not_found` is done. Revoke before submission
+is refused. V2 maps the existing revocation reasons to specification codes;
+`RegistryRevocationReasonSuperseded` is v2-only.
+
+Creation is not automatically retried. `RegistrationError` retains the exact
+request, registry target, and any decoded creation facts. V1 recovery requires
+the original request and idempotency key. V2 requires a caller-supplied FQDN:
+sending the same FQDN, public key JWK (including `kid`), display name, and
+capabilities URL again returns HTTP 200 with the original registration while it
+is PROVISIONING with no chain head or pending entries. Once ISSUANCE is submitted,
+read status instead. A retry after cancellation or name reuse can create a new
+registration; this replay is not permanent idempotency. Compare any known stream
+ID before accepting recovery results. After a lost lifecycle answer, read the
+registration and compare the saved ID before deciding what to do.
+
+`ListAgents` maps v2 `stream_id`, `fqdn`, `fqdn_display`, `state`, and `created_at`
+to the common item fields. `Environment` and `UpdatedAt` remain unset because v2
+does not supply them. Pass `NextCursor` back as `Cursor` without decoding it.
+Each page is a fresh query, not a snapshot.
+
+### Submission recovery
+
+Managed issuance and rotation save exact completed bytes and the registry target
+before POST. A missing saved API means v1; v2 records always save it explicitly.
+Legacy v1 records may inherit a missing URL from the supplied v1 client.
+Resume rejects a different saved URL/API or a v2 record without a URL before
+a request. Injected clients and wrappers must retain `RegistryTarget()` and forward
+the `SubmissionSearch` argument of `SubmitPreparedEvent`.
+
+V2 maps a matching-hash 200 `logged` answer to `accepted`, and a matching-hash
+202 `queued` answer to `submitting`. A missing or different hash, another
+success state, 503, other 5xx, a timeout, a lost response, or 409 `wrong_state`
+or `stream_moved` is indeterminate. A 422 `invalid_entry`, `preparation_mismatch`,
+or `signature_invalid` rejects the saved bytes without another status read:
+when the entry's `lr` parses, the server reports a different stream as
+`stream_moved` before validation. An unparseable `lr` is still a rejection of
+those bytes. A status read that returns 404 with `error` `not_found` rejects
+the saved bytes with `errorCode` `not_found`. Other 404 responses remain unresolved.
+
+Every v2 `SubmitPreparedEvent` call reads registration status first, so resuming
+a queued or unknown outcome is the same call.
+Matching pending bytes remain submitting. A matching chain-head hash is
+accepted at the reported index and final reference. If the saved stream is not
+current or the head/pending sequence has reached the saved entry's sequence, the SDK
+calls the `SubmissionSearch` to look for the exact bytes in verified history of
+the saved stream. Otherwise it sends those same bytes again. It does not prepare a replacement event.
+
+History recovery requires a proof-verifying log client and trusted-checkpoint
+store. SDK issuance and rotation always pass a search callback. Supply its bound
+client in managed issuance options and in `ResumeManagedKeyRotationOptions.Client`.
+A missing recovery client, read failure, or verification failure leaves the
+submission indeterminate with the failure preserved as its cause. Ordinary queued submissions need
+no proof-polling configuration or repeated log scans. A queued entry returns
+`submitting`; resume the operation later to follow it. Bytes not found in verified history leave the operation
+indeterminate and signing paused. Without a search or a matching history entry,
+the SDK does not resubmit those bytes or prepare a new event. An application or
+operator must decide how to recover, such as revocation and reissuance.
+
+`ShouldRetrySameBytes()` is a replay recommendation, not a general resume flag.
+V2 registry errors return false because recovery must reconcile status before
+resending. For an indeterminate error, resume the saved operation through
+`ResumeManagedIssuance` or `ResumeManagedOperationalKeyRotation` even when this
+flag is false. False never permits changing saved bytes or preparing a replacement.
+
+The SDK does not depend on publication/append order. Rotation still verifies
+the new public key and lifecycle evidence, persists activation, and only then
+releases the signing pause. Issuance completion still requires the caller to
+verify public DNS, JWKS, and status.
+
+Live v1 and v2 registry checks run in
+[dnsid-sdk-compliance](https://github.com/dnsid-ai/dnsid-sdk-compliance)
+(`make registry-interop`), shared with the Python and TypeScript SDKs, against
+registry images with real DNS and TLS.
 
 ## HTTP transport, timeouts, redirects, and retries
 
 Core verification (`IdentityManager.VerifyDomain`) performs HTTPS JSON fetches for entity JWKS (`ek=`), operational JWKS (`ku=`), and status (`su=`):
 
-- SDK-managed HTTP clients use a rebinding-resistant transport: the hostname is resolved once, every returned address is checked, and the dial uses a validated concrete IP. By default, loopback and private addresses are rejected; `Config.Transport.PrivateAddressHosts` explicitly permits loopback or private-use addresses for named hosts or suffixes (for example, `.test`). Link-local, multicast, reserved, and mixed public/private resolutions remain rejected; IP-literal URLs are never exempted.
+- SDK-managed HTTP clients use a rebinding-resistant transport: the hostname is resolved once, every returned address is checked, and the dial uses a validated concrete IP. By default, loopback and private addresses are rejected; `Config.Transport.PrivateAddressHosts` explicitly permits loopback or private-use addresses for named hosts or suffixes (for example, `.test`). Link-local, multicast, reserved, and mixed public/private resolutions remain rejected; IP-literal URLs are never exempted. When checking for a public destination, the transport judges IPv4-mapped (`::ffff:a.b.c.d`) and well-known NAT64 (`64:ff9b::a.b.c.d`, RFC 6052) addresses by the IPv4 address they carry, so the SDK can reach public hosts from IPv6-only networks that use DNS64. A NAT64 address never satisfies `PrivateAddressHosts`.
 - The safe transport preserves settings from a supplied `*http.Transport`, including TLS settings and dial/handshake/idle knobs. Wrapped custom `RoundTripper` values cannot be cloned into the safe transport and are replaced with a new safe transport with a warning to stderr.
 - The safe dialer has a 10 second TCP dial timeout. Core, application-profile, and C2SP identity verification share the caller's context deadline; when absent, `dnsid.DefaultVerificationTimeout` supplies a **30 second overall budget**. Child DNS/HTTPS requests, redirects, JWT retries, signature candidates, and recursive migration checks do not restart that budget. Coalesced work has a finite 30 second ceiling, preserves each waiter's cancellation/deadline, and is canceled when all waiters leave. Per-resource HTTP timeouts can shorten, not extend, the invocation budget.
 - Every SDK network operation creates requests with the caller's context. Context cancellation and deadlines abort DNS lookup, connect, TLS handshake, response read, registry polling, C2SP log scans, and OIDC HTTP calls where those paths use SDK request helpers.
 - `c2sptlog.NewVerificationRegistry` rejects arbitrary `RoundTripper` implementations and accepts a custom `BoundedResourceFetcher` only when it explicitly declares all required public-read guarantees. Private, loopback, proxying, or otherwise caller-owned transports remain available through lower-level `ParsePolicy`, `NewScanSource`, and `Register` composition.
 - Redirects are denied by default. JWKS fetches may follow HTTPS redirects that stay on the allowed host. Status fetches may follow HTTPS redirects, still using the safe dialer. Redirect targets with non-HTTPS schemes or userinfo are rejected.
-- Verification does not automatically retry failed DNS, JWKS, status, or log reads. Callers choose retry policy from the returned error type and `Transient()` flag. Registry prepared-event APIs expose `RegistryAPIError.RetrySameEntry()` and require retrying the exact same bytes and idempotency key for indeterminate submission states.
+- Verification does not automatically retry failed DNS, JWKS, status, or log reads. Callers choose retry policy from the returned error type and `Transient()` flag. Registry prepared-event APIs expose `RegistryAPIError.RetrySameEntry()`. V1 retries indeterminate submissions with the exact same bytes and idempotency key. V2 reads registration status first and sends those bytes only when the server has not taken them; advanced or replaced streams require verified history recovery.
 - JSON response sizes are bounded: JWKS and registry responses are limited to 1 MiB, status responses to 64 KiB, and C2SP scan resources to their configured scan limits.
 
 Example verification client with a hard request budget (set `DNSID_LOG_TRUST_PROFILE_FILE` to an independently trusted profile first):
@@ -95,6 +211,204 @@ The OIDC profile includes the token-exchange helper needed by demo and productio
 - Errors before update publication restore the previous in-memory state. `errors.Is(err, dnsid.ErrKeyStoreDurability)` instead means the new file is already visible but directory sync failed: mutations remain applied in memory. `GenerateKey` returns the new pending kid **and an error** in this case; do not publish or advance a rotation workflow on that error. Initial creation leaves the file in place and returns no provider.
 - After a durability error, stop the workflow and resolve the storage problem. Inspect the current keys (reload first if creation failed or the process restarted), then call `Activate` with the **currently active kid** to re-persist the entire store without changing key states. Require success before resuming. Merely loading the file is not a durability retry; blindly repeating `GenerateKey` creates a different pending key, and repeating a completed `Purge` reports an unknown key. Reconcile any pending rotation state before proceeding.
 - Keep access-controlled, encrypted backups of local private keys and test recovery. The platform database cannot reconstruct locally generated private keys. Sync is not a backup and does not protect against storage loss, deletion, or competing writers.
+
+## Single-cloud operational keys across regions
+
+Install/link the optional `key/aws` or `key/gcp` module and register its factory
+by importing `github.com/dnsid-ai/dnsid-go/key/aws` or
+`github.com/dnsid-ai/dnsid-go/key/gcp` (a blank import suffices for configuration).
+The fragments below select operational keys, not accountable-entity keys. They
+supplement existing identity configuration, not identity provisioning.
+
+### AWS Ed25519 multi-Region keys
+
+[AWS documents asymmetric multi-Region keys](https://docs.aws.amazon.com/kms/latest/developerguide/multi-region-keys-overview.html)
+and [Ed25519 signing](https://docs.aws.amazon.com/kms/latest/developerguide/asymmetric-key-specs.html).
+This is a vendor-documented setup pattern, not live-service verification or a
+promise that every account/region supports the combination. Check current service
+availability, CLI support and organization policies before provisioning; stop on
+an unsupported combination rather than substituting another algorithm.
+
+Provision outside application startup, using a separately authorized operator.
+For example, in one account and AWS partition (shell variables below are operator
+inputs/output, not SDK environment settings):
+
+```sh
+set -eu
+primary_region=us-east-1
+replica_region=us-west-2
+primary_arn=$(aws kms create-key --region "$primary_region" \
+  --multi-region --key-spec ECC_NIST_EDWARDS25519 --key-usage SIGN_VERIFY \
+  --query KeyMetadata.Arn --output text)
+replica_arn=$(aws kms replicate-key --region "$primary_region" \
+  --key-id "$primary_arn" --replica-region "$replica_region" \
+  --query ReplicaKeyMetadata.Arn --output text)
+aws kms describe-key --region "$primary_region" --key-id "$primary_arn"
+aws kms describe-key --region "$replica_region" --key-id "$replica_arn"
+```
+
+Save the exact returned ARNs. Confirm `MultiRegionConfiguration` links the two
+keys, `KeySpec` is `ECC_NIST_EDWARDS25519`, `KeyUsage` is `SIGN_VERIFY`, and both
+keys are enabled before use. Set a finite readiness deadline and RPC timeouts;
+if a key is still creating, recheck within that budget, not in an endless loop.
+Do not blindly repeat creation after a lost response. Runtime principals need
+`kms:GetPublicKey` and `kms:Sign` on each regional key; replication/provisioning
+permissions belong to the operator, not ordinary startup.
+
+For standalone cryptographic use, open two independent providers with
+**different immutable regional key ARNs and matching regions**, explicitly
+selecting `EdDSA`. The JSON below shows each regional key source, not a complete
+shared-identity deployment. Replace the illustrative account/key IDs with the
+returned ARNs:
+
+```json
+{"keySource":{"provider":"aws-kms","keyRef":"arn:aws:kms:us-east-1:123456789012:key/mrk-0123456789abcdef0123456789abcdef","settings":{"region":"us-east-1","algorithm":"EdDSA"}}}
+```
+
+```json
+{"keySource":{"provider":"aws-kms","keyRef":"arn:aws:kms:us-west-2:123456789012:key/mrk-0123456789abcdef0123456789abcdef","settings":{"region":"us-west-2","algorithm":"EdDSA"}}}
+```
+
+Use ambient AWS credentials. Do not send the primary ARN to the replica region
+and rely on redirection. Related MRKs share key material and a key ID, not one
+global ARN: policies, grants, aliases and enabled state are regional. An `mrk-`
+prefix alone proves neither relationship nor public-key equality.
+
+Opening configuration never generates or replicates keys and has no automatic
+regional failover or local-signer fallback. Explicit provider creation/rotation
+is not automatic MRK replication or fleet coordination. Preserve existing
+publication/signing-key binding checks; changing configuration does not authorize
+replacing an established signer.
+
+`EdDSA` uses `ED25519_SHA_512` with **RAW data, at most 4096 bytes**. Oversized
+payloads fail. Do not hash them and substitute Ed25519ph/DIGEST: that is not the
+same signature scheme. See [AWS Sign limits](https://docs.aws.amazon.com/kms/latest/APIReference/API_Sign.html).
+
+Go and TypeScript AWS providers retain canonical native KMS identifiers as
+JWK `kid` values. The two regional ARNs above therefore produce **different
+kids even when their public key material and RFC 7638 thumbprints are identical**.
+Python AWS instead uses public-key thumbprint kids while retaining native
+references separately; do not assume the same identity-binding behavior across SDKs.
+
+**Identity-bound configuration limitation:** `config.Construct` checks the
+configuration-selected signing key against the verified publication by **kid,
+algorithm and thumbprint**, not public material alone. A publication made with
+region A's ARN cannot be reused by configuration selecting region B's ARN:
+construction rejects the different kid. Each identity-bound setup needs a
+verified publication matching its selected regional kid; these fragments do not
+provide two regional signers for one unchanged published identity. Any change to
+an established signer must follow authorized publication/key-rotation procedures,
+not just a regional configuration switch.
+
+Standalone provider opens and raw signature cross-verification remain supported
+for the two regional references, independently of identity-manager construction.
+They demonstrate cryptographic key equality, not shared published-identity
+compatibility or automatic failover. Injecting a provider is not a documented
+workaround: the owning workflow still has identity-binding responsibilities, and
+signature `kid` values must match the published identity's expectations. This
+setup does not normalize regional kids or solve that shared-identity limitation.
+
+For cryptographic equality, require public JWK `kty=OKP`, `crv=Ed25519`,
+`alg=EdDSA`, equal `x`, and no private `d`. Independently compute RFC 7638 SHA-256
+thumbprints over canonical JSON containing only `crv`, `kty`, `x`; compare those,
+not entire serialized JWKs or native references. Sign the same bounded raw payload through
+each client and independently verify both signatures with the common public key
+(and the other client's public key). Reopen the exact saved references and repeat;
+signature-byte equality is not the acceptance criterion. Unrelated keys cannot
+satisfy this check; the SDK does not discover cross-region misconfiguration.
+
+Plan cleanup before allocation. For owned disposable fixtures,
+[schedule replica deletion before deleting the primary](https://docs.aws.amazon.com/kms/latest/developerguide/deleting-keys.html#deleting-mrks)
+and verify each key's disposition. Scheduled deletion is delayed, not completed
+removal; retain an owner/follow-up for outstanding resources. Never delete shared
+keys as test cleanup.
+
+### Google software Ed25519 in a multi-region or global location
+
+[Google documents SOFTWARE keys in Cloud KMS locations](https://cloud.google.com/kms/docs/locations)
+and [software EC_SIGN_ED25519](https://cloud.google.com/kms/docs/algorithms).
+This is a vendor-documented setup pattern, not live-service verification or a
+universal availability promise. Check current location/algorithm support, CLI
+support, permissions and organization policies before provisioning. These providers
+target **SOFTWARE** Ed25519, not HSM or EXTERNAL custody.
+
+Prefer an approved existing version. If provisioning is authorized, an external
+operator can create a ring/key as follows. These shell variables are CLI inputs,
+not new SDK environment settings:
+
+```sh
+set -eu
+project=my-project
+location=us                 # Or global, as a separate approved location choice.
+ring=agents
+key=agent
+
+gcloud kms keyrings create "$ring" --project="$project" --location="$location"
+gcloud kms keys create "$key" --project="$project" --location="$location" \
+  --keyring="$ring" --purpose=asymmetric-signing \
+  --default-algorithm=ec-sign-ed25519 --protection-level=software
+gcloud kms keys versions list --project="$project" --location="$location" \
+  --keyring="$ring" --key="$key"
+```
+
+Select the actual enabled numeric version from the returned inventory; do not
+assume version `1` or use a mutable selector. Confirm its algorithm/protection
+and public key before deployment. Set finite RPC/readiness budgets, stop on
+failure, and reconcile any created resources rather than blindly creating again.
+Runtime clients need `cloudkms.cryptoKeyVersions.viewPublicKey` and
+`cloudkms.cryptoKeyVersions.useToSign`; creation/IAM administration stays with the
+separately authorized operator. Credentials use ambient Application Default
+Credentials, never deployment secrets.
+
+Both independently configured clients use **the identical full version name**
+within the selected location. For example, replace this illustrative version with
+the actual resource in a deployment JSON fragment:
+
+```json
+{"keySource":{"provider":"google-kms","keyRef":"projects/my-project/locations/us/keyRings/agents/cryptoKeys/agent/cryptoKeyVersions/7","settings":{"algorithm":"EdDSA"}}}
+```
+
+For a separate `global` deployment, use the actual resource containing
+`locations/global` in both clients, for example:
+
+```json
+{"keySource":{"provider":"google-kms","keyRef":"projects/my-project/locations/global/keyRings/agents/cryptoKeys/agent/cryptoKeyVersions/7","settings":{"algorithm":"EdDSA"}}}
+```
+
+Do not rewrite an existing `us` resource to
+`global`, or to a constituent regional name: those designate different resources,
+not replicas of the original version. A global service endpoint does not make a
+regional key global. Go also accepts optional `project` and
+`location` settings only when they match the reference; neither is needed here.
+
+A multi-region (including the special `global` location) is **one location
+resource/version**, not independently named regional replicas. Google manages
+material across datacenters in that location; callers cannot select a subset.
+Location is immutable. `global` is not a geographic residency guarantee, and
+metadata operations requiring consensus can have higher latency. Choose topology
+and residency before creation; do not promise region-pinned custody or automatic
+SDK failover from this pattern.
+
+Opening uses the existing version only: no automatic generation, replication,
+import, discovery or local-signer fallback. Explicit generation creates another
+version, not a regional replica, and does not authorize changing the established
+signer or publication. Preserve existing identity binding and application-owned
+rotation/recovery orchestration.
+
+Google public JWK `kid` values are RFC 7638 thumbprints, not cloud resource names.
+To verify same-key use, independently compare canonical public `crv`, `kty`, `x`
+thumbprints and require `OKP` / `Ed25519` / `EdDSA`, equal `x` and no private `d`.
+Sign the same raw payload independently, locally verify both signatures with the
+common/other client's public key, and reopen the exact version to repeat. Do not
+compare different `us` and `global` keys as if they were replicas. Signing sends
+raw data, not a digest, and retains the provider's version/integrity checks.
+
+Plan [version destruction](https://cloud.google.com/kms/docs/destroy-restore)
+with the resource owner: scheduling destruction is not immediate deletion.
+Key rings and CryptoKey containers cannot simply be deleted after the test;
+account for retained containers or an approved project lifecycle. Local provider
+supersession does not destroy cloud material. Prefer pre-existing approved
+fixtures when retained containers are unacceptable.
 
 ## Key rotation, JWT overlap, and revocation
 
@@ -176,7 +490,7 @@ Applications should log errors at their own boundaries. For verification failure
 | JWT expired/not yet valid/too long/wrong claims | `token_expired`, `token_not_yet_valid`, `lifetime_too_long`, `audience_mismatch`, `issuer_mismatch`, or `invalid_claims` | Usually permanent for that token. |
 | Revoked, retired, pending, or otherwise inactive identity | `*VerificationError`, `status_not_active`, permanent for current status | Do not authorize the identity; retry only after an expected lifecycle transition. |
 | Key age exceeded | `*VerificationError`, `key_age_exceeded`, permanent until rotation is published | Rotate the operational key and publish lifecycle evidence. |
-| Registry HTTP/API failure | `*RegistryAPIError` | Use `RetrySameEntry`, `SubmissionState`, and `Transient` for prepared-event recovery. |
+| Registry HTTP/API failure | `*RegistryAPIError` | Use `RetrySameEntry`, `SubmissionState`, and `Transient` for prepared-event recovery. A v2 lifecycle 409 `stream_moved` sets `RegistrationReplaced` without a status read; the flag means the saved stream is not current, not that re-registration occurred. Call `GetRegistration` if you need the current registration. A submission `stream_moved` still needs saved-stream recovery. |
 
 ## Proxy and TLS options
 
