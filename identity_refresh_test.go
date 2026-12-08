@@ -150,7 +150,7 @@ func TestRefreshDomain_NonActiveStatusInvalidatesEvidence(t *testing.T) {
 			f.https.mu.Unlock()
 			vd, err := f.manager.RefreshDomain(context.Background(), domain, VerifyDomainOpts{})
 			var verificationErr *VerificationError
-			if vd != nil || !errors.As(err, &verificationErr) || mode != "key-failure" && verificationErr.AgentState() != AgentStateRevoked {
+			if vd != nil || !errors.As(err, &verificationErr) || verificationErr.AgentState() != AgentStateRevoked {
 				t.Fatalf("refresh did not reject revoked identity: %v", err)
 			}
 			if f.manager.cachedDomain(domain) != nil {

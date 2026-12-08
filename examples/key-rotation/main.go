@@ -57,7 +57,7 @@ func run() error {
 		}
 		rotation, err = c2sptlog.RotateManagedOperationalKey(ctx, c2sptlog.ManagedKeyRotationOptions{
 			Domain: demo.manager.Domain(), Client: client, KeyProvider: demo.provider,
-			RegistryClient: demo.registry, IdempotencyKey: hex.EncodeToString(nonce[:]),
+			RegistryClient: demo.registry, OperationID: hex.EncodeToString(nonce[:]), IdempotencyKey: hex.EncodeToString(nonce[:]),
 			Store: demo, ApplicationSigning: demo, Publication: demo.manager,
 		})
 		if err != nil {

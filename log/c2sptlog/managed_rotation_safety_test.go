@@ -19,8 +19,8 @@ func TestManagedRotationRejectsStalePublicationBeforeActivation(t *testing.T) {
 	paused := false
 	rotation, err := RotateManagedOperationalKey(ctx, ManagedKeyRotationOptions{
 		Domain: "agent.example.com", Client: client, KeyProvider: provider,
-		RegistryClient:     &managedRotationRegistry{client: client, state: dnsid.SubmissionStateAccepted},
-		IdempotencyKey:     "stale-publication",
+		RegistryClient: &managedRotationRegistry{client: client, state: dnsid.SubmissionStateAccepted},
+		OperationID:    "stale-publication", IdempotencyKey: "stale-publication",
 		Store:              ManagedKeyRotationStoreFunc(func(context.Context, *ManagedKeyRotationState) error { return nil }),
 		ApplicationSigning: ApplicationSigningControllerFunc(func(_ context.Context, value bool) error { paused = value; return nil }),
 		Publication:        publicationFunc(func(context.Context) (*dnsid.VerifiedDomain, error) { return stale, nil }),
@@ -42,7 +42,7 @@ func TestManagedRotationRecoveryRejectsUnrelatedProvider(t *testing.T) {
 	store := ManagedKeyRotationStoreFunc(func(context.Context, *ManagedKeyRotationState) error { return nil })
 	rotation, err := RotateManagedOperationalKey(ctx, ManagedKeyRotationOptions{
 		Domain: "agent.example.com", Client: client, KeyProvider: provider,
-		RegistryClient: registry, IdempotencyKey: "recovery-binding", Store: store,
+		RegistryClient: registry, OperationID: "recovery-binding", IdempotencyKey: "recovery-binding", Store: store,
 		Publication: verify,
 		ApplicationSigning: ApplicationSigningControllerFunc(func(_ context.Context, paused bool) error {
 			if !paused {
@@ -77,7 +77,7 @@ func TestManagedRotationRequiresPublicationVerifierBeforeGeneration(t *testing.T
 	registry := &managedRotationRegistry{client: client, state: dnsid.SubmissionStateAccepted}
 	_, err := RotateManagedOperationalKey(context.Background(), ManagedKeyRotationOptions{
 		Domain: "agent.example.com", Client: client, KeyProvider: provider,
-		RegistryClient: registry, IdempotencyKey: "missing-verifier",
+		RegistryClient: registry, OperationID: "missing-verifier", IdempotencyKey: "missing-verifier",
 		Store:              ManagedKeyRotationStoreFunc(func(context.Context, *ManagedKeyRotationState) error { return nil }),
 		ApplicationSigning: ApplicationSigningControllerFunc(func(context.Context, bool) error { return nil }),
 	})
@@ -128,7 +128,7 @@ func TestManagedRotationRecoveryBetweenActivationAndSupersession(t *testing.T) {
 			signing := ApplicationSigningControllerFunc(func(_ context.Context, value bool) error { paused = value; return nil })
 			_, err := RotateManagedOperationalKey(ctx, ManagedKeyRotationOptions{
 				Domain: "agent.example.com", Client: client, KeyProvider: provider,
-				RegistryClient: registry, IdempotencyKey: "partial-activation",
+				RegistryClient: registry, OperationID: "partial-activation", IdempotencyKey: "partial-activation",
 				Store: store, ApplicationSigning: signing, Publication: verify,
 			})
 			var activationErr *ManagedKeyRotationActivationError
@@ -179,7 +179,7 @@ func TestManagedRotationRecoveryPersistsBeforeSubmissionOrActivation(t *testing.
 			signing := ApplicationSigningControllerFunc(func(context.Context, bool) error { return nil })
 			rotation, err := RotateManagedOperationalKey(ctx, ManagedKeyRotationOptions{
 				Domain: "agent.example.com", Client: client, KeyProvider: provider,
-				RegistryClient: registry, IdempotencyKey: "persistence-retry",
+				RegistryClient: registry, OperationID: "persistence-retry", IdempotencyKey: "persistence-retry",
 				Store: store, ApplicationSigning: signing, Publication: verify,
 			})
 			var submissionErr *ManagedKeyRotationSubmissionError
@@ -218,7 +218,7 @@ func TestManagedRotationResumeAfterActivationNeedsNoNetwork(t *testing.T) {
 			registry := &managedRotationRegistry{client: client, state: dnsid.SubmissionStateAccepted}
 			completed, err := RotateManagedOperationalKey(ctx, ManagedKeyRotationOptions{
 				Domain: "agent.example.com", Client: client, KeyProvider: provider,
-				RegistryClient: registry, IdempotencyKey: "after-activation", Publication: verify,
+				RegistryClient: registry, OperationID: "after-activation", IdempotencyKey: "after-activation", Publication: verify,
 				Store:              ManagedKeyRotationStoreFunc(func(context.Context, *ManagedKeyRotationState) error { return nil }),
 				ApplicationSigning: ApplicationSigningControllerFunc(func(context.Context, bool) error { return nil }),
 			})

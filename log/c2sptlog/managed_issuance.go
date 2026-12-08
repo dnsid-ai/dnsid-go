@@ -14,9 +14,11 @@ import (
 )
 
 // ManagedIssuanceState is the durable recovery record for one registry-managed
-// ISSUANCE. Once EntryBytes is set it is immutable. Recovery retains those
-// bytes and IdempotencyKey; only v1 sends the key as transport metadata.
+// ISSUANCE. OperationID is required on both registry APIs and remains unchanged
+// through recovery. Once EntryBytes is set it is immutable. IdempotencyKey is
+// separate transport metadata required only on v1; v2 recovery may omit it.
 type ManagedIssuanceState struct {
+	OperationID           string                  `json:"operation_id"`
 	RegistryTarget        dnsid.RegistryConfig    `json:"registry_target"`
 	Domain                string                  `json:"domain"`
 	GovernanceID          string                  `json:"governance_id"`
@@ -26,7 +28,7 @@ type ManagedIssuanceState struct {
 	OperationalThumbprint string                  `json:"operational_thumbprint"`
 	EntryBytes            []byte                  `json:"entry_bytes,omitempty"`
 	EntryHash             string                  `json:"entry_hash,omitempty"`
-	IdempotencyKey        string                  `json:"idempotency_key"`
+	IdempotencyKey        string                  `json:"idempotency_key,omitempty"`
 	Submission            *dnsid.SubmissionResult `json:"submission,omitempty"`
 	LastErrorCode         string                  `json:"last_error_code,omitempty"`
 	TerminalFailure       bool                    `json:"terminal_failure"`
@@ -63,12 +65,15 @@ func (f ManagedIssuanceActivationControllerFunc) SetManagedIssuanceActivationBlo
 
 // ManagedIssuanceOptions configures a new registry-managed split ISSUANCE.
 type ManagedIssuanceOptions struct {
-	Domain            string
-	GovernanceID      string
-	Client            *Client
-	EntityPublicKey   jwk.Key
-	KeyProvider       dnsid.KeyProvider
-	RegistryClient    dnsid.RegistryPreparedEventClient
+	// OperationID is the stable local identifier retained through recovery on both APIs.
+	OperationID     string
+	Domain          string
+	GovernanceID    string
+	Client          *Client
+	EntityPublicKey jwk.Key
+	KeyProvider     dnsid.KeyProvider
+	RegistryClient  dnsid.RegistryPreparedEventClient
+	// IdempotencyKey is required on v1; omitted or ignored on v2.
 	IdempotencyKey    string
 	Store             ManagedIssuanceStore
 	ActivationControl ManagedIssuanceActivationController
@@ -76,7 +81,7 @@ type ManagedIssuanceOptions struct {
 
 // ResumeManagedIssuanceOptions identifies the authoritative persisted
 // operation by Domain. Resume never trusts caller-supplied recovery state,
-// prepares a different event, or changes the idempotency key.
+// prepares a different event, or changes OperationID or the v1 transport key.
 type ResumeManagedIssuanceOptions struct {
 	Domain            string
 	Client            *Client
@@ -154,7 +159,7 @@ func BeginManagedIssuance(ctx context.Context, opts ManagedIssuanceOptions) (*Ma
 	if err != nil {
 		return nil, dnsid.NewArgumentError("dnsid: managed issuance governance ID is invalid", err)
 	}
-	if err := validateManagedIdempotencyKey(opts.IdempotencyKey); err != nil {
+	if err := validateManagedOperation(opts.OperationID, opts.IdempotencyKey, opts.RegistryClient.RegistryTarget().API); err != nil {
 		return nil, err
 	}
 	entityThumb, err := thumbprint(opts.EntityPublicKey)
@@ -169,6 +174,7 @@ func BeginManagedIssuance(ctx context.Context, opts ManagedIssuanceOptions) (*Ma
 		return nil, dnsid.NewValidationError("dnsid: managed issuance requires distinct entity and operational keys", nil)
 	}
 	issuance := &ManagedIssuanceState{
+		OperationID:    opts.OperationID,
 		RegistryTarget: opts.RegistryClient.RegistryTarget(),
 		Domain:         domain, GovernanceID: governanceID, LogReference: opts.Client.ref.String(),
 		EntityThumbprint: entityThumb, OperationalKid: operationalKid, OperationalThumbprint: operationalThumb,
@@ -187,8 +193,9 @@ func BeginManagedIssuance(ctx context.Context, opts ManagedIssuanceOptions) (*Ma
 	return prepareAndSubmitManagedIssuance(ctx, opts.Client, opts.EntityPublicKey, opts.KeyProvider, opts.RegistryClient, issuance, opts.Store)
 }
 
-// ResumeManagedIssuance resumes preparation with the same idempotency key when
-// no completed bytes exist. Otherwise it resubmits the exact persisted bytes,
+// ResumeManagedIssuance preserves OperationID and resumes preparation with the
+// same v1 transport key when no completed bytes exist. V2 needs no transport key.
+// Otherwise it resubmits the exact persisted bytes,
 // or reads the registration and, if needed, the saved stream history.
 func ResumeManagedIssuance(ctx context.Context, opts ResumeManagedIssuanceOptions) (*ManagedIssuanceState, error) {
 	if err := validateManagedIssuanceDependencies(opts.Client, opts.EntityPublicKey, opts.KeyProvider, opts.RegistryClient, opts.Store, opts.ActivationControl); err != nil {
@@ -411,11 +418,11 @@ func validatePersistedManagedIssuance(ctx context.Context, client *Client, issua
 			return err
 		}
 	}
-	if issuance == nil || issuance.Domain == "" || issuance.GovernanceID == "" || issuance.LogReference == "" || issuance.IdempotencyKey == "" || issuance.EntityThumbprint == "" || issuance.OperationalKid == "" || issuance.OperationalThumbprint == "" {
+	if issuance == nil || issuance.Domain == "" || issuance.GovernanceID == "" || issuance.LogReference == "" || issuance.OperationID == "" || issuance.EntityThumbprint == "" || issuance.OperationalKid == "" || issuance.OperationalThumbprint == "" {
 		return fmt.Errorf("complete persisted managed issuance state is required")
 	}
-	if validateManagedIdempotencyKey(issuance.IdempotencyKey) != nil {
-		return fmt.Errorf("invalid persisted idempotency key")
+	if err := validateManagedOperation(issuance.OperationID, issuance.IdempotencyKey, issuance.RegistryTarget.API); err != nil {
+		return err
 	}
 	domain, err := dnsid.NormalizeFQDN(issuance.Domain)
 	if err != nil || domain != issuance.Domain {
@@ -509,6 +516,9 @@ func validateManagedIssuanceSubmission(issuance *ManagedIssuanceState, result *d
 
 func validateManagedIssuanceCompletionState(issuance *ManagedIssuanceState) error {
 	if err := issuance.RegistryTarget.Validate(); err != nil {
+		return err
+	}
+	if err := validateManagedOperation(issuance.OperationID, issuance.IdempotencyKey, issuance.RegistryTarget.API); err != nil {
 		return err
 	}
 	if len(issuance.EntryBytes) == 0 || issuance.EntryHash == "" {

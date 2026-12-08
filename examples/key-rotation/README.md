@@ -43,8 +43,9 @@ the rotation and recovery calls stay in the main file.
 1. The current local key signs a JWS that verifies against the published identity.
 2. The SDK generates a pending successor and signs one KEY_ROTATION with the old
    key's authorization and the new key's proof of possession.
-3. Before submission, the complete signed bytes and idempotency key are saved
-   durably, then application signing is paused.
+3. Before submission, the stable operation ID and complete signed bytes are saved
+   durably, together with the transport idempotency key on v1. Application signing
+   is then paused. V2 requires the operation ID but no transport key.
 4. The registry converges publication and log inclusion in its server-defined
    order. The alternate journals first and publishes the new key when its logged
    rotation is finished. A publication-first coordinator can expose a temporary
@@ -84,8 +85,8 @@ State is under `$DNSID_CONFIG_DIR/rotation-go/`:
 
 - `keys.json`: the durable active/pending key store, seeded once from the CLI's
   private JWK, never regenerated during recovery;
-- `rotation.json`: registry URL/contract, exact signed bytes, hash, idempotency
-  key, provider binding, acceptance, and activation/pause state;
+- `rotation.json`: operation ID, registry URL/contract, exact signed bytes, hash,
+  v1 transport idempotency key, provider binding, acceptance, and activation/pause state;
 - `old-message.json`: the pre-rotation signature used for the rejection check.
 
 Files are written with owner-only permissions and atomic replacement plus file

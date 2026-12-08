@@ -139,7 +139,7 @@ func TestManagedIssuanceAcceptedRemainsBlockedUntilCompletion(t *testing.T) {
 	activation := ManagedIssuanceActivationControllerFunc(func(_ context.Context, value bool) error { blocked = value; return nil })
 	issuance, err := BeginManagedIssuance(context.Background(), ManagedIssuanceOptions{
 		Domain: "agent.example.com", GovernanceID: "example.com", Client: client, EntityPublicKey: entity.JWK(),
-		KeyProvider: operational, RegistryClient: registry, IdempotencyKey: "issuance-1", Store: store, ActivationControl: activation,
+		KeyProvider: operational, RegistryClient: registry, OperationID: "issuance-1", IdempotencyKey: "issuance-1", Store: store, ActivationControl: activation,
 	})
 	if err != nil {
 		t.Fatalf("BeginManagedIssuance: %v", err)
@@ -191,7 +191,7 @@ func TestManagedIssuanceRejectsInvalidSignedLogReference(t *testing.T) {
 			}
 			_, err := BeginManagedIssuance(context.Background(), ManagedIssuanceOptions{
 				Domain: "agent.example.com", GovernanceID: "example.com", Client: client, EntityPublicKey: entity.JWK(),
-				KeyProvider: operational, RegistryClient: registry, IdempotencyKey: "issuance-1", Store: &memoryManagedIssuanceStore{},
+				KeyProvider: operational, RegistryClient: registry, OperationID: "issuance-1", IdempotencyKey: "issuance-1", Store: &memoryManagedIssuanceStore{},
 				ActivationControl: ManagedIssuanceActivationControllerFunc(func(context.Context, bool) error { return nil }),
 			})
 			if err == nil || len(registry.submissions) != 0 {
@@ -211,7 +211,7 @@ func TestManagedIssuanceIndeterminateResumeReusesExactBytes(t *testing.T) {
 	activation := ManagedIssuanceActivationControllerFunc(func(context.Context, bool) error { return nil })
 	issuance, err := BeginManagedIssuance(context.Background(), ManagedIssuanceOptions{
 		Domain: "agent.example.com", GovernanceID: "example.com", Client: client, EntityPublicKey: entity.JWK(),
-		KeyProvider: operational, RegistryClient: registry, IdempotencyKey: "issuance-1", Store: store, ActivationControl: activation,
+		KeyProvider: operational, RegistryClient: registry, OperationID: "issuance-1", IdempotencyKey: "issuance-1", Store: store, ActivationControl: activation,
 	})
 	var submissionErr *ManagedIssuanceOperationError
 	if !errors.As(err, &submissionErr) || submissionErr.State != dnsid.SubmissionStateIndeterminate || !submissionErr.Transient() || !submissionErr.RetrySameBytes {
@@ -243,7 +243,7 @@ func TestManagedIssuanceAcceptedResumeDoesNotRequireRetiredOperationalKey(t *tes
 	activation := ManagedIssuanceActivationControllerFunc(func(_ context.Context, value bool) error { blocked = value; return nil })
 	issuance, err := BeginManagedIssuance(context.Background(), ManagedIssuanceOptions{
 		Domain: "agent.example.com", GovernanceID: "example.com", Client: client, EntityPublicKey: entity.JWK(),
-		KeyProvider: operational, RegistryClient: registry, IdempotencyKey: "issuance-1", Store: store, ActivationControl: activation,
+		KeyProvider: operational, RegistryClient: registry, OperationID: "issuance-1", IdempotencyKey: "issuance-1", Store: store, ActivationControl: activation,
 	})
 	if err != nil || issuance.Submission == nil || issuance.Submission.State != dnsid.SubmissionStateAccepted || !blocked {
 		t.Fatalf("BeginManagedIssuance = %#v, %v blocked=%v", issuance, err, blocked)
@@ -268,7 +268,7 @@ func TestManagedIssuanceExistingStateBlocksFreshPreparation(t *testing.T) {
 	registry := &managedIssuanceRegistry{client: client, entity: entity, operational: operational.JWK(), governanceID: "example.com"}
 	_, err := BeginManagedIssuance(context.Background(), ManagedIssuanceOptions{
 		Domain: "agent.example.com", GovernanceID: "example.com", Client: client, EntityPublicKey: entity.JWK(),
-		KeyProvider: operational, RegistryClient: registry, IdempotencyKey: "issuance-2", Store: store,
+		KeyProvider: operational, RegistryClient: registry, OperationID: "issuance-2", IdempotencyKey: "issuance-2", Store: store,
 		ActivationControl: ManagedIssuanceActivationControllerFunc(func(context.Context, bool) error { return nil }),
 	})
 	var inProgress *ManagedIssuanceInProgressError
@@ -287,7 +287,7 @@ func TestManagedIssuanceTerminalPreparationFailureIsDurable(t *testing.T) {
 	activation := ManagedIssuanceActivationControllerFunc(func(context.Context, bool) error { return nil })
 	issuance, err := BeginManagedIssuance(context.Background(), ManagedIssuanceOptions{
 		Domain: "agent.example.com", GovernanceID: "example.com", Client: client, EntityPublicKey: entity.JWK(),
-		KeyProvider: operational, RegistryClient: registry, IdempotencyKey: "issuance-1", Store: store, ActivationControl: activation,
+		KeyProvider: operational, RegistryClient: registry, OperationID: "issuance-1", IdempotencyKey: "issuance-1", Store: store, ActivationControl: activation,
 	})
 	var operationErr *ManagedIssuanceOperationError
 	if !errors.As(err, &operationErr) || operationErr.Transient() || !issuance.TerminalFailure || issuance.LastErrorCode != "TLOG_IDEMPOTENCY_MISMATCH" {
@@ -311,7 +311,7 @@ func TestCompleteManagedIssuanceLoadsAndRejectsTamperedDurableState(t *testing.T
 	activation := ManagedIssuanceActivationControllerFunc(func(_ context.Context, value bool) error { blocked = value; return nil })
 	_, err := BeginManagedIssuance(context.Background(), ManagedIssuanceOptions{
 		Domain: "agent.example.com", GovernanceID: "example.com", Client: client, EntityPublicKey: entity.JWK(),
-		KeyProvider: operational, RegistryClient: registry, IdempotencyKey: "issuance-1", Store: store, ActivationControl: activation,
+		KeyProvider: operational, RegistryClient: registry, OperationID: "issuance-1", IdempotencyKey: "issuance-1", Store: store, ActivationControl: activation,
 	})
 	if err != nil {
 		t.Fatalf("BeginManagedIssuance: %v", err)
@@ -352,7 +352,7 @@ func TestBeginManagedIssuance_LongDelegatedGovernanceID(t *testing.T) {
 	activation := ManagedIssuanceActivationControllerFunc(func(context.Context, bool) error { return nil })
 	issuance, err := BeginManagedIssuance(context.Background(), ManagedIssuanceOptions{
 		Domain: "agent.identity.example", GovernanceID: strings.ToUpper(gi), Client: client, EntityPublicKey: entity.JWK(),
-		KeyProvider: operational, RegistryClient: registry, IdempotencyKey: "issuance-1", Store: store, ActivationControl: activation,
+		KeyProvider: operational, RegistryClient: registry, OperationID: "issuance-1", IdempotencyKey: "issuance-1", Store: store, ActivationControl: activation,
 	})
 	if err != nil {
 		t.Fatalf("BeginManagedIssuance with 250-octet gi: %v", err)
@@ -363,7 +363,7 @@ func TestBeginManagedIssuance_LongDelegatedGovernanceID(t *testing.T) {
 
 	_, err = BeginManagedIssuance(context.Background(), ManagedIssuanceOptions{
 		Domain: "other.identity.example", GovernanceID: gi + "xxxx", Client: client, EntityPublicKey: entity.JWK(),
-		KeyProvider: operational, RegistryClient: registry, IdempotencyKey: "issuance-2", Store: &memoryManagedIssuanceStore{}, ActivationControl: activation,
+		KeyProvider: operational, RegistryClient: registry, OperationID: "issuance-2", IdempotencyKey: "issuance-2", Store: &memoryManagedIssuanceStore{}, ActivationControl: activation,
 	})
 	if err == nil || !strings.Contains(err.Error(), "governance ID is invalid") {
 		t.Fatalf("254-octet gi: error = %v, want governance ID is invalid", err)

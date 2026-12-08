@@ -74,6 +74,8 @@ type IssuanceState struct {
 
 // ParseRecoveryDocument rejects corrupt, duplicate, invalid-Unicode, and
 // unsupported recovery documents. Unknown members are retained on export.
+// Issuance operations require an explicit OperationID equal to IssuanceKey(RequestID).
+// Records without it need explicit migration; the transport key is not a substitute.
 func ParseRecoveryDocument(data []byte) (*RecoveryDocument, error) {
 	obj, err := decodeObject(data)
 	if err != nil {
@@ -377,7 +379,7 @@ func (d *RecoveryDocument) validate() error {
 				}
 			}
 		}
-		if op.Domain != d.Domain || op.GovernanceID != d.GovernanceID || op.IdempotencyKey != IssuanceKey(d.RequestID) || op.OperationalThumbprint != creationThumb || d.PublicationConfig == nil || op.LogReference != d.PublicationConfig.LogRef {
+		if op.Domain != d.Domain || op.GovernanceID != d.GovernanceID || op.OperationID != IssuanceKey(d.RequestID) || op.IdempotencyKey != IssuanceKey(d.RequestID) || op.OperationalThumbprint != creationThumb || d.PublicationConfig == nil || op.LogReference != d.PublicationConfig.LogRef {
 			return fmt.Errorf("foundry: issuance metadata conflicts with saved bindings")
 		}
 		if len(op.EntryBytes) > 0 {

@@ -70,7 +70,33 @@ failed attempts from `RegistrationError` with the same request and key; a failur
 does not establish that no agent exists. Publication configuration is not trust
 policy. Managed Live remains the separate HTTP 202 operation.
 
+### Verification fetch errors
+
+Verification follows compliance commit `1b07343`. Destination-address policy,
+URL credentials/fragments, and redirect-count rejections now use the permanent
+`VerificationCodeFetchPolicyDenied`. Certificate, non-HTTPS, and forbidden
+redirect-host failures remain `VerificationCodeTLSError`.
+
+Unexpected HTTP responses now use `VerificationCodeHTTPError` and expose
+`VerificationError.HTTPStatus()`. HTTP 408, 429, and 500–599 are transient;
+other unexpected statuses are permanent. `VerificationCodeJWKSUnavailable`
+is a core code for transport acquisition failures. Malformed or oversized
+JWKS/status responses use `VerificationCodeRecordInvalid`, not an availability
+code. Update code-based retry handlers and injected `HTTPSFetcher` error
+reporting; see [OPERATIONS.md](OPERATIONS.md) for the full matrix and failure
+precedence. The `HTTPSFetcher` method signature is unchanged.
+
 ### Managed recovery records and injected clients
+
+Managed issuance and rotation now require `OperationID` in their options and
+persist it as `operation_id`. It stays unchanged through retries and recovery on
+both APIs. The separate `IdempotencyKey` remains required on v1; v2 recovery
+accepts its omission. An idempotency key does not substitute for a missing
+operation ID. Older recovery records without `operation_id`, including Foundry
+issuance records, are rejected. Before upgrading, explicitly establish and save
+the stable operation identity without changing signed bytes or registry, stream,
+and key bindings. Foundry issuance IDs use `foundry.IssuanceKey(requestID)`.
+Keep the v1 transport key unchanged. There is no automatic migration.
 
 Prepared-event clients, including Foundry dependencies, must implement
 `RegistryTarget() dnsid.RegistryConfig` with a canonical URL and resolved

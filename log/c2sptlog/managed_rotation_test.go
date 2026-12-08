@@ -216,7 +216,7 @@ func TestManagedOperationalKeyRotationAccepted(t *testing.T) {
 		Client:         client,
 		KeyProvider:    provider,
 		RegistryClient: registry,
-		IdempotencyKey: "rotation-1",
+		OperationID:    "rotation-1", IdempotencyKey: "rotation-1",
 		Store: ManagedKeyRotationStoreFunc(func(_ context.Context, state *ManagedKeyRotationState) error {
 			persisted = append(persisted, cloneManagedRotation(state))
 			return nil
@@ -264,7 +264,7 @@ func TestManagedOperationalKeyRotationRejectsDifferentSignedLogReference(t *test
 	persisted, paused := false, false
 	_, err := RotateManagedOperationalKey(context.Background(), ManagedKeyRotationOptions{
 		Domain: "agent.example.com", Client: client, KeyProvider: provider, RegistryClient: registry,
-		IdempotencyKey: "rotation-1", Publication: verify,
+		OperationID: "rotation-1", IdempotencyKey: "rotation-1", Publication: verify,
 		Store: ManagedKeyRotationStoreFunc(func(context.Context, *ManagedKeyRotationState) error {
 			persisted = true
 			return nil
@@ -287,7 +287,7 @@ func TestManagedOperationalKeyRotationPendingResumeReusesExactBytes(t *testing.T
 	pause := func(_ context.Context, _ bool) error { return nil }
 	rotation, err := RotateManagedOperationalKey(context.Background(), ManagedKeyRotationOptions{
 		Publication: verify,
-		Domain:      "agent.example.com", Client: client, KeyProvider: provider, RegistryClient: registry, IdempotencyKey: "rotation-1", Store: ManagedKeyRotationStoreFunc(persist), ApplicationSigning: ApplicationSigningControllerFunc(pause),
+		Domain:      "agent.example.com", Client: client, KeyProvider: provider, RegistryClient: registry, OperationID: "rotation-1", IdempotencyKey: "rotation-1", Store: ManagedKeyRotationStoreFunc(persist), ApplicationSigning: ApplicationSigningControllerFunc(pause),
 	})
 	if err != nil {
 		t.Fatalf("RotateManagedOperationalKey: %v", err)
@@ -316,7 +316,7 @@ func TestManagedOperationalKeyRotationIndeterminateResumeReusesExactBytes(t *tes
 	pause := func(context.Context, bool) error { return nil }
 	rotation, err := RotateManagedOperationalKey(context.Background(), ManagedKeyRotationOptions{
 		Publication: verify,
-		Domain:      "agent.example.com", Client: client, KeyProvider: provider, RegistryClient: registry, IdempotencyKey: "rotation-1", Store: ManagedKeyRotationStoreFunc(persist), ApplicationSigning: ApplicationSigningControllerFunc(pause),
+		Domain:      "agent.example.com", Client: client, KeyProvider: provider, RegistryClient: registry, OperationID: "rotation-1", IdempotencyKey: "rotation-1", Store: ManagedKeyRotationStoreFunc(persist), ApplicationSigning: ApplicationSigningControllerFunc(pause),
 	})
 	if err != nil {
 		t.Fatalf("RotateManagedOperationalKey: %v", err)
@@ -345,7 +345,7 @@ func TestManagedOperationalKeyRotationTransportFailurePersistsIndeterminateState
 	}
 	rotation, err := RotateManagedOperationalKey(context.Background(), ManagedKeyRotationOptions{
 		Publication: verify,
-		Domain:      "agent.example.com", Client: client, KeyProvider: provider, RegistryClient: registry, IdempotencyKey: "rotation-1",
+		Domain:      "agent.example.com", Client: client, KeyProvider: provider, RegistryClient: registry, OperationID: "rotation-1", IdempotencyKey: "rotation-1",
 		Store: ManagedKeyRotationStoreFunc(persist), ApplicationSigning: ApplicationSigningControllerFunc(func(context.Context, bool) error { return nil }),
 	})
 	var submissionErr *ManagedKeyRotationSubmissionError
@@ -379,7 +379,7 @@ func TestManagedOperationalKeyRotationResumesAfterActivationPersistenceFailure(t
 	pause := func(context.Context, bool) error { return nil }
 	rotation, err := RotateManagedOperationalKey(context.Background(), ManagedKeyRotationOptions{
 		Publication: verify,
-		Domain:      "agent.example.com", Client: client, KeyProvider: provider, RegistryClient: registry, IdempotencyKey: "rotation-1", Store: ManagedKeyRotationStoreFunc(persist), ApplicationSigning: ApplicationSigningControllerFunc(pause),
+		Domain:      "agent.example.com", Client: client, KeyProvider: provider, RegistryClient: registry, OperationID: "rotation-1", IdempotencyKey: "rotation-1", Store: ManagedKeyRotationStoreFunc(persist), ApplicationSigning: ApplicationSigningControllerFunc(pause),
 	})
 	var activationErr *ManagedKeyRotationActivationError
 	if !errors.As(err, &activationErr) || rotation.Activated || rotation.Submission == nil || rotation.Submission.State != dnsid.SubmissionStateAccepted {
@@ -403,7 +403,7 @@ func TestManagedOperationalKeyRotationRejectsAcceptedReferenceMismatch(t *testin
 	registry := &managedRotationRegistry{client: client, state: dnsid.SubmissionStateAccepted, badFinalReference: true}
 	_, err := RotateManagedOperationalKey(context.Background(), ManagedKeyRotationOptions{
 		Publication: verify,
-		Domain:      "agent.example.com", Client: client, KeyProvider: provider, RegistryClient: registry, IdempotencyKey: "rotation-1",
+		Domain:      "agent.example.com", Client: client, KeyProvider: provider, RegistryClient: registry, OperationID: "rotation-1", IdempotencyKey: "rotation-1",
 		Store:              ManagedKeyRotationStoreFunc(func(context.Context, *ManagedKeyRotationState) error { return nil }),
 		ApplicationSigning: ApplicationSigningControllerFunc(func(context.Context, bool) error { return nil }),
 	})
@@ -424,7 +424,7 @@ func TestManagedOperationalKeyRotationRejectsTamperedPersistedBytes(t *testing.T
 	pause := func(context.Context, bool) error { return nil }
 	rotation, err := RotateManagedOperationalKey(context.Background(), ManagedKeyRotationOptions{
 		Publication: verify,
-		Domain:      "agent.example.com", Client: client, KeyProvider: provider, RegistryClient: registry, IdempotencyKey: "rotation-1", Store: ManagedKeyRotationStoreFunc(persist), ApplicationSigning: ApplicationSigningControllerFunc(pause),
+		Domain:      "agent.example.com", Client: client, KeyProvider: provider, RegistryClient: registry, OperationID: "rotation-1", IdempotencyKey: "rotation-1", Store: ManagedKeyRotationStoreFunc(persist), ApplicationSigning: ApplicationSigningControllerFunc(pause),
 	})
 	if err != nil {
 		t.Fatalf("RotateManagedOperationalKey: %v", err)
@@ -444,7 +444,7 @@ func TestManagedOperationalKeyRotationRequiresDurabilityHooks(t *testing.T) {
 	registry := &managedRotationRegistry{client: client, state: dnsid.SubmissionStateAccepted}
 	_, err := RotateManagedOperationalKey(context.Background(), ManagedKeyRotationOptions{
 		Publication: verify,
-		Domain:      "agent.example.com", Client: client, KeyProvider: provider, RegistryClient: registry, IdempotencyKey: "rotation-1",
+		Domain:      "agent.example.com", Client: client, KeyProvider: provider, RegistryClient: registry, OperationID: "rotation-1", IdempotencyKey: "rotation-1",
 	})
 	if err == nil || registry.prepareCalls != 0 || len(registry.submissions) != 0 {
 		t.Fatalf("missing hooks error/calls = %v/%d/%d", err, registry.prepareCalls, len(registry.submissions))

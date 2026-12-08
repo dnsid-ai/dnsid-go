@@ -222,7 +222,7 @@ func (i *FoundryIdentity) issue(ctx context.Context, lease FoundryLease, doc *Re
 		}
 		provider := deadlineProvider{KeyProvider: i.signer.KeyProvider, ctx: ctx}
 		if state == nil {
-			_, err = c2sptlog.BeginManagedIssuance(ctx, c2sptlog.ManagedIssuanceOptions{Domain: doc.Domain, GovernanceID: doc.GovernanceID, Client: client, EntityPublicKey: entity, KeyProvider: provider, RegistryClient: registry, IdempotencyKey: IssuanceKey(doc.RequestID), Store: store, ActivationControl: activation})
+			_, err = c2sptlog.BeginManagedIssuance(ctx, c2sptlog.ManagedIssuanceOptions{Domain: doc.Domain, GovernanceID: doc.GovernanceID, Client: client, EntityPublicKey: entity, KeyProvider: provider, RegistryClient: registry, OperationID: IssuanceKey(doc.RequestID), IdempotencyKey: IssuanceKey(doc.RequestID), Store: store, ActivationControl: activation})
 		} else {
 			_, err = c2sptlog.ResumeManagedIssuance(ctx, c2sptlog.ResumeManagedIssuanceOptions{Domain: doc.Domain, Client: client, EntityPublicKey: entity, KeyProvider: provider, RegistryClient: registry, Store: store, ActivationControl: activation})
 		}

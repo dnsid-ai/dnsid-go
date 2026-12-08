@@ -137,7 +137,11 @@ func NewLocalKeyProvider(path string) (*LocalKeyProvider, error) {
 	return kp, nil
 }
 
-// LoadOrCreateLocalKeyProvider loads a JWK keypair from disk, or creates one if path does not exist.
+// LoadOrCreateLocalKeyProvider loads a JWK keypair from disk, or creates one if
+// path does not exist. Missing parent directories are created with mode 0700
+// (before umask); existing directory permissions are unchanged. New key files
+// use exclusive creation and mode 0600, then sync the file and parent directory.
+// ErrKeyStoreDurability means the file is visible but directory sync failed.
 func LoadOrCreateLocalKeyProvider(path string, alg JoseAlg) (*LocalKeyProvider, error) {
 	return loadOrCreateLocalKeyProvider(path, alg, (*os.File).Sync)
 }
@@ -173,6 +177,9 @@ func loadOrCreateLocalKeyProvider(path string, alg JoseAlg, syncFile func(*os.Fi
 	data, err := json.MarshalIndent(localKeyStoreFile{Active: active, Retained: []json.RawMessage{}, Pending: []json.RawMessage{}}, "", "  ")
 	if err != nil {
 		return nil, fmt.Errorf("dnsid: marshaling key store: %w", err)
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return nil, fmt.Errorf("dnsid: creating key directory: %w", err)
 	}
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) // #nosec G304 -- Application-selected key store; exclusive creation prevents overwrites.
 	if err != nil {

@@ -228,12 +228,12 @@ func TestDefaultHTTPSFetcherPreservesHTTPStatus(t *testing.T) {
 			defer server.Close()
 
 			_, _, err := (defaultHTTPSFetcher{client: server.Client()}).FetchJSON(context.Background(), server.URL, FetchOptions{})
-			var statusErr *httpStatusError
-			if !errors.As(err, &statusErr) {
-				t.Fatalf("FetchJSON error = %T, want *httpStatusError", err)
+			var statusErr *VerificationError
+			if !errors.As(err, &statusErr) || statusErr.Code() != VerificationCodeHTTPError {
+				t.Fatalf("FetchJSON error = %v, want HTTPError", err)
 			}
-			if statusErr.statusCode != status {
-				t.Fatalf("HTTP status = %d, want %d", statusErr.statusCode, status)
+			if statusErr.HTTPStatus() != status {
+				t.Fatalf("HTTP status = %d, want %d", statusErr.HTTPStatus(), status)
 			}
 		})
 	}
@@ -252,15 +252,15 @@ func TestFetchAgentStatusClassifiesHTTPStatusRetryability(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			manager := &IdentityManager{https: &testHTTPSFetcher{errors: map[string]error{
-				statusURL: &httpStatusError{statusCode: tt.status},
+				statusURL: NewVerificationError(VerificationCodeHTTPError, tt.transient, "HTTP response", nil, WithHTTPStatus(tt.status)),
 			}}}
 			_, _, err := manager.fetchAgentStatus(context.Background(), statusURL)
 			var verificationErr *VerificationError
 			if !errors.As(err, &verificationErr) {
 				t.Fatalf("fetchAgentStatus error = %T, want *VerificationError", err)
 			}
-			if verificationErr.Code() != VerificationCodeStatusUnavailable || verificationErr.Transient() != tt.transient {
-				t.Fatalf("code = %q, transient = %v; want %q, %v", verificationErr.Code(), verificationErr.Transient(), VerificationCodeStatusUnavailable, tt.transient)
+			if verificationErr.Code() != VerificationCodeHTTPError || verificationErr.Transient() != tt.transient || verificationErr.HTTPStatus() != tt.status {
+				t.Fatalf("code = %q, transient = %v, HTTP status = %d", verificationErr.Code(), verificationErr.Transient(), verificationErr.HTTPStatus())
 			}
 		})
 	}
@@ -418,8 +418,8 @@ func TestDefaultHTTPSFetcherRedirectPolicyDoesNotLeakConcurrently(t *testing.T) 
 				errs <- err
 				return
 			}
-			var statusErr *httpStatusError
-			if !follow && (!errors.As(err, &statusErr) || statusErr.statusCode != http.StatusFound) {
+			var statusErr *VerificationError
+			if !follow && (!errors.As(err, &statusErr) || statusErr.Code() != VerificationCodeHTTPError || statusErr.HTTPStatus() != http.StatusFound) {
 				errs <- errors.New("no-redirect request did not return HTTP 302")
 				return
 			}

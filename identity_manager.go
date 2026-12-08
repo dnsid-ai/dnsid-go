@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/dnsid-ai/dnsid-go/internal/httputil"
+	"github.com/dnsid-ai/dnsid-go/internal/netguard"
 	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
 	"github.com/lestrrat-go/jwx/v3/jwk"
 )
@@ -417,22 +418,27 @@ type FetchOptions struct {
 }
 
 // HTTPSFetcher fetches JSON over safe HTTPS. Implementations must be safe for
-// concurrent use.
+// concurrent use and honor ctx and FetchOptions, including decoded response limits.
+// For unexpected HTTP responses, return a VerificationError with
+// VerificationCodeHTTPError and WithHTTPStatus; do not require a JSON error body.
+// Report certificate, non-HTTPS, and redirect-host failures with VerificationCodeTLSError.
+// Destination policy, URL credentials/fragments, and redirect-count rejections
+// use VerificationCodeFetchPolicyDenied. Report malformed/oversized documents
+// with ParseError, ValidationError, or
+// VerificationCodeRecordInvalid, and transport failures with their original cause.
+// The manager classifies transport failures by endpoint and HTTP retryability:
+// only HTTP 408, 429, and 500–599 are transient. Invocation cancellation and
+// deadlines remain context errors; per-request transport timeouts are transient.
 type HTTPSFetcher interface {
 	FetchJSON(ctx context.Context, rawURL string, opts FetchOptions) (json.RawMessage, *tls.Certificate, error)
 }
 
 type defaultHTTPSFetcher struct{ client *http.Client }
 
-var errTLSPolicy = errors.New("dnsid: TLS policy violation")
-
-type httpStatusError struct {
-	statusCode int
-}
-
-func (e *httpStatusError) Error() string {
-	return fmt.Sprintf("dnsid: HTTPS fetch returned HTTP %d", e.statusCode)
-}
+var (
+	errTLSPolicy   = errors.New("dnsid: TLS policy violation")
+	errFetchPolicy = errors.New("dnsid: fetch policy violation")
+)
 
 func clientWithRedirectPolicy(base *http.Client, originalURL string, opts FetchOptions) *http.Client {
 	if base == nil {
@@ -453,16 +459,16 @@ func clientWithRedirectPolicy(base *http.Client, originalURL string, opts FetchO
 			return http.ErrUseLastResponse
 		}
 		if len(via) >= 10 {
-			return fmt.Errorf("%w: too many HTTPS redirects", errTLSPolicy)
+			return fmt.Errorf("%w: too many HTTPS redirects", errFetchPolicy)
 		}
 		if req.URL == nil || req.URL.Scheme != "https" {
 			return fmt.Errorf("%w: redirect URL must use https", errTLSPolicy)
 		}
 		if req.URL.User != nil {
-			return fmt.Errorf("%w: redirect URL must not include userinfo", errTLSPolicy)
+			return fmt.Errorf("%w: redirect URL must not include userinfo", errFetchPolicy)
 		}
 		if req.URL.Fragment != "" || req.URL.RawFragment != "" {
-			return fmt.Errorf("%w: redirect URL must not include a fragment", errTLSPolicy)
+			return fmt.Errorf("%w: redirect URL must not include a fragment", errFetchPolicy)
 		}
 		switch policy {
 		case RedirectPolicySameHost:
@@ -546,7 +552,8 @@ func (f defaultHTTPSFetcher) FetchJSON(ctx context.Context, rawURL string, opts 
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, nil, &httpStatusError{statusCode: resp.StatusCode}
+		return nil, nil, NewVerificationError(VerificationCodeHTTPError, httpStatusTransient(resp.StatusCode),
+			fmt.Sprintf("dnsid: HTTPS fetch returned HTTP %d", resp.StatusCode), nil, WithHTTPStatus(resp.StatusCode))
 	}
 	limit := opts.MaxResponseBytes
 	if limit <= 0 {
@@ -984,8 +991,16 @@ func ensureDistinctActiveKeys(entity, operational KeyProvider) error {
 // The default DNSSECModeAuto accepts the built-in resolver's UNKNOWN DNSSEC
 // state; stricter DNSSECModeValidated and DNSSECModeRequired deployments need
 // a DNSSEC-aware resolver injected via WithDNSResolver. Failures are reported
-// as *VerificationError; check Code and Transient to classify them. It is
-// shorthand for VerifyDomainWithOptions with zero options.
+// as *VerificationError; check Code(), Transient(), and HTTPStatus() to classify
+// them. Caller cancellation/deadlines take precedence. After record authentication,
+// runtime JWKS HTTP failures and transient identity failures let status finish.
+// Validated non-ACTIVE status takes precedence over these failures, but not observed
+// non-transient TLS, fetch-policy, key-age, record/key, or lifecycle integrity failures.
+// Other status outcomes leave the identity error intact. A returned transient
+// failure is INDETERMINATE, never verified-ACTIVE. Any validated non-ACTIVE status
+// invalidates cached ACTIVE evidence.
+// This also applies to RefreshDomain. VerifyDomain is shorthand for
+// VerifyDomainWithOptions with zero options.
 func (m *IdentityManager) VerifyDomain(ctx context.Context, domain string) (*VerifiedDomain, error) {
 	return m.VerifyDomainWithOptions(ctx, domain, VerifyDomainOpts{})
 }
@@ -1162,11 +1177,11 @@ func (m *IdentityManager) verifyReusableDomain(ctx context.Context, normalized s
 	// The entity JWKS verifies the record signature; ku is operational only.
 	set, jwksCert, err := m.fetchJWKS(ctx, rec.EntityKeyURI, rec.GovernanceID, true)
 	if err != nil {
-		return nil, jwksVerificationError(fmt.Sprintf("dnsid: fetching JWKS for %s", normalized), err)
+		return nil, jwksVerificationError(ctx, fmt.Sprintf("dnsid: fetching JWKS for %s", normalized), err)
 	}
 	if _, err := singleDraft01SigningKey(set); err != nil {
 		return nil, NewVerificationError(VerificationCodeRecordInvalid, false,
-			fmt.Sprintf("dnsid: ek endpoint must serve exactly one current usable key: %v", err), nil)
+			"dnsid: ek endpoint must serve exactly one current usable key", err)
 	}
 	signingKey, err := verifiedRecordSigningKey(rec, set)
 	if err != nil {
@@ -1178,8 +1193,9 @@ func (m *IdentityManager) verifyReusableDomain(ctx context.Context, normalized s
 		return nil, NewVerificationError(VerificationCodeRecordInvalid, false, "dnsid: record signing key thumbprint failed", err)
 	}
 	type identityResult struct {
-		vd  *VerifiedDomain
-		err error
+		vd          *VerifiedDomain
+		err         error
+		runtimeHTTP bool
 	}
 	type statusResult struct {
 		status *AgentStatus
@@ -1206,32 +1222,38 @@ func (m *IdentityManager) verifyReusableDomain(ctx context.Context, normalized s
 					readerErr = logVerificationError(readerErr)
 				}
 			}
-			if readerErr != nil {
+			if readerErr != nil && !identityFailureAllowsStatus(readerErr, false) {
 				cancel()
 			}
 			preloadDone <- readerErr
 		}()
 		var result identityResult
 		defer func() {
-			if result.err != nil {
+			// Runtime HTTP and transient identity failures must let status finish.
+			if result.err != nil && !identityFailureAllowsStatus(result.err, result.runtimeHTTP) {
 				cancel()
 			}
 			if preloadDone != nil {
-				if err := <-preloadDone; err != nil && errors.Is(result.err, context.Canceled) {
-					result.err = err
+				if err := <-preloadDone; err != nil &&
+					(errors.Is(result.err, context.Canceled) ||
+						(identityFailureAllowsStatus(result.err, result.runtimeHTTP) &&
+							!errors.Is(err, context.Canceled) && !identityFailureAllowsStatus(err, false))) {
+					result.err, result.runtimeHTTP = err, false
 				}
 			}
 			identityResults <- result
 		}()
 		kuSet, runtimeCert, err := m.fetchJWKSForDomain(workCtx, rec.KeyURI, normalized)
 		if err != nil {
-			result.err = jwksVerificationError(fmt.Sprintf("dnsid: fetching ku JWKS for %s", normalized), err)
+			result.err = jwksVerificationError(workCtx, fmt.Sprintf("dnsid: fetching ku JWKS for %s", normalized), err)
+			var verificationErr *VerificationError
+			result.runtimeHTTP = errors.As(result.err, &verificationErr) && verificationErr.Code() == VerificationCodeHTTPError
 			return
 		}
 		kuOpKey, err := singleDraft01SigningKey(kuSet)
 		if err != nil {
 			result.err = NewVerificationError(VerificationCodeRecordInvalid, false,
-				fmt.Sprintf("dnsid: ku endpoint must serve exactly one current key: %v", err), nil)
+				"dnsid: ku endpoint must serve exactly one current key", err)
 			return
 		}
 		operationalKeyThumbprint, err := (&JWK{key: kuOpKey}).Thumbprint()
@@ -1261,6 +1283,7 @@ func (m *IdentityManager) verifyReusableDomain(ctx context.Context, normalized s
 	}()
 	go func() {
 		status, cert, err := m.fetchAgentStatus(workCtx, rec.StatusURI)
+		m.invalidateNonActiveDomain(normalized, err)
 		statusResults <- statusResult{status: status, cert: cert, err: err}
 	}()
 
@@ -1272,19 +1295,25 @@ func (m *IdentityManager) verifyReusableDomain(ctx context.Context, normalized s
 			return nil, ctx.Err()
 		case identity = <-identityResults:
 			identityResults = nil
-			if identity.err != nil {
+			if identity.err != nil && !identityFailureAllowsStatus(identity.err, identity.runtimeHTTP) {
 				cancel()
 			}
 		case statusCheck = <-statusResults:
 			statusResults = nil
-			m.invalidateNonActiveDomain(normalized, statusCheck.err)
 			if statusCheck.err != nil {
 				cancel()
 			}
 		}
 	}
-	// Preserve the pre-concurrency identity/policy error precedence without
-	// letting a sibling's cancellation mask the failure that caused it.
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	var statusErr *VerificationError
+	if identityFailureAllowsStatus(identity.err, identity.runtimeHTTP) && errors.As(statusCheck.err, &statusErr) &&
+		statusErr.Code() == VerificationCodeStatusNotActive && statusErr.AgentState() != "" {
+		return nil, statusCheck.err
+	}
+	// Keep observed identity failures ahead of status and sibling cancellation.
 	if identity.err != nil && !errors.Is(identity.err, context.Canceled) {
 		return nil, identity.err
 	}
@@ -1373,6 +1402,9 @@ func (m *IdentityManager) coalesceVerification(ctx context.Context, domain strin
 
 	select {
 	case <-call.done:
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		return cloneVerifiedDomain(call.result), call.err
 	case <-ctx.Done():
 		m.inFlightMu.Lock()
@@ -1560,6 +1592,9 @@ func (m *IdentityManager) fetchJWKS(ctx context.Context, keyURL, domain string, 
 	if err != nil {
 		return nil, nil, err
 	}
+	if len(msg) > 1<<20 {
+		return nil, nil, NewValidationError("dnsid: JWKS response exceeds 1048576 bytes", nil)
+	}
 	set, err := ParseJWKSet(msg)
 	if err != nil {
 		return nil, nil, err
@@ -1567,24 +1602,50 @@ func (m *IdentityManager) fetchJWKS(ctx context.Context, keyURL, domain string, 
 	return set, cert, nil
 }
 
-func jwksVerificationError(message string, err error) error {
-	var parseErr *ParseError
-	var validationErr *ValidationError
-	if errors.As(err, &parseErr) || errors.As(err, &validationErr) {
-		return NewVerificationError(VerificationCodeRecordInvalid, false, message, err)
+func jwksVerificationError(ctx context.Context, message string, err error) error {
+	return verificationFetchError(ctx, VerificationCodeJWKSUnavailable, message, err)
+}
+
+func verificationFetchError(ctx context.Context, unavailable VerificationCode, message string, err error) error {
+	if ctx.Err() != nil && (errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) {
+		return ctx.Err()
+	}
+	var unsafeErr *netguard.UnsafeDestinationError
+	if errors.Is(err, errFetchPolicy) || errors.As(err, &unsafeErr) {
+		return NewVerificationError(VerificationCodeFetchPolicyDenied, false, message, err)
 	}
 	if isTLSError(err) {
 		return NewVerificationError(VerificationCodeTLSError, false, message, err)
 	}
-	return NewVerificationError(VerificationCodeJWKSUnavailable, fetchErrorTransient(err), message, err)
+	var verificationErr *VerificationError
+	if errors.As(err, &verificationErr) {
+		switch verificationErr.Code() {
+		case VerificationCodeHTTPError:
+			status := verificationErr.HTTPStatus()
+			return NewVerificationError(VerificationCodeHTTPError, httpStatusTransient(status), message, err, WithHTTPStatus(status))
+		case VerificationCodeRecordInvalid, VerificationCodeFetchPolicyDenied:
+			return NewVerificationError(verificationErr.Code(), false, message, err)
+		}
+	}
+	var parseErr *ParseError
+	var validationErr *ValidationError
+	var syntaxErr *json.SyntaxError
+	var typeErr *json.UnmarshalTypeError
+	if errors.As(err, &parseErr) || errors.As(err, &validationErr) || errors.As(err, &syntaxErr) || errors.As(err, &typeErr) {
+		return NewVerificationError(VerificationCodeRecordInvalid, false, message, err)
+	}
+	return NewVerificationError(unavailable, true, message, err)
 }
 
-func fetchErrorTransient(err error) bool {
-	var statusErr *httpStatusError
-	if errors.As(err, &statusErr) {
-		return statusErr.statusCode >= http.StatusInternalServerError && statusErr.statusCode <= 599
-	}
-	return true
+func identityFailureAllowsStatus(err error, runtimeHTTP bool) bool {
+	var verificationErr *VerificationError
+	return errors.As(err, &verificationErr) &&
+		(verificationErr.Transient() || (runtimeHTTP && verificationErr.Code() == VerificationCodeHTTPError))
+}
+
+func httpStatusTransient(status int) bool {
+	return status == http.StatusRequestTimeout || status == http.StatusTooManyRequests ||
+		(status >= http.StatusInternalServerError && status <= 599)
 }
 
 func (m *IdentityManager) invalidateNonActiveDomain(domain string, err error) {
@@ -1652,10 +1713,11 @@ func (m *IdentityManager) cachedStatusNeedsRefresh(vd *VerifiedDomain) bool {
 func (m *IdentityManager) fetchAgentStatus(ctx context.Context, statusURL string) (*AgentStatus, *tls.Certificate, error) {
 	msg, cert, err := m.https.FetchJSON(ctx, statusURL, FetchOptions{AllowedHost: allowedHostFromURL(statusURL), MaxResponseBytes: 64 << 10, RedirectPolicy: RedirectPolicyHTTPS, Revalidate: httputil.Revalidation(ctx)})
 	if err != nil {
-		if isTLSError(err) {
-			return nil, nil, NewVerificationError(VerificationCodeTLSError, false, "dnsid: fetching agent status", err)
-		}
-		return nil, nil, NewVerificationError(VerificationCodeStatusUnavailable, fetchErrorTransient(err), "dnsid: fetching agent status", err)
+		return nil, nil, verificationFetchError(ctx, VerificationCodeStatusUnavailable, "dnsid: fetching agent status", err)
+	}
+	if len(msg) > 64<<10 {
+		return nil, nil, NewVerificationError(VerificationCodeRecordInvalid, false, "dnsid: agent status response too large",
+			NewValidationError("dnsid: status response exceeds 65536 bytes", nil))
 	}
 	var status AgentStatus
 	if err := json.Unmarshal(msg, &status); err != nil {
@@ -1716,10 +1778,10 @@ func validateManagerFetchURL(raw, allowedHost string, domainBoundary bool) error
 		return fmt.Errorf("%w: URL must use https", errTLSPolicy)
 	}
 	if u.User != nil {
-		return fmt.Errorf("%w: URL must not include userinfo", errTLSPolicy)
+		return fmt.Errorf("%w: URL must not include userinfo", errFetchPolicy)
 	}
 	if u.Fragment != "" || u.RawFragment != "" {
-		return fmt.Errorf("%w: URL must not include a fragment", errTLSPolicy)
+		return fmt.Errorf("%w: URL must not include a fragment", errFetchPolicy)
 	}
 	if allowedHost != "" && !fetchHostAllowed(u.Hostname(), allowedHost, domainBoundary) {
 		return fmt.Errorf("%w: URL host %q does not match allowed host %q", errTLSPolicy, u.Hostname(), allowedHost)
@@ -1780,8 +1842,18 @@ func isTLSError(err error) bool {
 	if errors.Is(err, errTLSPolicy) {
 		return true
 	}
+	var verificationErr *VerificationError
+	if errors.As(err, &verificationErr) && verificationErr.Code() == VerificationCodeTLSError {
+		return true
+	}
 	var certificateErr *tls.CertificateVerificationError
-	return errors.As(err, &certificateErr)
+	var authorityErr x509.UnknownAuthorityError
+	var hostnameErr x509.HostnameError
+	var invalidCertErr x509.CertificateInvalidError
+	var rootsErr x509.SystemRootsError
+	return errors.As(err, &certificateErr) || errors.As(err, &authorityErr) ||
+		errors.As(err, &hostnameErr) || errors.As(err, &invalidCertErr) ||
+		errors.As(err, &rootsErr)
 }
 
 func parseKeyAgeDuration(value string) (time.Duration, error) {

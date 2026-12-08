@@ -1,6 +1,7 @@
 package dnsid
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"testing"
@@ -132,7 +133,7 @@ func (transientLogFailure) Transient() bool { return true }
 
 func TestJWKSVerificationError_WrapsLiveParseFailureAsRecordInvalid(t *testing.T) {
 	cause := NewParseError("bad JWKS", errors.New("bad JSON"))
-	err := jwksVerificationError("fetching JWKS", cause)
+	err := jwksVerificationError(context.Background(), "fetching JWKS", cause)
 	var verificationErr *VerificationError
 	if !errors.As(err, &verificationErr) {
 		t.Fatalf("error = %T, want *VerificationError", err)
@@ -154,14 +155,14 @@ func TestJWKSVerificationError_ClassifiesTransportFailures(t *testing.T) {
 	}{
 		{name: "network", err: errors.New("connection refused"), code: VerificationCodeJWKSUnavailable, transient: true},
 		{name: "TLS", err: errTLSPolicy, code: VerificationCodeTLSError, transient: false},
-		{name: "HTTP 403", err: &httpStatusError{statusCode: 403}, code: VerificationCodeJWKSUnavailable, transient: false},
-		{name: "HTTP 404", err: &httpStatusError{statusCode: 404}, code: VerificationCodeJWKSUnavailable, transient: false},
-		{name: "HTTP 503", err: &httpStatusError{statusCode: 503}, code: VerificationCodeJWKSUnavailable, transient: true},
+		{name: "HTTP 403", err: NewVerificationError(VerificationCodeHTTPError, false, "HTTP response", nil, WithHTTPStatus(403)), code: VerificationCodeHTTPError, transient: false},
+		{name: "HTTP 404", err: NewVerificationError(VerificationCodeHTTPError, false, "HTTP response", nil, WithHTTPStatus(404)), code: VerificationCodeHTTPError, transient: false},
+		{name: "HTTP 503", err: NewVerificationError(VerificationCodeHTTPError, true, "HTTP response", nil, WithHTTPStatus(503)), code: VerificationCodeHTTPError, transient: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			var verificationErr *VerificationError
-			if err := jwksVerificationError("fetching JWKS", tt.err); !errors.As(err, &verificationErr) {
+			if err := jwksVerificationError(context.Background(), "fetching JWKS", tt.err); !errors.As(err, &verificationErr) {
 				t.Fatalf("error = %T, want *VerificationError", err)
 			}
 			if verificationErr.Code() != tt.code || verificationErr.Transient() != tt.transient {
