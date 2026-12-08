@@ -470,9 +470,9 @@ func (r *issuanceRegistry) validateTrust(raw *dnsid.PreparedRegistryEvent) (*dns
 	return raw, nil
 }
 
-func (r *issuanceRegistry) SubmitPreparedEvent(ctx context.Context, domain string, entry []byte, key string) (*dnsid.SubmissionResult, error) {
+func (r *issuanceRegistry) SubmitPreparedEvent(ctx context.Context, domain string, entry []byte, key string, search dnsid.SubmissionSearch) (*dnsid.SubmissionResult, error) {
 	r.store.transportStatus = 0
-	result, err := r.RegistryPreparedEventClient.SubmitPreparedEvent(ctx, domain, entry, key)
+	result, err := r.RegistryPreparedEventClient.SubmitPreparedEvent(ctx, domain, entry, key, search)
 	if err != nil {
 		return result, errors.Join(err, r.captureHTTP(ctx, err))
 	}

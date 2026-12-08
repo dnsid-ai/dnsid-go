@@ -119,7 +119,7 @@ type rotationPublicationKey struct {
 
 func (p rotationPublicationKey) JWK(...string) jwk.Key { return p.selected }
 
-func (r *rotationTestRegistry) SubmitPreparedEvent(_ context.Context, _ string, raw []byte, id string) (*dnsid.SubmissionResult, error) {
+func (r *rotationTestRegistry) SubmitPreparedEvent(_ context.Context, _ string, raw []byte, id string, _ dnsid.SubmissionSearch) (*dnsid.SubmissionResult, error) {
 	r.submissions = append(r.submissions, bytes.Clone(raw))
 	r.ids = append(r.ids, id)
 	saved := r.f.document("agent")

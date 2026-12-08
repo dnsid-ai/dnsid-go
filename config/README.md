@@ -18,6 +18,19 @@ Merge is field-wise; lists replace and log trust is atomic. Operational key-sour
 fields replace as a group; `entityKeyPath` merges independently. Scalar zero values
 cannot clear other nonzero base values; edit the merged value to clear them.
 
+Registry configuration accepts `{"registry":{"registryUrl":"https://registry.example","api":"v2"}}`.
+The environment equivalent is `DNSID_REGISTRY_API=v2` alongside
+`DNSID_REGISTRY_URL`; omit the API or use `v1` for the original contract.
+V2 requires an explicit URL. Only v1 can use the default loopback URL.
+Construction resolves an omitted API to `v1`; loaders preserve omission.
+Changing only the URL in a merge does not reset an inherited API.
+`RegistryClientFromEnvironment` applies explicit options after environment
+selection. File configuration remains parsed data: pass
+`dnsid.WithRegistryAPI(loaded.Registry.API)` when constructing its client.
+No management selection changes verification trust. See
+[registry recovery](../OPERATIONS.md#registry-contracts-and-recovery) for alternate
+feature limits and recovery requirements.
+
 Missing provider selects file and warns that local keys are unsuitable for
 production. Existing file references use `keyRef` or CLI/key-store paths.
 Cloud providers require an existing stable reference and non-secret settings;
