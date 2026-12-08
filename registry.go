@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -188,29 +187,14 @@ type LiveAgentRegistrationInput struct {
 	CapabilitiesURL string `json:"capabilities_url,omitempty"`
 }
 
-// LiveChallengeTranscript is the validated proof-of-possession transcript
-// decoded from a Live challenge message.
-type LiveChallengeTranscript struct {
-	Protocol  string    `json:"protocol"`
-	OrgID     string    `json:"org_id"`
-	AgentID   string    `json:"agent_id"`
-	FQDN      string    `json:"fqdn"`
-	KeyID     string    `json:"key_id"`
-	Nonce     string    `json:"nonce"`
-	ExpiresAt time.Time `json:"expires_at"`
-}
-
 // LiveProvisioningResponse is the HTTP 202 response for a managed Live
-// registration. ChallengeTranscript is derived while Status is challenge_pending.
-// Domain comes from that transcript or the optional replay domain member.
+// registration. Domain is the assigned identity domain, normalized when present;
+// it is absent until the registry assigns one.
 type LiveProvisioningResponse struct {
-	RequestID           string                   `json:"request_id"`
-	AgentID             string                   `json:"agent_id"`
-	Status              string                   `json:"status"`
-	Challenge           string                   `json:"challenge"`
-	ChallengeMessage    string                   `json:"challenge_message"`
-	Domain              string                   `json:"domain,omitempty"`
-	ChallengeTranscript *LiveChallengeTranscript `json:"-"`
+	RequestID string `json:"request_id"`
+	AgentID   string `json:"agent_id"`
+	Status    string `json:"status"`
+	Domain    string `json:"domain,omitempty"`
 }
 
 // PublicationConfig is the authoritative set of profile-known values the
@@ -324,44 +308,6 @@ type SignatureResponse struct {
 type ChallengeRequest struct {
 	Nonce     string `json:"nonce"`
 	Signature string `json:"signature"`
-}
-
-// LiveProofRequest proves possession of the key supplied for Live registration.
-type LiveProofRequest struct {
-	RequestID string `json:"request_id"`
-	// Challenge must come from the latest registration or reissue response.
-	Challenge string `json:"challenge"`
-	PublicKey any    `json:"public_key"`
-	// Signature is unpadded base64url Ed25519 over the exact bytes obtained by
-	// base64url-decoding that response's ChallengeMessage. Do not reserialize
-	// ChallengeTranscript before signing.
-	Signature string `json:"signature"`
-}
-
-// LiveProofResponse reports the durable Live proof handoff status.
-type LiveProofResponse struct {
-	RequestID string `json:"request_id"`
-	AgentID   string `json:"agent_id"`
-	Status    string `json:"status"`
-}
-
-// LiveProofReissueRequest requests a fresh challenge after an expired proof.
-type LiveProofReissueRequest struct {
-	RequestID string `json:"request_id"`
-	// PublicKey is the original Live registration key and is not sent on the wire.
-	PublicKey any `json:"-"`
-}
-
-// LiveProofReissueResponse contains the replacement Live proof challenge.
-// Domain and ChallengeTranscript are derived from the validated latest message.
-type LiveProofReissueResponse struct {
-	RequestID           string                   `json:"request_id"`
-	AgentID             string                   `json:"agent_id"`
-	Status              string                   `json:"status"`
-	Challenge           string                   `json:"challenge"`
-	ChallengeMessage    string                   `json:"challenge_message"`
-	Domain              string                   `json:"-"`
-	ChallengeTranscript *LiveChallengeTranscript `json:"-"`
 }
 
 // RegistryRevocationReason is an owner-authorized registry revocation reason.
@@ -521,8 +467,6 @@ type RegistryClient interface {
 
 	// Agent lifecycle
 	SubmitChallenge(ctx context.Context, fqdn string, req *ChallengeRequest) error
-	SubmitLiveProof(ctx context.Context, fqdn string, req *LiveProofRequest) (*LiveProofResponse, error)
-	ReissueLiveProof(ctx context.Context, fqdn string, req *LiveProofReissueRequest) (*LiveProofReissueResponse, error)
 	RevokeAgent(ctx context.Context, fqdn string, req *RevokeAgentRequest) (*LifecycleResponse, error)
 	RetireAgent(ctx context.Context, fqdn string, req *RetireAgentRequest) (*LifecycleResponse, error)
 	CancelAgent(ctx context.Context, fqdn string, agentID ...string) (*LifecycleResponse, error)
@@ -860,8 +804,7 @@ func (c *HTTPRegistryClient) CreateLiveAgent(ctx context.Context, req *LiveAgent
 	if err := validateRegistryIdempotencyKey(idempotencyKey); err != nil {
 		return nil, err
 	}
-	keyID, err := validateLivePublicJWK(req.PublicKey)
-	if err != nil {
+	if _, err := validateLivePublicJWK(req.PublicKey); err != nil {
 		return nil, err
 	}
 	normalized := *req
@@ -878,18 +821,13 @@ func (c *HTTPRegistryClient) CreateLiveAgent(ctx context.Context, req *LiveAgent
 	if err := validateLiveResponse(idempotencyKey, response.RequestID, response.AgentID, response.Status); err != nil {
 		return response, err
 	}
-	domain, transcript, err := parseLiveChallenge(response.Status, response.AgentID, response.Challenge, response.ChallengeMessage, keyID, "")
-	if err != nil {
-		return response, err
-	}
 	if response.Domain != "" {
-		wireDomain, err := NormalizeFQDN(response.Domain)
-		if err != nil || (domain != "" && wireDomain != domain) {
-			return response, NewValidationError("dnsid: Live response domain is invalid or conflicts with challenge", err)
+		domain, err := NormalizeFQDN(response.Domain)
+		if err != nil {
+			return response, NewValidationError("dnsid: Live response domain is invalid", err)
 		}
-		domain = wireDomain
+		response.Domain = domain
 	}
-	response.Domain, response.ChallengeTranscript = domain, transcript
 	return response, nil
 }
 
@@ -1077,65 +1015,6 @@ func (c *HTTPRegistryClient) SubmitChallenge(ctx context.Context, fqdn string, r
 	return c.doJSON(ctx, http.MethodPost, "/agent/"+url.PathEscape(fqdn)+"/challenge", req, nil)
 }
 
-// SubmitLiveProof submits proof of possession for a managed Live registration.
-// RequestID is also sent as the required Idempotency-Key header.
-func (c *HTTPRegistryClient) SubmitLiveProof(ctx context.Context, fqdn string, req *LiveProofRequest) (*LiveProofResponse, error) {
-	if c.api == RegistryAPIV2 {
-		return nil, c.unsupported("SubmitLiveProof")
-	}
-	if req == nil || req.Challenge == "" || req.PublicKey == nil || req.Signature == "" {
-		return nil, NewArgumentError("dnsid: request ID, challenge, public key, and signature are required", nil)
-	}
-	if err := validateRegistryIdempotencyKey(req.RequestID); err != nil {
-		return nil, err
-	}
-	if _, err := validateLivePublicJWK(req.PublicKey); err != nil {
-		return nil, err
-	}
-	response, err := registryJSONStatus[LiveProofResponse](c, ctx, http.MethodPost, "/agent/"+url.PathEscape(fqdn)+"/proof", req, http.StatusAccepted, map[string]string{"Idempotency-Key": req.RequestID})
-	if err != nil {
-		return nil, err
-	}
-	if err := validateLiveResponse(req.RequestID, response.RequestID, response.AgentID, response.Status); err != nil {
-		return nil, err
-	}
-	return response, nil
-}
-
-// ReissueLiveProof requests a replacement challenge for an expired Live proof.
-// RequestID is also sent as the required Idempotency-Key header.
-func (c *HTTPRegistryClient) ReissueLiveProof(ctx context.Context, fqdn string, req *LiveProofReissueRequest) (*LiveProofReissueResponse, error) {
-	if c.api == RegistryAPIV2 {
-		return nil, c.unsupported("ReissueLiveProof")
-	}
-	if req == nil || req.PublicKey == nil {
-		return nil, NewArgumentError("dnsid: request ID and original public key are required", nil)
-	}
-	if err := validateRegistryIdempotencyKey(req.RequestID); err != nil {
-		return nil, err
-	}
-	keyID, err := validateLivePublicJWK(req.PublicKey)
-	if err != nil {
-		return nil, err
-	}
-	response, err := registryJSONStatus[LiveProofReissueResponse](c, ctx, http.MethodPost, "/agent/"+url.PathEscape(fqdn)+"/proof/reissue", req, http.StatusAccepted, map[string]string{"Idempotency-Key": req.RequestID})
-	if err != nil {
-		return nil, err
-	}
-	if err := validateLiveResponse(req.RequestID, response.RequestID, response.AgentID, response.Status); err != nil {
-		return nil, err
-	}
-	if response.Challenge == "" || response.ChallengeMessage == "" {
-		return nil, NewValidationError("dnsid: incomplete Live challenge response", nil)
-	}
-	domain, transcript, err := parseLiveChallenge(response.Status, response.AgentID, response.Challenge, response.ChallengeMessage, keyID, fqdn)
-	if err != nil {
-		return nil, err
-	}
-	response.Domain, response.ChallengeTranscript = domain, transcript
-	return response, nil
-}
-
 // RevokeAgent revokes the immutable agent identity at fqdn with the supplied
 // reason. Revocation is a terminal lifecycle transition whose persistence and
 // transparency-log append are owned by the registry.
@@ -1287,8 +1166,6 @@ func validateLivePublicJWK(value any) (string, error) {
 	return thumbprint, nil
 }
 
-const liveChallengeProtocol = "dnsid-live-provisioning-pop/v1"
-
 func validateLiveResponse(requestID, responseRequestID, agentID, status string) error {
 	if responseRequestID == "" || agentID == "" || status == "" {
 		return NewValidationError("dnsid: incomplete Live registry response", nil)
@@ -1297,41 +1174,6 @@ func validateLiveResponse(requestID, responseRequestID, agentID, status string) 
 		return NewValidationError("dnsid: Live registry response request ID does not match the request", nil)
 	}
 	return nil
-}
-
-func parseLiveChallenge(status, agentID, challenge, encoded, expectedKeyID, expectedDomain string) (string, *LiveChallengeTranscript, error) {
-	if challenge == "" && encoded == "" && status != "challenge_pending" {
-		return "", nil, nil
-	}
-	if challenge == "" || encoded == "" {
-		return "", nil, NewValidationError("dnsid: incomplete Live challenge response", nil)
-	}
-	message, err := base64.RawURLEncoding.DecodeString(encoded)
-	if err != nil || base64.RawURLEncoding.EncodeToString(message) != encoded || !utf8.Valid(message) {
-		return "", nil, NewValidationError("dnsid: invalid Live challenge message encoding", err)
-	}
-	var transcript LiveChallengeTranscript
-	if err := json.Unmarshal(message, &transcript); err != nil {
-		return "", nil, NewValidationError("dnsid: invalid Live challenge transcript", err)
-	}
-	if transcript.Protocol != liveChallengeProtocol || transcript.OrgID == "" || transcript.AgentID == "" || transcript.FQDN == "" || transcript.KeyID == "" || transcript.Nonce == "" || transcript.ExpiresAt.IsZero() {
-		return "", nil, NewValidationError("dnsid: incomplete Live challenge transcript", nil)
-	}
-	if transcript.AgentID != agentID || transcript.Nonce != challenge || (expectedKeyID != "" && transcript.KeyID != expectedKeyID) {
-		return "", nil, NewValidationError("dnsid: Live challenge transcript does not match the response or public key", nil)
-	}
-	domain, err := NormalizeFQDN(transcript.FQDN)
-	if err != nil {
-		return "", nil, NewValidationError("dnsid: invalid Live challenge transcript domain", err)
-	}
-	if expectedDomain != "" {
-		expected, err := NormalizeFQDN(expectedDomain)
-		if err != nil || domain != expected {
-			return "", nil, NewValidationError("dnsid: Live challenge transcript domain does not match the proof route", err)
-		}
-	}
-	transcript.FQDN = domain
-	return domain, &transcript, nil
 }
 
 func validateRegistryIdempotencyKey(key string) error {

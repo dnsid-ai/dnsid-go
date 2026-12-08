@@ -278,17 +278,11 @@ type fakeRegistry struct {
 	createCalls       int
 	prepareCalls      int
 	prepareErr        error
-	proofCalls        int
-	reissueCalls      int
-	reissueErr        error
 	submissions       [][]byte
 	keys              []string
 	createErr         error
 	createResponseErr error
 	submitErr         error
-	challenge         bool
-	expired           bool
-	lostProof         bool
 	competing         bool
 	acceptedEntry     []byte
 	beforeSubmit      func()
@@ -315,23 +309,7 @@ func (r *fakeRegistry) CreateLiveAgent(_ context.Context, input *dnsid.LiveAgent
 		return nil, err
 	}
 	response := &dnsid.LiveProvisioningResponse{RequestID: key, AgentID: "agent-id", Status: r.status, Domain: r.responseDomain}
-	if r.challenge {
-		r.challengeResponse(response, "first")
-	}
 	return response, r.createResponseErr
-}
-func (r *fakeRegistry) challengeResponse(response *dnsid.LiveProvisioningResponse, nonce string) {
-	expires := time.Now().Add(time.Hour)
-	if r.expired {
-		expires = time.Now().Add(-time.Hour)
-	}
-	key, _ := parsePublicKey(r.initial)
-	thumb, _ := keyThumb(key)
-	transcript := dnsid.LiveChallengeTranscript{Protocol: "dnsid-live-provisioning-pop/v1", OrgID: testOrg, AgentID: "agent-id", FQDN: testDomain, KeyID: thumb, Nonce: nonce, ExpiresAt: expires.UTC().Truncate(time.Second)}
-	data, _ := json.Marshal(transcript)
-	response.Challenge = nonce
-	response.ChallengeMessage = base64.RawURLEncoding.EncodeToString(data)
-	response.Status = "challenge_pending"
 }
 func (r *fakeRegistry) GetAgentStatus(context.Context, string) (*dnsid.AgentDetail, error) {
 	if len(r.statuses) > 0 {
@@ -339,31 +317,6 @@ func (r *fakeRegistry) GetAgentStatus(context.Context, string) (*dnsid.AgentDeta
 		r.statuses = r.statuses[1:]
 	}
 	return &dnsid.AgentDetail{ID: "agent-id", Domain: testDomain, Name: r.name, Status: r.status, Managed: "dnsid", DNSPublished: true, OIDCIssuerURL: r.oidcIssuerURL, PublicationConfig: dnsid.PublicationConfig{PublishProfile: dnsid.DefaultPublishProfile, GovernanceID: r.f.gi, LogRef: testLR, StatusURL: "https://agent.example/status", KeyURL: "https://agent.example/ku", EntityKeyURL: "https://" + r.f.gi + "/ek"}}, nil
-}
-func (r *fakeRegistry) SubmitLiveProof(_ context.Context, _ string, request *dnsid.LiveProofRequest) (*dnsid.LiveProofResponse, error) {
-	r.proofCalls++
-	saved := r.f.document(r.name)
-	if saved.Proof == nil || saved.Proof.Signature != request.Signature || saved.Proof.Outcome != "submitting" {
-		r.f.t.Fatal("proof not persisted before submit")
-	}
-	if r.lostProof {
-		r.lostProof = false
-		return nil, &dnsid.RegistryAPIError{Cause: errors.New("lost proof response")}
-	}
-	return &dnsid.LiveProofResponse{RequestID: r.requestID, AgentID: "agent-id", Status: "accepted"}, nil
-}
-func (r *fakeRegistry) ReissueLiveProof(_ context.Context, domain string, request *dnsid.LiveProofReissueRequest) (*dnsid.LiveProofReissueResponse, error) {
-	r.reissueCalls++
-	if domain != testDomain || request.RequestID != r.requestID || !sameJSON(request.PublicKey, r.initial) {
-		r.f.t.Fatal("reissue changed operation or initial key")
-	}
-	if r.reissueErr != nil {
-		return nil, r.reissueErr
-	}
-	r.expired = false
-	response := &dnsid.LiveProvisioningResponse{}
-	r.challengeResponse(response, "replacement")
-	return &dnsid.LiveProofReissueResponse{RequestID: r.requestID, AgentID: "agent-id", Status: response.Status, Domain: testDomain, Challenge: response.Challenge, ChallengeMessage: response.ChallengeMessage}, nil
 }
 func (r *fakeRegistry) PrepareKeyRotation(context.Context, string, *dnsid.KeyRotationPreparationRequest, string) (*dnsid.PreparedRegistryEvent, error) {
 	return nil, errors.New("unexpected rotation")
@@ -745,29 +698,6 @@ func TestReplayWithoutDomainAndLostCreate(t *testing.T) {
 	}
 	if f.registry.requestID != key {
 		t.Fatal("changed replay key")
-	}
-}
-
-func TestProofExpiryAndLostResponse(t *testing.T) {
-	f := newFixture(t)
-	f.registry.challenge = true
-	f.registry.expired = true
-	f.registry.lostProof = true
-	id, err := f.client.Create(context.Background(), "proof")
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = id.Active(context.Background())
-	requireKind(t, err, Unresolved)
-	saved := f.document("proof")
-	if saved.Proof.Signature == "" || saved.Proof.Challenge != "replacement" {
-		t.Fatal("lost proof progress")
-	}
-	if _, err := id.Active(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	if f.registry.reissueCalls != 1 || f.registry.proofCalls != 1 {
-		t.Fatal("repeated accepted proof or reissue")
 	}
 }
 

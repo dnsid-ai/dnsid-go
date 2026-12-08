@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -62,7 +61,7 @@ func (c *fakeRegistryClient) CreateAgent(_ context.Context, _ *CreateAgentReques
 }
 
 func (c *fakeRegistryClient) CreateLiveAgent(_ context.Context, _ *LiveAgentRegistrationInput, requestID string) (*LiveProvisioningResponse, error) {
-	return &LiveProvisioningResponse{RequestID: requestID, AgentID: "test-id", Status: "challenge_pending"}, nil
+	return &LiveProvisioningResponse{RequestID: requestID, AgentID: "test-id", Status: "provisioning", Domain: "agent.example.com"}, nil
 }
 
 func (c *fakeRegistryClient) UnregisterAgent(_ context.Context, _ string) error { return nil }
@@ -81,14 +80,6 @@ func (c *fakeRegistryClient) GetAgentEvents(_ context.Context, _ string, _ *Even
 
 func (c *fakeRegistryClient) SubmitChallenge(_ context.Context, _ string, _ *ChallengeRequest) error {
 	return nil
-}
-
-func (c *fakeRegistryClient) SubmitLiveProof(_ context.Context, _ string, req *LiveProofRequest) (*LiveProofResponse, error) {
-	return &LiveProofResponse{RequestID: req.RequestID, AgentID: "test-id", Status: "provider_deferred"}, nil
-}
-
-func (c *fakeRegistryClient) ReissueLiveProof(_ context.Context, _ string, req *LiveProofReissueRequest) (*LiveProofReissueResponse, error) {
-	return &LiveProofReissueResponse{RequestID: req.RequestID, AgentID: "test-id", Status: "challenge_pending"}, nil
 }
 
 func (c *fakeRegistryClient) RevokeAgent(_ context.Context, _ string, req *RevokeAgentRequest) (*LifecycleResponse, error) {
@@ -687,35 +678,8 @@ func TestHTTPRegistryClient_SubmitChallenge(t *testing.T) {
 	}
 }
 
-func liveChallengeMessage(t *testing.T, agentID, domain, keyID, nonce string) string {
-	t.Helper()
-	message, err := json.Marshal(LiveChallengeTranscript{
-		Protocol: liveChallengeProtocol, OrgID: "org-1", AgentID: agentID,
-		FQDN: domain, KeyID: keyID, Nonce: nonce, ExpiresAt: time.Now().Add(time.Hour).UTC(),
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return base64.RawURLEncoding.EncodeToString(message)
-}
-
-func TestParseLiveChallenge_RejectsInvalidAndAllowsEmptyReplay(t *testing.T) {
-	if domain, transcript, err := parseLiveChallenge("provider_deferred", "agent-1", "", "", "", ""); err != nil || domain != "" || transcript != nil {
-		t.Fatalf("empty replay challenge = %q, %#v, %v", domain, transcript, err)
-	}
-	if _, _, err := parseLiveChallenge("challenge_pending", "agent-1", "challenge", "not-base64!", "key-1", ""); err == nil {
-		t.Fatal("invalid challenge transcript accepted")
-	}
-	message := liveChallengeMessage(t, "agent-1", "live.example.com", "key-1", "challenge")
-	if _, _, err := parseLiveChallenge("challenge_pending", "agent-1", "challenge", message, "other-key", ""); err == nil {
-		t.Fatal("challenge transcript for another key accepted")
-	}
-}
-
 func TestHTTPRegistryClient_CreateLiveAgent(t *testing.T) {
 	publicKey := GenerateEd25519KeyProvider().JWK()
-	keyID, _ := (&JWK{key: publicKey}).Thumbprint()
-	challengeMessage := liveChallengeMessage(t, "agent-1", "live.example.com", keyID, "challenge")
 	calls := 0
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls++
@@ -746,8 +710,7 @@ func TestHTTPRegistryClient_CreateLiveAgent(t *testing.T) {
 			return
 		}
 		json.NewEncoder(w).Encode(LiveProvisioningResponse{
-			RequestID: "live-1", AgentID: "agent-1", Status: "challenge_pending",
-			Challenge: "challenge", ChallengeMessage: challengeMessage,
+			RequestID: "live-1", AgentID: "agent-1", Status: "provisioning", Domain: "Live.Example.Com.",
 		})
 	}))
 	defer srv.Close()
@@ -757,7 +720,7 @@ func TestHTTPRegistryClient_CreateLiveAgent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateLiveAgent: %v", err)
 	}
-	if resp.RequestID != "live-1" || resp.AgentID != "agent-1" || resp.Domain != "live.example.com" || resp.ChallengeTranscript == nil || resp.ChallengeTranscript.KeyID != keyID {
+	if resp.RequestID != "live-1" || resp.AgentID != "agent-1" || resp.Domain != "live.example.com" {
 		t.Fatalf("Live response = %+v", resp)
 	}
 	if _, err := client.CreateLiveAgent(context.Background(), &LiveAgentRegistrationInput{PublicKey: publicKey}, ""); err == nil || calls != 1 {
@@ -767,7 +730,7 @@ func TestHTTPRegistryClient_CreateLiveAgent(t *testing.T) {
 		t.Fatalf("CreateLiveAgent accepted HTTP 201: calls=%d err=%v", calls, err)
 	}
 	replay, err := client.CreateLiveAgent(context.Background(), &LiveAgentRegistrationInput{PublicKey: publicKey}, "live-replay")
-	if err != nil || replay.Status != "provider_deferred" || replay.ChallengeTranscript != nil {
+	if err != nil || replay.Status != "provider_deferred" || replay.Domain != "" {
 		t.Fatalf("CreateLiveAgent replay = %+v, %v", replay, err)
 	}
 	for _, invalid := range []any{
@@ -784,103 +747,15 @@ func TestHTTPRegistryClient_CreateLiveAgent(t *testing.T) {
 	}
 }
 
-func TestHTTPRegistryClient_LiveProofOperations(t *testing.T) {
-	publicKey := GenerateEd25519KeyProvider().JWK()
-	keyID, _ := (&JWK{key: publicKey}).Thumbprint()
-	reissueMessage := liveChallengeMessage(t, "agent-1", "agent.example.com", keyID, "new")
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost || r.Header.Get("Idempotency-Key") != "live-1" {
-			t.Errorf("unexpected request: %s %s", r.Method, r.Header.Get("Idempotency-Key"))
-		}
-		switch r.URL.Path {
-		case "/api/v1/agent/agent.example.com/proof":
-			var req LiveProofRequest
-			json.NewDecoder(r.Body).Decode(&req)
-			if req.RequestID != "live-1" || req.Challenge != "challenge" || req.Signature != "signature" {
-				t.Errorf("proof request = %+v", req)
-			}
-			w.WriteHeader(http.StatusAccepted)
-			json.NewEncoder(w).Encode(LiveProofResponse{RequestID: "live-1", AgentID: "agent-1", Status: "provider_deferred"})
-		case "/api/v1/agent/agent.example.com/proof/reissue":
-			var body map[string]any
-			json.NewDecoder(r.Body).Decode(&body)
-			if body["request_id"] != "live-1" || len(body) != 1 {
-				t.Errorf("reissue request = %+v", body)
-			}
-			w.WriteHeader(http.StatusAccepted)
-			json.NewEncoder(w).Encode(LiveProofReissueResponse{RequestID: "live-1", AgentID: "agent-1", Status: "challenge_pending", Challenge: "new", ChallengeMessage: reissueMessage})
-		default:
-			t.Errorf("unexpected path %q", r.URL.Path)
-		}
-	}))
-	defer srv.Close()
-
-	client := &HTTPRegistryClient{baseURL: srv.URL, client: srv.Client()}
-	proof, err := client.SubmitLiveProof(context.Background(), "agent.example.com", &LiveProofRequest{
-		RequestID: "live-1", Challenge: "challenge", PublicKey: publicKey, Signature: "signature",
-	})
-	if err != nil || proof.Status != "provider_deferred" {
-		t.Fatalf("SubmitLiveProof = %+v, %v", proof, err)
-	}
-	reissue, err := client.ReissueLiveProof(context.Background(), "agent.example.com", &LiveProofReissueRequest{RequestID: "live-1", PublicKey: publicKey})
-	if err != nil || reissue.Challenge != "new" || reissue.Domain != "agent.example.com" || reissue.ChallengeTranscript == nil || reissue.ChallengeTranscript.Nonce != "new" {
-		t.Fatalf("ReissueLiveProof = %+v, %v", reissue, err)
-	}
-}
-
-func TestHTTPRegistryClient_ReissueLiveProofRejectsUnboundOrInvalidKey(t *testing.T) {
-	publicKey := GenerateEd25519KeyProvider().JWK()
-	otherKeyID, _ := (&JWK{key: GenerateEd25519KeyProvider().JWK()}).Thumbprint()
-	otherKeyMessage := liveChallengeMessage(t, "agent-1", "agent.example.com", otherKeyID, "new")
-	calls := 0
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		calls++
-		requestID := r.Header.Get("Idempotency-Key")
-		response := LiveProofReissueResponse{RequestID: requestID, AgentID: "agent-1", Status: "challenge_pending"}
-		if requestID == "wrong-key" {
-			response.Challenge = "new"
-			response.ChallengeMessage = otherKeyMessage
-		} else {
-			response.Status = "unexpected"
-		}
-		w.WriteHeader(http.StatusAccepted)
-		json.NewEncoder(w).Encode(response)
-	}))
-	defer srv.Close()
-
-	client := &HTTPRegistryClient{baseURL: srv.URL, client: srv.Client()}
-	if _, err := client.ReissueLiveProof(context.Background(), "agent.example.com", &LiveProofReissueRequest{RequestID: "wrong-key", PublicKey: publicKey}); err == nil {
-		t.Fatal("ReissueLiveProof accepted a challenge for another key")
-	}
-	if _, err := client.ReissueLiveProof(context.Background(), "agent.example.com", &LiveProofReissueRequest{RequestID: "status-bypass", PublicKey: publicKey}); err == nil {
-		t.Fatal("ReissueLiveProof accepted a response without a replacement challenge")
-	}
-	for _, invalid := range []any{
-		nil,
-		GenerateES256KeyProvider().JWK(),
-		map[string]any{"kty": "OKP", "crv": "Ed25519", "alg": "EdDSA", "x": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "d": "private"},
-	} {
-		if _, err := client.ReissueLiveProof(context.Background(), "agent.example.com", &LiveProofReissueRequest{RequestID: "invalid-key", PublicKey: invalid}); err == nil {
-			t.Fatalf("ReissueLiveProof accepted invalid original key: %#v", invalid)
-		}
-	}
-	if calls != 2 {
-		t.Fatalf("ReissueLiveProof dispatched an invalid key: calls=%d", calls)
-	}
-}
-
 func TestHTTPRegistryClient_RejectsInvalidLiveResponseFields(t *testing.T) {
 	publicKey := GenerateEd25519KeyProvider().JWK()
-	keyID, _ := (&JWK{key: publicKey}).Thumbprint()
-	challengeMessage := liveChallengeMessage(t, "agent-1", "agent.example.com", keyID, "challenge")
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requestID := r.Header.Get("Idempotency-Key")
 		body := map[string]any{
-			"request_id":        requestID,
-			"agent_id":          "agent-1",
-			"status":            "challenge_pending",
-			"challenge":         "challenge",
-			"challenge_message": challengeMessage,
+			"request_id": requestID,
+			"agent_id":   "agent-1",
+			"status":     "provisioning",
+			"domain":     "agent.example.com",
 		}
 		switch {
 		case strings.HasSuffix(requestID, "-missing-request-id"):
@@ -904,14 +779,6 @@ func TestHTTPRegistryClient_RejectsInvalidLiveResponseFields(t *testing.T) {
 	}{
 		{"registration", func(requestID string) error {
 			_, err := client.CreateLiveAgent(context.Background(), &LiveAgentRegistrationInput{PublicKey: publicKey}, requestID)
-			return err
-		}},
-		{"proof", func(requestID string) error {
-			_, err := client.SubmitLiveProof(context.Background(), "agent.example.com", &LiveProofRequest{RequestID: requestID, Challenge: "challenge", PublicKey: publicKey, Signature: "signature"})
-			return err
-		}},
-		{"reissue", func(requestID string) error {
-			_, err := client.ReissueLiveProof(context.Background(), "agent.example.com", &LiveProofReissueRequest{RequestID: requestID, PublicKey: publicKey})
 			return err
 		}},
 	}
