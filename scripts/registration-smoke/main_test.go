@@ -3,9 +3,12 @@
 package main
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	dnsid "github.com/dnsid-ai/dnsid-go"
 )
 
 func TestCheckTarget(t *testing.T) {
@@ -65,6 +68,33 @@ func TestProofGuard(t *testing.T) {
 	}
 	if err := clean.check(0); err == nil {
 		t.Fatal("ordinary challenge calls must fail the Live-only expectation")
+	}
+}
+
+func TestChallengeOmitsUnsupportedTier(t *testing.T) {
+	requests := make(chan map[string]any, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Error(err)
+		}
+		requests <- body
+		w.WriteHeader(http.StatusBadRequest)
+	}))
+	defer server.Close()
+	client, err := dnsid.NewRegistryClientWithOptions(server.URL, dnsid.WithRegistryHTTPClient(server.Client()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := challenge(t.Context(), client, t.TempDir(), "smoke"); err == nil {
+		t.Fatal("fixture rejection must stop registration")
+	}
+	body := <-requests
+	if _, present := body["tier"]; present {
+		t.Fatal("non-Live registration must omit tier: v1 only accepts live or omitted")
+	}
+	if body["environment"] != "sandbox" || body["managed"] != true || body["public_key"] == nil {
+		t.Fatal("sandbox registration lost its environment, custody or operational key")
 	}
 }
 

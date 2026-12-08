@@ -204,7 +204,7 @@ func challenge(ctx context.Context, registry *dnsid.HTTPRegistryClient, director
 	// The same state and name replay the same creation, including after response loss.
 	hash := sha256.Sum256([]byte(name + "\x00" + provider.ListKeyIds()[0]))
 	created, err := registry.CreateAgentWithIdempotencyKey(ctx, &dnsid.CreateAgentRequest{
-		Tier: "sandbox", Environment: "sandbox", Managed: true, PublicKey: provider.JWK(),
+		Environment: "sandbox", Managed: true, PublicKey: provider.JWK(),
 	}, fmt.Sprintf("go-smoke-nonlive-%x", hash))
 	if err != nil {
 		return err
