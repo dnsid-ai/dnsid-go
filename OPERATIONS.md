@@ -89,14 +89,11 @@ when the entry's `lr` parses, the server reports a different stream as
 those bytes. A status read that returns 404 with `error` `not_found` rejects
 the saved bytes with `errorCode` `not_found`. Other 404 responses remain unresolved.
 
-Managed issuance and rotation require a stable `OperationID` on both APIs,
-saved as `operation_id` before submission and preserved through recovery. V1
-also requires the separate transport `IdempotencyKey`; it may equal the operation
-ID. V2 recovery does not require `idempotency_key`, and the adapter never sends
-an `Idempotency-Key` header. Missing operation IDs are rejected even if a
-transport key is present. See [COMPATIBILITY.md](COMPATIBILITY.md) before loading
-older recovery records. Never regenerate signed bytes or replace their saved
-registry, stream, or key bindings to add an operation ID.
+Managed issuance and rotation retain the existing `IdempotencyKey` on both
+APIs. V1 sends it as transport metadata; v2 uses it only as the local recovery
+identifier and sends no `Idempotency-Key` header. Keep the key, exact signed
+bytes, and saved registry, stream, and key bindings unchanged during recovery.
+Existing records need no additional operation-identifier field.
 
 Every v2 `SubmitPreparedEvent` call reads registration status first, so resuming
 a queued or unknown outcome is the same call.

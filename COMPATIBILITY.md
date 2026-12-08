@@ -88,15 +88,10 @@ precedence. The `HTTPSFetcher` method signature is unchanged.
 
 ### Managed recovery records and injected clients
 
-Managed issuance and rotation now require `OperationID` in their options and
-persist it as `operation_id`. It stays unchanged through retries and recovery on
-both APIs. The separate `IdempotencyKey` remains required on v1; v2 recovery
-accepts its omission. An idempotency key does not substitute for a missing
-operation ID. Older recovery records without `operation_id`, including Foundry
-issuance records, are rejected. Before upgrading, explicitly establish and save
-the stable operation identity without changing signed bytes or registry, stream,
-and key bindings. Foundry issuance IDs use `foundry.IssuanceKey(requestID)`.
-Keep the v1 transport key unchanged. There is no automatic migration.
+Managed issuance and rotation retain the existing `IdempotencyKey` and exact
+signed bytes on both APIs. V2 uses the key only as a local recovery identifier
+and sends no `Idempotency-Key` header. Existing records, including Foundry
+issuance records, need no additional operation-identifier field or migration.
 
 Prepared-event clients, including Foundry dependencies, must implement
 `RegistryTarget() dnsid.RegistryConfig` with a canonical URL and resolved

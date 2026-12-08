@@ -413,16 +413,16 @@ type RecoveryDocument struct {
 ```
 
 <a name="ParseRecoveryDocument"></a>
-### func [ParseRecoveryDocument](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/document.go#L79>)
+### func [ParseRecoveryDocument](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/document.go#L77>)
 
 ```go
 func ParseRecoveryDocument(data []byte) (*RecoveryDocument, error)
 ```
 
-ParseRecoveryDocument rejects corrupt, duplicate, invalid\-Unicode, and unsupported recovery documents. Unknown members are retained on export. Issuance operations require an explicit OperationID equal to IssuanceKey\(RequestID\). Records without it need explicit migration; the transport key is not a substitute.
+ParseRecoveryDocument rejects corrupt, duplicate, invalid\-Unicode, and unsupported recovery documents. Unknown members are retained on export.
 
 <a name="RecoveryDocument.Export"></a>
-### func \(\*RecoveryDocument\) [Export](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/document.go#L155>)
+### func \(\*RecoveryDocument\) [Export](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/document.go#L153>)
 
 ```go
 func (d *RecoveryDocument) Export() ([]byte, error)

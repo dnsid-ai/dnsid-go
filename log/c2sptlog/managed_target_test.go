@@ -43,14 +43,11 @@ func TestManagedRecovery_RegistryBindings(t *testing.T) {
 				store := &memoryManagedIssuanceStore{}
 				controls := 0
 				activation := ManagedIssuanceActivationControllerFunc(func(context.Context, bool) error { controls++; return nil })
-				_, err := BeginManagedIssuance(ctx, ManagedIssuanceOptions{Domain: "agent.example.com", GovernanceID: "example.com", Client: client, EntityPublicKey: entity.JWK(), KeyProvider: key, RegistryClient: registry, OperationID: "issuance", IdempotencyKey: "issuance", Store: store, ActivationControl: activation})
+				_, err := BeginManagedIssuance(ctx, ManagedIssuanceOptions{Domain: "agent.example.com", GovernanceID: "example.com", Client: client, EntityPublicKey: entity.JWK(), KeyProvider: key, RegistryClient: registry, IdempotencyKey: "issuance", Store: store, ActivationControl: activation})
 				if err != nil {
 					t.Fatal(err)
 				}
 				store.state.RegistryTarget = tc.saved
-				if tc.saved.API == dnsid.RegistryAPIV2 {
-					store.state.IdempotencyKey = ""
-				}
 				before := cloneManagedIssuance(store.state)
 				writes, calls := len(store.persisted), controls
 				result, err := ResumeManagedIssuance(ctx, ResumeManagedIssuanceOptions{Domain: before.Domain, Client: client, EntityPublicKey: entity.JWK(), KeyProvider: key, RegistryClient: targetedRegistry{registry, tc.client}, Store: store, ActivationControl: activation})
@@ -61,7 +58,7 @@ func TestManagedRecovery_RegistryBindings(t *testing.T) {
 					t.Fatal("recovery prepared or changed bytes")
 				}
 				if tc.valid {
-					if result.RegistryTarget != tc.client || result.OperationID != before.OperationID || len(registry.submissions) != 2 || !bytes.Equal(registry.submissions[0], registry.submissions[1]) || registry.idempotencyKeys[1] != before.IdempotencyKey {
+					if result.RegistryTarget != tc.client || len(registry.submissions) != 2 || !bytes.Equal(registry.submissions[0], registry.submissions[1]) || registry.idempotencyKeys[0] != registry.idempotencyKeys[1] {
 						t.Fatalf("recovery lost bindings: %+v", result)
 					}
 				} else if len(registry.submissions) != 1 || len(store.persisted) != writes || controls != calls || store.state.RegistryTarget != tc.saved {
@@ -75,14 +72,11 @@ func TestManagedRecovery_RegistryBindings(t *testing.T) {
 				writes, controls := 0, 0
 				store := ManagedKeyRotationStoreFunc(func(context.Context, *ManagedKeyRotationState) error { writes++; return nil })
 				signing := ApplicationSigningControllerFunc(func(context.Context, bool) error { controls++; return nil })
-				rotation, err := RotateManagedOperationalKey(ctx, ManagedKeyRotationOptions{Domain: "agent.example.com", Client: client, KeyProvider: key, RegistryClient: registry, OperationID: "rotation", IdempotencyKey: "rotation", Store: store, ApplicationSigning: signing, Publication: publication})
+				rotation, err := RotateManagedOperationalKey(ctx, ManagedKeyRotationOptions{Domain: "agent.example.com", Client: client, KeyProvider: key, RegistryClient: registry, IdempotencyKey: "rotation", Store: store, ApplicationSigning: signing, Publication: publication})
 				if err != nil {
 					t.Fatal(err)
 				}
 				rotation.RegistryTarget = tc.saved
-				if tc.saved.API == dnsid.RegistryAPIV2 {
-					rotation.IdempotencyKey = ""
-				}
 				before := cloneManagedRotation(rotation)
 				oldWrites, oldControls := writes, controls
 				result, err := ResumeManagedOperationalKeyRotation(ctx, ResumeManagedKeyRotationOptions{Client: client, Rotation: rotation, KeyProvider: key, RegistryClient: targetedRegistry{registry, tc.client}, Store: store, ApplicationSigning: signing, Publication: publication})
@@ -94,7 +88,7 @@ func TestManagedRecovery_RegistryBindings(t *testing.T) {
 					t.Fatal("recovery changed keys, prepared, or changed bytes")
 				}
 				if tc.valid {
-					if result.RegistryTarget != tc.client || result.OperationID != before.OperationID || len(registry.submissions) != 2 || !bytes.Equal(registry.submissions[0], registry.submissions[1]) || registry.idempotencyKeys[1] != before.IdempotencyKey {
+					if result.RegistryTarget != tc.client || len(registry.submissions) != 2 || !bytes.Equal(registry.submissions[0], registry.submissions[1]) || registry.idempotencyKeys[0] != registry.idempotencyKeys[1] {
 						t.Fatalf("recovery lost bindings: %+v", result)
 					}
 				} else if len(registry.submissions) != 1 || writes != oldWrites || controls != oldControls {

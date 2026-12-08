@@ -14,12 +14,11 @@ import (
 )
 
 // ManagedKeyRotationState is the durable recovery record for one
-// registry-managed operational-key rotation. OperationID and EntryBytes are
-// immutable once first persisted. OperationID is required on both registry APIs;
-// IdempotencyKey is separate transport metadata required only on v1.
+// registry-managed operational-key rotation. EntryBytes and IdempotencyKey
+// are immutable once first persisted and are retained for recovery. V1 sends
+// the key on retries; v2 uses it only as the local operation key.
 // Activated with ApplicationSigningPaused false is the terminal state.
 type ManagedKeyRotationState struct {
-	OperationID              string                  `json:"operation_id"`
 	RegistryTarget           dnsid.RegistryConfig    `json:"registry_target"`
 	Domain                   string                  `json:"domain"`
 	LogReference             string                  `json:"log_reference"`
@@ -29,7 +28,7 @@ type ManagedKeyRotationState struct {
 	NewThumbprint            string                  `json:"new_thumbprint"`
 	EntryBytes               []byte                  `json:"entry_bytes"`
 	EntryHash                string                  `json:"entry_hash"`
-	IdempotencyKey           string                  `json:"idempotency_key,omitempty"`
+	IdempotencyKey           string                  `json:"idempotency_key"`
 	Submission               *dnsid.SubmissionResult `json:"submission,omitempty"`
 	Activated                bool                    `json:"activated"`
 	ApplicationSigningPaused bool                    `json:"application_signing_paused"`
@@ -70,13 +69,10 @@ func (f ApplicationSigningControllerFunc) SetApplicationSigningPaused(ctx contex
 // ManagedKeyRotationOptions configures a new managed operational-key rotation.
 // Store and ApplicationSigning are mandatory durability and safety boundaries.
 type ManagedKeyRotationOptions struct {
-	// OperationID is the stable local identifier retained through recovery on both APIs.
-	OperationID    string
-	Domain         string
-	Client         *Client
-	KeyProvider    dnsid.KeyProvider
-	RegistryClient dnsid.RegistryPreparedEventClient
-	// IdempotencyKey is required on v1; omitted or ignored on v2.
+	Domain             string
+	Client             *Client
+	KeyProvider        dnsid.KeyProvider
+	RegistryClient     dnsid.RegistryPreparedEventClient
 	IdempotencyKey     string
 	Store              ManagedKeyRotationStore
 	ApplicationSigning ApplicationSigningController
@@ -188,7 +184,7 @@ func RotateManagedOperationalKey(ctx context.Context, opts ManagedKeyRotationOpt
 	if err != nil {
 		return nil, err
 	}
-	if err := validateManagedOperation(opts.OperationID, opts.IdempotencyKey, opts.RegistryClient.RegistryTarget().API); err != nil {
+	if err := validateManagedIdempotencyKey(opts.IdempotencyKey); err != nil {
 		return nil, err
 	}
 	previousKey := opts.KeyProvider.JWK()
@@ -240,7 +236,6 @@ func RotateManagedOperationalKey(ctx context.Context, opts ManagedKeyRotationOpt
 	}
 	entryHash := sha256.Sum256(entryBytes)
 	rotation := &ManagedKeyRotationState{
-		OperationID:              opts.OperationID,
 		RegistryTarget:           opts.RegistryClient.RegistryTarget(),
 		Domain:                   domain,
 		LogReference:             opts.Client.ref.String(),
@@ -264,8 +259,8 @@ func RotateManagedOperationalKey(ctx context.Context, opts ManagedKeyRotationOpt
 
 // ResumeManagedOperationalKeyRotation continues a persisted rotation from its
 // saved state:
-//   - not accepted: pause signing and resubmit the exact saved bytes through the
-//     adapter, retaining OperationID and the v1 transport key; v2 needs no key;
+//   - not accepted: pause signing and resubmit the exact saved bytes with the
+//     same operation key through the adapter, which reconciles unknown outcomes;
 //   - accepted, not activated: pause signing, verify the new publication, then
 //     activate the new key and resume signing;
 //   - activated, signing paused: resume signing without network calls;
@@ -278,7 +273,7 @@ func ResumeManagedOperationalKeyRotation(ctx context.Context, opts ResumeManaged
 		return nil, err
 	}
 	rotation := cloneManagedRotation(opts.Rotation)
-	if rotation == nil || rotation.Domain == "" || rotation.LogReference == "" || len(rotation.EntryBytes) == 0 || rotation.OperationID == "" || rotation.PreviousKid == "" || rotation.PreviousThumbprint == "" || rotation.NewKid == "" || rotation.NewThumbprint == "" {
+	if rotation == nil || rotation.Domain == "" || rotation.LogReference == "" || len(rotation.EntryBytes) == 0 || validateManagedIdempotencyKey(rotation.IdempotencyKey) != nil || rotation.PreviousKid == "" || rotation.PreviousThumbprint == "" || rotation.NewKid == "" || rotation.NewThumbprint == "" {
 		return nil, dnsid.NewArgumentError("dnsid: complete persisted managed key rotation state is required", nil)
 	}
 	if err := validateManagedTarget(opts.RegistryClient, &rotation.RegistryTarget); err != nil {
@@ -394,12 +389,9 @@ func validateManagedRotationDependencies(provider dnsid.KeyProvider, registry dn
 	}
 }
 
-func validateManagedOperation(operationID, key string, api dnsid.RegistryAPI) error {
-	if operationID == "" {
-		return dnsid.NewArgumentError("dnsid: managed operation ID is required on both registry APIs", nil)
-	}
-	if api != dnsid.RegistryAPIV2 && (len(key) == 0 || len(key) > 200 || strings.TrimSpace(key) != key) {
-		return dnsid.NewArgumentError("dnsid: v1 managed operation idempotency key must be 1 to 200 bytes without surrounding whitespace", nil)
+func validateManagedIdempotencyKey(key string) error {
+	if len(key) == 0 || len(key) > 200 || strings.TrimSpace(key) != key {
+		return dnsid.NewArgumentError("dnsid: managed key rotation idempotency key must be 1 to 200 bytes without surrounding whitespace", nil)
 	}
 	return nil
 }
@@ -408,7 +400,7 @@ func validatePersistedManagedRotation(rotation *ManagedKeyRotationState) error {
 	if err := rotation.RegistryTarget.Validate(); err != nil {
 		return err
 	}
-	if err := validateManagedOperation(rotation.OperationID, rotation.IdempotencyKey, rotation.RegistryTarget.API); err != nil {
+	if err := validateManagedIdempotencyKey(rotation.IdempotencyKey); err != nil {
 		return err
 	}
 	domain, err := dnsid.NormalizeFQDN(rotation.Domain)
