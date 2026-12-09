@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.51.0] - 2026-12-09
+
+### Features
+
+- feat!: (foundry)retire Live registration nonce/proof exchange (#173) ([#174](https://github.com/dnsid-ai/dnsid-go/pull/174))
+
+### Bug Fixes
+
+- fix: align verification and recovery with compliance design ([#194](https://github.com/dnsid-ai/dnsid-go/pull/194))
+
+### Other
+
+- build(deps): bump taiki-e/install-action from 2.90.3 to 2.90.11 ([#186](https://github.com/dnsid-ai/dnsid-go/pull/186))
+- build(deps): bump anchore/sbom-action from 0.24.3 to 0.24.4 ([#185](https://github.com/dnsid-ai/dnsid-go/pull/185))
+- build(deps): bump actions/setup-go from 7.0.0 to 7.1.0 ([#183](https://github.com/dnsid-ai/dnsid-go/pull/183))
+- build(deps): bump dnsid-ai/github-actions/.github/workflows/security-go.yml ([#187](https://github.com/dnsid-ai/dnsid-go/pull/187))
+
 ## [0.50.1] - 2026-12-08
 
 ### Documentation
