@@ -442,6 +442,9 @@ type RegistryClientControlledPublisher interface {
 // RegistryPreparedEventClient is the capability required for prepared C2SP
 // transparency-log preparation and submission transport. Implementations and
 // wrappers must retain the resolved, non-secret management target.
+// Prepared-event idempotency keys are required on v1. On v2, an empty string
+// represents omission; supplied keys are ignored without validation or transmission.
+// Managed coordinators retain their existing IdempotencyKey on both APIs.
 type RegistryPreparedEventClient interface {
 	// RegistryTarget identifies the resolved target, including through wrappers.
 	RegistryTarget() RegistryConfig
@@ -1187,7 +1190,9 @@ func validateRegistryIdempotencyKey(key string) error {
 // event for fqdn. The returned entry bytes are untrusted: parse and validate
 // them against a strict parse of the entry's signed lr before signing. On v1,
 // the idempotency key must be 1 to 200 bytes without surrounding whitespace and
-// retries reuse it. V2 does not send the key.
+// retries reuse it. V2 accepts an empty key as omission and ignores any supplied
+// key without validating or sending it. Managed coordinators retain their
+// existing IdempotencyKey and exact signed bytes on both APIs.
 func (c *HTTPRegistryClient) PrepareIssuance(ctx context.Context, fqdn, idempotencyKey string) (*PreparedRegistryEvent, error) {
 	headers, err := c.adapter().headers(idempotencyKey)
 	if err != nil {
@@ -1202,7 +1207,9 @@ func (c *HTTPRegistryClient) PrepareIssuance(ctx context.Context, fqdn, idempote
 
 // PrepareKeyRotation prepares untrusted rotation bytes with the selected API.
 // Parse and validate them against the saved stream before signing. V1 reserves
-// the predecessor with the idempotency key; v2 sends no key and reserves nothing.
+// the predecessor with a valid idempotency key; v2 reserves nothing and ignores
+// the key without validation or transmission. Pass an empty key to omit it on v2.
+// Managed rotation retains its existing IdempotencyKey and saved bytes.
 func (c *HTTPRegistryClient) PrepareKeyRotation(ctx context.Context, fqdn string, req *KeyRotationPreparationRequest, idempotencyKey string) (*PreparedRegistryEvent, error) {
 	if req == nil || req.PreviousKeyID == "" || req.PublicKey == nil {
 		return nil, NewArgumentError("dnsid: previous key ID and public key are required", nil)
@@ -1228,6 +1235,9 @@ func (c *HTTPRegistryClient) PrepareKeyRotation(ctx context.Context, fqdn string
 // SubmitPreparedEvent submits exact signed bytes. For v2 it reads the
 // registration first and sends only bytes the server has not taken; search,
 // which may be nil, resolves bytes that a later entry or registration passed.
+// V1 requires a valid idempotency key; v2 accepts an empty key as omission and
+// ignores supplied keys without validating or sending them. Managed workflows
+// retain their existing IdempotencyKey and exact bytes on both APIs.
 func (c *HTTPRegistryClient) SubmitPreparedEvent(ctx context.Context, fqdn string, entryBytes []byte, idempotencyKey string, search SubmissionSearch) (*SubmissionResult, error) {
 	if len(entryBytes) == 0 || len(entryBytes) > 65535 {
 		return nil, NewArgumentError("dnsid: prepared event must be between 1 and 65535 bytes", nil)

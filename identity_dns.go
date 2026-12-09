@@ -24,7 +24,7 @@ func readLimited(r io.Reader, max int) ([]byte, error) {
 		return nil, err
 	}
 	if len(data) > max {
-		return nil, fmt.Errorf("response body exceeds %d bytes", max)
+		return nil, NewValidationError(fmt.Sprintf("response body exceeds %d bytes", max), nil)
 	}
 	return data, nil
 }

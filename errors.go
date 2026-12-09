@@ -17,6 +17,9 @@ const (
 	VerificationCodeRecordInvalid     VerificationCode = "record_invalid"
 	VerificationCodeSignatureInvalid  VerificationCode = "signature_invalid"
 	VerificationCodeTLSError          VerificationCode = "tls_error"
+	VerificationCodeFetchPolicyDenied VerificationCode = "fetch_policy_denied"
+	VerificationCodeHTTPError         VerificationCode = "http_error"
+	VerificationCodeJWKSUnavailable   VerificationCode = "jwks_unavailable"
 	VerificationCodeKeyAgeExceeded    VerificationCode = "key_age_exceeded"
 	VerificationCodeStatusUnavailable VerificationCode = "status_unavailable"
 	VerificationCodeStatusNotActive   VerificationCode = "status_not_active"
@@ -43,10 +46,6 @@ const (
 	VerificationCodeLogInconsistent   VerificationCode = "LOG_INCONSISTENT"
 	VerificationCodeCheckpointStore   VerificationCode = "CHECKPOINT_STORE_ERROR"
 )
-
-// VerificationCodeJWKSUnavailable is a Go binding extension for JWKS fetch
-// failures, which the core contract does not otherwise name.
-const VerificationCodeJWKSUnavailable VerificationCode = "jwks_unavailable"
 
 // Application-profile codes retained for JOSE, HTTP-signature, and OIDC
 // callers. Core VerifyDomain does not emit these codes.
@@ -168,7 +167,7 @@ func NewArgumentError(msg string, cause error) *ArgumentError {
 // failure; Transient indicates whether retrying might succeed.
 //
 // Fields are unexported and accessed via Code(), Transient(),
-// AgentState(), and Message(). This prevents accidental mutation of the
+// AgentState(), HTTPStatus(), and Message(). This prevents accidental mutation of the
 // package-level sentinel values (ErrTokenExpired, ErrTXTRecordNotFound,
 // etc.) that callers may obtain via errors.As. The wrapped cause is
 // exposed via Unwrap().
@@ -176,6 +175,7 @@ type VerificationError struct {
 	code       VerificationCode
 	transient  bool
 	agentState AgentState
+	httpStatus int
 	message    string
 	cause      error
 	// Observed identity for VerificationCodeCounterpartyNotAccepted only.
@@ -186,10 +186,16 @@ type VerificationError struct {
 // VerificationErrorOption configures optional fields on a VerificationError.
 type VerificationErrorOption func(*VerificationError)
 
-// WithAgentState attaches an agent state to a VerificationError.
-// Used when a status check returned a specific state (e.g. "revoked").
+// WithAgentState records a validated non-ACTIVE state for StatusNotActive.
+// Never infer an agent state from an HTTP response status.
 func WithAgentState(state AgentState) VerificationErrorOption {
 	return func(e *VerificationError) { e.agentState = state }
+}
+
+// WithHTTPStatus records the unexpected response status for VerificationCodeHTTPError.
+// A zero value means no HTTP response status is available.
+func WithHTTPStatus(status int) VerificationErrorOption {
+	return func(e *VerificationError) { e.httpStatus = status }
 }
 
 // WithVerifiedIdentity records the observed verified governance ID and
@@ -232,13 +238,22 @@ func (e *VerificationError) Transient() bool {
 	return e.transient
 }
 
-// AgentState returns the agent state recorded with this error, if any
-// (populated when a status check returned a specific state).
+// AgentState returns the validated non-ACTIVE state for StatusNotActive,
+// or an empty string if none is known. HTTP statuses do not establish a state.
 func (e *VerificationError) AgentState() AgentState {
 	if e == nil {
 		return ""
 	}
 	return e.agentState
+}
+
+// HTTPStatus returns the unexpected response status for VerificationCodeHTTPError,
+// or zero when no HTTP status is recorded. HTTP statuses never establish AgentState.
+func (e *VerificationError) HTTPStatus() int {
+	if e == nil || e.code != VerificationCodeHTTPError {
+		return 0
+	}
+	return e.httpStatus
 }
 
 // VerifiedGovernanceID returns the observed verified governance ID for a
