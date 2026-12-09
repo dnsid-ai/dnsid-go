@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"sort"
 	"strings"
 
 	dnsid "github.com/dnsid-ai/dnsid-go"
@@ -15,6 +16,10 @@ import (
 // UNREGISTERED callers. It is compiled in as an immutable constant and must
 // never be derived from DNS, HTTP headers, or caller-supplied untrusted input.
 const RegistrationURL = "https://knownsystems.ai/register"
+
+// maxHeaderInspectBytes bounds pre-inspection of inbound Signature and
+// Signature-Input headers (matching RFC 9421 header limits in the core SDK).
+const maxHeaderInspectBytes = 16 << 10
 
 // GateMode controls how the verifier handles UNREGISTERED callers.
 type GateMode string
@@ -65,17 +70,16 @@ type HTTPRequestVerifier interface {
 	VerifyHTTPRequest(ctx context.Context, req *http.Request) (*dnsid.VerifiedDomain, error)
 }
 
-// domainOptionsResolver is the optional extended domain verification surface
-// implemented by *dnsid.IdentityManager.
-type domainOptionsResolver interface {
-	VerifyDomainWithOptions(ctx context.Context, domain string, opts dnsid.VerifyDomainOpts) (*dnsid.VerifiedDomain, error)
-}
+var (
+	_ error               = (*UnregisteredError)(nil)
+	_ HTTPRequestVerifier = (*httpsig.Profile)(nil)
+)
 
 // UnregisteredEvent carries metadata passed to Config.OnUnregistered whenever
 // a caller is classified as UNREGISTERED.
 type UnregisteredEvent struct {
-	// Subject is the normalized domain when known, or empty for unsigned HTTP
-	// requests that carry no claimed domain.
+	// Subject is the normalized agent FQDN when known, or empty when unknown
+	// (for example, unsigned HTTP requests or domains that fail normalization).
 	Subject string
 	// Reason explains why the caller was classified as UNREGISTERED.
 	Reason UnregisteredReason
@@ -111,10 +115,10 @@ type Outcome struct {
 	RegistrationURL string
 	// Reason is populated when Status == StatusUnregistered and empty otherwise.
 	Reason UnregisteredReason
-	// Subject is the normalized domain when known for StatusUnregistered.
+	// Subject is the normalized agent FQDN when known for StatusUnregistered.
 	Subject string
-	// Allowed is true for StatusVerified, and true for StatusUnregistered under
-	// GateModeOptional.
+	// Allowed is always true on returned Outcome values (GateModeStrict rejects
+	// UNREGISTERED callers by returning *UnregisteredError).
 	Allowed bool
 }
 
@@ -139,10 +143,20 @@ func (e *UnregisteredError) Error() string {
 	if e == nil {
 		return "<nil>"
 	}
-	if e.subject != "" {
-		return fmt.Sprintf("knownverify: domain %q is UNREGISTERED (%s); register at %s", e.subject, e.reason, e.registrationURL)
+	url := e.registrationURL
+	if url == "" {
+		url = RegistrationURL
 	}
-	return fmt.Sprintf("knownverify: caller is UNREGISTERED (%s); register at %s", e.reason, e.registrationURL)
+	switch {
+	case e.subject != "" && e.reason != "":
+		return fmt.Sprintf("knownverify: domain %q is UNREGISTERED (%s); register at %s", e.subject, e.reason, url)
+	case e.subject != "":
+		return fmt.Sprintf("knownverify: domain %q is UNREGISTERED; register at %s", e.subject, url)
+	case e.reason != "":
+		return fmt.Sprintf("knownverify: caller is UNREGISTERED (%s); register at %s", e.reason, url)
+	default:
+		return fmt.Sprintf("knownverify: caller is UNREGISTERED; register at %s", url)
+	}
 }
 
 // RegistrationURL returns the permanent registration URL (RegistrationURL).
@@ -161,7 +175,7 @@ func (e *UnregisteredError) Reason() UnregisteredReason {
 	return e.reason
 }
 
-// Subject returns the normalized domain when known, or empty otherwise.
+// Subject returns the normalized agent FQDN when known, or empty otherwise.
 func (e *UnregisteredError) Subject() string {
 	if e == nil {
 		return ""
@@ -243,8 +257,8 @@ func (v *Verifier) Mode() GateMode {
 // VerifyDomain verifies domain through the underlying open-source resolver.
 // Only dnsid.VerificationCodeRecordNotFound is classified as UNREGISTERED; all
 // other errors (including DNSResolution, DNSSECFailed, RecordInvalid,
-// SignatureInvalid, StatusNotActive, TerminalState, LogError,
-// CounterpartyNotAccepted, and ArgumentError) are returned unchanged.
+// SignatureInvalid, StatusNotActive, LogError, CounterpartyNotAccepted,
+// context cancellation, and ArgumentError) are returned unchanged.
 func (v *Verifier) VerifyDomain(ctx context.Context, domain string) (*Outcome, error) {
 	if v == nil || v.resolver == nil {
 		return nil, dnsid.NewArgumentError("knownverify: verifier is not initialized", nil)
@@ -254,34 +268,31 @@ func (v *Verifier) VerifyDomain(ctx context.Context, domain string) (*Outcome, e
 }
 
 // VerifyDomainWithOptions verifies domain with explicit per-call options (such
-// as mTLS verified peer certificate chains) when supported by the underlying
-// resolver. When opts is non-zero and the resolver does not implement
-// VerifyDomainWithOptions, an *dnsid.ArgumentError is returned.
+// as mTLS verified peer certificate chains) via dnsid.VerifyIdentity,
+// preserving core fl=mtls enforcement across both options-capable and fallback
+// resolvers.
 func (v *Verifier) VerifyDomainWithOptions(ctx context.Context, domain string, opts dnsid.VerifyDomainOpts) (*Outcome, error) {
 	if v == nil || v.resolver == nil {
 		return nil, dnsid.NewArgumentError("knownverify: verifier is not initialized", nil)
 	}
-	if ext, ok := v.resolver.(domainOptionsResolver); ok {
-		vd, err := ext.VerifyDomainWithOptions(ctx, domain, opts)
-		return v.handleDomainResult(domain, vd, err)
-	}
-	if opts.PeerCertificate != nil || len(opts.VerifiedPeerCertificateChains) > 0 {
-		return nil, dnsid.NewArgumentError("knownverify: underlying resolver does not support VerifyDomainWithOptions", nil)
-	}
-	vd, err := v.resolver.VerifyDomain(ctx, domain)
+	vd, err := dnsid.VerifyIdentity(ctx, v.resolver, domain, opts)
 	return v.handleDomainResult(domain, vd, err)
 }
 
 // VerifyHTTPRequest verifies an inbound HTTP request through the configured
 // HTTPVerifier.
 //
-// Requests carrying neither Signature nor Signature-Input headers (or only
-// HTTP linear whitespace in both) are classified as UNREGISTERED with
-// ReasonMissingHTTPSignature without invoking HTTPVerifier. Requests carrying
-// only one of the two headers are delegated to HTTPVerifier and stay hard
-// errors even under GateModeOptional. Signed requests whose claimed domain
-// returns dnsid.VerificationCodeRecordNotFound are classified as UNREGISTERED
-// with ReasonRecordNotFound; all other errors are returned unchanged.
+// If ctx is already canceled or expired, ctx.Err() is returned immediately
+// without classifying the request as UNREGISTERED. Requests carrying neither
+// Signature nor Signature-Input headers (or only RFC 9110 OWS SP/HTAB in both)
+// are classified as UNREGISTERED with ReasonMissingHTTPSignature without
+// invoking HTTPVerifier. Requests carrying only one of the two headers are
+// delegated to HTTPVerifier and fail closed even under GateModeOptional.
+// Signed requests whose claimed domain returns dnsid.VerificationCodeRecordNotFound
+// are classified as UNREGISTERED with ReasonRecordNotFound only when
+// Signature-Input carries at most one signature member; multi-signature
+// requests fail closed to prevent masking forged, revoked, or DNSSEC-failed
+// signatures.
 func (v *Verifier) VerifyHTTPRequest(ctx context.Context, req *http.Request) (*Outcome, error) {
 	if v == nil || v.httpVerifier == nil {
 		return nil, dnsid.NewArgumentError("knownverify: HTTPVerifier is not configured", nil)
@@ -289,36 +300,42 @@ func (v *Verifier) VerifyHTTPRequest(ctx context.Context, req *http.Request) (*O
 	if req == nil {
 		return nil, dnsid.NewArgumentError("knownverify: nil HTTP request", nil)
 	}
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+	}
+
 	hasSig := hasNonBlankHeader(req.Header, "Signature")
 	hasSigInput := hasNonBlankHeader(req.Header, "Signature-Input")
 	if !hasSig && !hasSigInput {
 		return v.handleUnregistered("", ReasonMissingHTTPSignature, nil)
 	}
 	if !hasSig || !hasSigInput {
-		vd, err := v.httpVerifier.VerifyHTTPRequest(ctx, req)
+		_, err := v.httpVerifier.VerifyHTTPRequest(ctx, req)
 		if err != nil {
 			return nil, err
 		}
-		return &Outcome{
-			Status:         StatusVerified,
-			VerifiedDomain: vd,
-			Allowed:        true,
-		}, nil
+		return nil, dnsid.NewVerificationError(
+			dnsid.VerificationCodeMalformedToken,
+			false,
+			"knownverify: partial HTTP signature headers must fail verification",
+			nil,
+		)
 	}
 
 	vd, err := v.httpVerifier.VerifyHTTPRequest(ctx, req)
 	if err != nil {
 		if isRecordNotFound(err) {
-			subject := extractClaimedDomain(req.Header)
+			subject, singleCandidate := inspectSignatureInputForUnregistered(req.Header)
+			if !singleCandidate {
+				return nil, err
+			}
 			return v.handleUnregistered(subject, ReasonRecordNotFound, err)
 		}
 		return nil, err
 	}
-	return &Outcome{
-		Status:         StatusVerified,
-		VerifiedDomain: vd,
-		Allowed:        true,
-	}, nil
+	return verifiedOutcome(vd)
 }
 
 func (v *Verifier) handleDomainResult(domain string, vd *dnsid.VerifiedDomain, err error) (*Outcome, error) {
@@ -327,6 +344,18 @@ func (v *Verifier) handleDomainResult(domain string, vd *dnsid.VerifiedDomain, e
 			return v.handleUnregistered(normalizeSubject(domain), ReasonRecordNotFound, err)
 		}
 		return nil, err
+	}
+	return verifiedOutcome(vd)
+}
+
+func verifiedOutcome(vd *dnsid.VerifiedDomain) (*Outcome, error) {
+	if vd == nil {
+		return nil, dnsid.NewVerificationError(
+			dnsid.VerificationCodeRecordInvalid,
+			false,
+			"knownverify: underlying verifier returned nil VerifiedDomain without error",
+			nil,
+		)
 	}
 	return &Outcome{
 		Status:         StatusVerified,
@@ -362,46 +391,124 @@ func (v *Verifier) handleUnregistered(subject string, reason UnregisteredReason,
 }
 
 func isRecordNotFound(err error) bool {
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return false
+	}
 	var ve *dnsid.VerificationError
 	return errors.As(err, &ve) && ve.Code() == dnsid.VerificationCodeRecordNotFound
 }
 
 func normalizeSubject(domain string) string {
-	trimmed := strings.TrimSpace(domain)
-	if trimmed == "" {
+	normalized, err := dnsid.NormalizeFQDN(domain)
+	if err != nil {
 		return ""
 	}
-	if normalized, err := dnsid.NormalizeFQDN(trimmed); err == nil {
-		return normalized
+	return normalized
+}
+
+// asciiEqualFold compares s and t using ASCII-only case folding so non-ASCII
+// lookalikes (such as U+017F) are never folded into HTTP header names.
+func asciiEqualFold(s, t string) bool {
+	if len(s) != len(t) {
+		return false
 	}
-	return trimmed
+	for i := 0; i < len(s); i++ {
+		a, b := s[i], t[i]
+		if a >= 'A' && a <= 'Z' {
+			a += 'a' - 'A'
+		}
+		if b >= 'A' && b <= 'Z' {
+			b += 'a' - 'A'
+		}
+		if a != b {
+			return false
+		}
+	}
+	return true
+}
+
+func headerValuesASCII(h http.Header, name string) []string {
+	if h == nil {
+		return nil
+	}
+	var keys []string
+	for k := range h {
+		if asciiEqualFold(k, name) {
+			keys = append(keys, k)
+		}
+	}
+	if len(keys) == 0 {
+		return nil
+	}
+	if len(keys) > 1 {
+		sort.Strings(keys)
+	}
+	var values []string
+	for _, k := range keys {
+		values = append(values, h[k]...)
+	}
+	return values
+}
+
+func isOWSBlank(value string) bool {
+	for i := 0; i < len(value); i++ {
+		if value[i] != ' ' && value[i] != '\t' {
+			return false
+		}
+	}
+	return true
 }
 
 func hasNonBlankHeader(h http.Header, name string) bool {
-	for _, value := range h.Values(name) {
-		if strings.Trim(value, " \t") != "" {
+	values := headerValuesASCII(h, name)
+	total := 0
+	for _, value := range values {
+		total += len(value)
+		if total > maxHeaderInspectBytes {
+			return true
+		}
+		if !isOWSBlank(value) {
 			return true
 		}
 	}
 	return false
 }
 
-func extractClaimedDomain(h http.Header) string {
-	raw := strings.Join(h.Values("Signature-Input"), ", ")
+// inspectSignatureInputForUnregistered inspects Signature-Input after a
+// RecordNotFound error. It returns (subject, true) when Signature-Input has at
+// most one signature member (with subject populated if its keyid parses cleanly
+// to a valid 246-octet agent FQDN), and ("", false) when multiple signature
+// members are present so another candidate's hard error cannot be masked.
+func inspectSignatureInputForUnregistered(h http.Header) (string, bool) {
+	values := headerValuesASCII(h, "Signature-Input")
+	total := 0
+	for i, v := range values {
+		if i > 0 {
+			total += 2
+		}
+		total += len(v)
+		if total > maxHeaderInspectBytes {
+			return "", true
+		}
+	}
+	raw := strings.Join(values, ", ")
 	inputs, err := httpsig.ParseSignatureInput(raw)
-	if err != nil || len(inputs) != 1 {
-		return ""
+	if err != nil {
+		return "", true
+	}
+	if len(inputs) > 1 {
+		return "", false
 	}
 	for _, params := range inputs {
 		domain, kid, ok := strings.Cut(params.KeyID, "#")
-		if !ok || domain == "" || kid == "" {
-			return ""
+		if !ok || domain == "" || kid == "" || strings.Contains(kid, "#") {
+			return "", true
 		}
 		normalized, err := dnsid.NormalizeFQDN(domain)
 		if err != nil {
-			return ""
+			return "", true
 		}
-		return normalized
+		return normalized, true
 	}
-	return ""
+	return "", true
 }

@@ -152,6 +152,7 @@ EOF
 # page slug | module dir | package dir within module | nav label | description
 PACKAGES=(
 	"foundry|.|./foundry|Known Foundry (build-tagged)|Named caller-key Live creation and durable recovery; requires the dnsid_foundry build tag and server acceptance."
+	"knownverify|.|./knownverify|Known Verifier|Verify-only wrapper adding UNREGISTERED outcomes, permanent registration URL, and strict/optional gate modes."
 	"config|.|./config|Configuration|Load DNSid SDK configuration from DNSID_* environment variables and DNSid CLI directories; loaders parse, constructors default."
 	"jose|.|./jose|Profile: JOSE|DNSid JOSE profile: create and verify DNSid JWTs and compact JWS."
 	"oidc|.|./oidc|Profile: OIDC|Mint and verify DNSid OIDC tokens."
@@ -179,6 +180,7 @@ NAV_ORDER=(
 	key-gcp
 	dnsid-registry
 	foundry
+	knownverify
 	log
 	log-c2sptlog
 	dnsid-errors

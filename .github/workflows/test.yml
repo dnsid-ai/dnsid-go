@@ -141,7 +141,7 @@ jobs:
       - name: Lint exported doc comments
         run: |
           GOFLAGS='-tags=dnsid_foundry' go run github.com/mgechev/revive@v1.15.0 -config revive.toml \
-            . ./jose/... ./oidc/... ./httpsig/... ./webbotauth/... ./log/... ./foundry/...
+            . ./jose/... ./oidc/... ./httpsig/... ./webbotauth/... ./log/... ./foundry/... ./knownverify/...
           (cd key/aws && go run github.com/mgechev/revive@v1.15.0 -config ../../revive.toml ./...)
           (cd key/gcp && go run github.com/mgechev/revive@v1.15.0 -config ../../revive.toml ./...)
 
