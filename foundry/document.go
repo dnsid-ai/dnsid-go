@@ -48,7 +48,10 @@ type RecoveryDocument struct {
 	OIDCIssuerURL     string                   `json:"oidcIssuerUrl,omitempty"`
 	EntityPublicKey   json.RawMessage          `json:"entityPublicKey,omitempty"`
 	Issuance          *IssuanceState           `json:"issuance,omitempty"`
-	original          map[string]any
+	// Replaced holds exported revoked or retired records for the same name,
+	// oldest first.
+	Replaced []json.RawMessage `json:"replaced,omitempty"`
+	original map[string]any
 }
 
 // CreationInput freezes the complete non-secret Live wire request.

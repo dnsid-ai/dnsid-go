@@ -198,3 +198,52 @@ func TestRegistryTerminalPauseSurvivesRestartAndStaleActive(t *testing.T) {
 		})
 	}
 }
+
+func TestCreateReplacesTerminalIdentityWithNewKey(t *testing.T) {
+	for _, status := range []string{"REVOKED", "RETIRED"} {
+		t.Run(status, func(t *testing.T) {
+			f := newFixture(t)
+			ctx := context.Background()
+			id, err := f.client.Create(ctx, "agent")
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.registry.status = status
+			if _, err := id.Active(ctx); !isKind(err, Terminal) {
+				t.Fatalf("error=%v, want Terminal", err)
+			}
+			old := f.document("agent")
+
+			_, err = f.client.Create(ctx, "agent")
+			if e := requireKind(t, err, Terminal); !strings.Contains(e.Error(), "new operational key") {
+				t.Fatalf("old key refusal does not ask for a new key: %v", err)
+			}
+
+			f.registry.status, f.registry.initial, f.registry.responseDomain = "VERIFIED", nil, "replacement.agent.example"
+			replacement, err := f.newClient(dnsid.GenerateEd25519KeyProvider(), f.store).Create(ctx, "agent")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if replacement.Domain() != "replacement.agent.example" || f.registry.createCalls != 2 {
+				t.Fatalf("domain=%q createCalls=%d", replacement.Domain(), f.registry.createCalls)
+			}
+			saved := f.document("agent")
+			if saved.RequestID == old.RequestID || len(saved.Replaced) != 1 {
+				t.Fatalf("replacement did not start fresh with history: %+v", saved)
+			}
+			history, err := ParseRecoveryDocument(saved.Replaced[0])
+			if err != nil {
+				t.Fatal(err)
+			}
+			if history.Domain != old.Domain || history.RegistryStatus != status {
+				t.Fatal("terminal record was not kept as history")
+			}
+
+			_, err = id.Active(ctx)
+			requireKind(t, err, Integrity)
+			if f.document("agent").SigningPaused {
+				t.Fatal("stale handle paused the replacement")
+			}
+		})
+	}
+}
