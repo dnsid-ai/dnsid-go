@@ -55,7 +55,10 @@ type RecoveryDocument struct {
 	FailedRotation *c2sptlog.ManagedKeyRotationState `json:"failedRotation,omitempty"`
 	// LastRotationIntent retains the failed operation's pending-key reference.
 	LastRotationIntent *RotationIntent `json:"lastRotationIntent,omitempty"`
-	original           map[string]any
+	// Replaced holds exported revoked or retired records for the same name,
+	// oldest first.
+	Replaced []json.RawMessage `json:"replaced,omitempty"`
+	original map[string]any
 }
 
 // CreationInput freezes the complete non-secret Live wire request.

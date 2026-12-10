@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -232,7 +233,7 @@ func (i *FoundryIdentity) Sign(data []byte) ([]byte, error) {
 func (c *Client) Create(ctx context.Context, name string) (identity *FoundryIdentity, err error) {
 	ctx, cancel := operationContext(ctx, createTimeout)
 	defer cancel()
-	var doc *RecoveryDocument
+	var doc, history *RecoveryDocument
 	defer func() {
 		err = c.deadlineError(ctx, doc, err)
 		if err != nil {
@@ -278,7 +279,13 @@ func (c *Client) Create(ctx context.Context, name string) (identity *FoundryIden
 			return nil, err
 		}
 		if err := registryOutcome(doc); err != nil {
-			return nil, err
+			if !isKind(err, Terminal) {
+				return nil, err
+			}
+			// The registry accepts a new creation under a revoked or retired
+			// name. Keep the old record as history; the configured key decides
+			// below whether a replacement may start.
+			history, doc = doc, nil
 		}
 	}
 	provider := c.deps.KeyProvider
@@ -325,13 +332,19 @@ func (c *Client) Create(ctx context.Context, name string) (identity *FoundryIden
 		if err != nil {
 			return nil, err
 		}
+		var replaced []json.RawMessage
+		if history != nil {
+			if replaced, err = replacementHistory(history, requestID, current); err != nil {
+				return nil, err
+			}
+		}
 		trust, err := trustSnapshot(c.loaded.LogTrust)
 		if err != nil {
 			return nil, err
 		}
 		source := c.loaded.KeySource
 		source.EntityKeyPath = ""
-		doc = &RecoveryDocument{SchemaVersion: 1, Phase: "creation-pending", RegistryURL: key.RegistryURL, RegistryAPI: dnsid.RegistryAPIV1, OrganizationID: key.OrganizationID, Name: name, GovernanceID: onboarding.GovernanceDomain, LogTrust: trust, KeySource: source, InitialPublicKey: initial, RequestID: requestID, CreationInput: CreationInput{Name: name, PublicKey: initial, Environment: "production", Tier: "live", Managed: true}}
+		doc = &RecoveryDocument{SchemaVersion: 1, Phase: "creation-pending", RegistryURL: key.RegistryURL, RegistryAPI: dnsid.RegistryAPIV1, OrganizationID: key.OrganizationID, Name: name, GovernanceID: onboarding.GovernanceDomain, LogTrust: trust, KeySource: source, InitialPublicKey: initial, RequestID: requestID, CreationInput: CreationInput{Name: name, PublicKey: initial, Environment: "production", Tier: "live", Managed: true}, Replaced: replaced}
 		if err := lease.Save(ctx, doc); err != nil {
 			return nil, c.wrap(doc, err)
 		}
@@ -609,6 +622,22 @@ func registryOutcome(doc *RecoveryDocument) error {
 	return nil
 }
 
+// replacementHistory refuses a terminal record's own key, which could only
+// replay the old creation, and returns the records a new creation keeps.
+func replacementHistory(terminal *RecoveryDocument, requestID string, current jwk.Key) ([]json.RawMessage, error) {
+	if requestID == terminal.RequestID || matchCurrentKey(terminal, current) == nil {
+		return nil, failure(Terminal, terminal, fmt.Errorf("identity is revoked or retired; configure a new operational key to create a replacement"))
+	}
+	prior := terminal.Replaced
+	terminal.Replaced = nil
+	record, err := terminal.Export()
+	terminal.Replaced = prior
+	if err != nil {
+		return nil, failure(Integrity, terminal, err)
+	}
+	return append(slices.Clone(prior), record), nil
+}
+
 func (c *Client) readDetail(ctx context.Context, lease FoundryLease, doc *RecoveryDocument) (*dnsid.AgentDetail, error) {
 	detail, err := c.deps.RegistryClient.GetAgentStatus(ctx, doc.Domain)
 	if err != nil {
@@ -685,6 +714,11 @@ func (i *FoundryIdentity) Active(ctx context.Context) (identity *FoundryIdentity
 		i.signer.pause("identity recovery state is missing or invalid")
 		return nil, failure(Integrity, doc, errors.Join(err, fmt.Errorf("identity recovery state is missing or invalid")))
 	}
+	if doc.Domain != i.domain {
+		// A replacement may own this record now; pausing must not persist into it.
+		i.signer.pause("stored domain differs from handle")
+		return nil, failure(Integrity, doc, fmt.Errorf("stored domain differs from handle"))
+	}
 	defer func() {
 		err = i.client.deadlineError(ctx, doc, err)
 		i.mu.Lock()
@@ -703,9 +737,6 @@ func (i *FoundryIdentity) Active(ctx context.Context) (identity *FoundryIdentity
 			}
 		}
 	}()
-	if doc.Domain != i.domain {
-		return nil, failure(Integrity, doc, fmt.Errorf("stored domain differs from handle"))
-	}
 	if doc.Rotation != nil || doc.RotationIntent != nil {
 		return nil, failure(Unresolved, doc, fmt.Errorf("rotation is pending; call Rotate to resume"))
 	}

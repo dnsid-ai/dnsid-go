@@ -151,3 +151,9 @@ legacy Go padded-base64 rotation records remain readable.
 CLI integration, hosted cross-SDK scenarios, key-provisioning internals, and
 retire/revoke operations are outside this subpackage. Same-name terminal
 replacement is disabled.
+
+If the saved record for a name is revoked or retired, `Create` with a new
+operational key starts a new creation and keeps the old record in the new
+document's `replaced` list. `Create` with the old key returns `Terminal` and
+asks for a new key. A handle to the old identity returns `Integrity` and does
+not change the new record.
