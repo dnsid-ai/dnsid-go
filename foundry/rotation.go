@@ -83,6 +83,29 @@ func (i *FoundryIdentity) Rotate(ctx context.Context) (result *RotationResult, e
 	} else if doc.Rotation.Domain != i.domain || doc.Rotation.LogReference != doc.PublicationConfig.LogRef {
 		return nil, failure(Integrity, doc, fmt.Errorf("saved rotation identity or log changed"))
 	}
+	// Resolve every refusal before pausing so a refusal leaves state unchanged.
+	if err = i.configureManager(doc); err != nil {
+		return nil, err
+	}
+	manager, err := i.IdentityManager()
+	if err != nil {
+		return nil, err
+	}
+	trusted := i.logs
+	if i.trust != nil {
+		trusted, err = i.trust.get(ctx)
+		if err != nil {
+			return nil, err
+		}
+	}
+	reader, err := trusted.NewReader(doc.PublicationConfig.LogRef)
+	if err != nil {
+		return nil, err
+	}
+	client, ok := reader.(*c2sptlog.Client)
+	if !ok {
+		return nil, failure(UnsupportedContract, doc, fmt.Errorf("rotation requires a trusted c2sp-tlog client"))
+	}
 	i.signer.pause("key rotation is pending")
 	doc.SigningPaused = true
 	if doc.RotationIntent == nil {
@@ -129,28 +152,6 @@ func (i *FoundryIdentity) Rotate(ctx context.Context) (result *RotationResult, e
 		}
 		return i.signer.enable(key)
 	})
-	if err = i.configureManager(doc); err != nil {
-		return nil, err
-	}
-	manager, err := i.IdentityManager()
-	if err != nil {
-		return nil, err
-	}
-	trusted := i.logs
-	if i.trust != nil {
-		trusted, err = i.trust.get(ctx)
-		if err != nil {
-			return nil, err
-		}
-	}
-	reader, err := trusted.NewReader(doc.PublicationConfig.LogRef)
-	if err != nil {
-		return nil, err
-	}
-	client, ok := reader.(*c2sptlog.Client)
-	if !ok {
-		return nil, failure(UnsupportedContract, doc, fmt.Errorf("rotation requires a trusted c2sp-tlog client"))
-	}
 	state, err := waitForRotation(ctx, func() (*c2sptlog.ManagedKeyRotationState, error) {
 		if doc.Rotation == nil {
 			return c2sptlog.RotateManagedOperationalKey(ctx, c2sptlog.ManagedKeyRotationOptions{

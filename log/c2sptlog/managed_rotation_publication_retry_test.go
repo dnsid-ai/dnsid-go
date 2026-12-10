@@ -34,3 +34,24 @@ func TestManagedRotationPublicationRetryClassification(t *testing.T) {
 		})
 	}
 }
+
+// A verified publication that still serves the previous key at ku is
+// publication lag, so it must be retried instead of failing validation.
+func TestManagedRotationRetriesVerifiedPublicationServingPreviousKey(t *testing.T) {
+	client, provider, verify := managedRotationFixture(t)
+	stale, err := verify(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	registry := &managedRotationRegistry{client: client, state: dnsid.SubmissionStateAccepted}
+	_, err = RotateManagedOperationalKey(context.Background(), ManagedKeyRotationOptions{
+		Domain: "agent.example.com", Client: client, KeyProvider: provider, RegistryClient: registry, IdempotencyKey: "rotation-ku-lag",
+		Store:              ManagedKeyRotationStoreFunc(func(context.Context, *ManagedKeyRotationState) error { return nil }),
+		ApplicationSigning: ApplicationSigningControllerFunc(func(context.Context, bool) error { return nil }),
+		Publication:        publicationFunc(func(context.Context) (*dnsid.VerifiedDomain, error) { return stale, nil }),
+	})
+	var activation *ManagedKeyRotationActivationError
+	if !errors.As(err, &activation) || !activation.RetryPublication {
+		t.Fatalf("previous key at ku was not a retryable publication lag: %v", err)
+	}
+}
