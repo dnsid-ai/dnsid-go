@@ -13,6 +13,7 @@
 package config
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
@@ -504,7 +505,7 @@ func LogRegistryFromTrust(ctx context.Context, t LogTrust, transport dnsid.Trans
 			variants++
 		}
 	}
-	if variants != 1 || (t.Profiles != nil && len(t.Profiles) == 0) {
+	if variants != 1 || (t.Profiles != nil && len(t.Profiles) == 0) || (t.PolicyDocument != nil && len(bytes.TrimSpace(t.PolicyDocument)) == 0) {
 		return nil, dnsid.NewArgumentError("dnsid: LogTrust must select Discovery, Managed with optional Profiles, Profiles, PolicyDocument, or PolicyURL", nil)
 	}
 	if t.Managed {

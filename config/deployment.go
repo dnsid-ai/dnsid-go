@@ -109,6 +109,9 @@ func LoadDeploymentFile(path string) (Loaded, error) {
 		if _, present := members["policyUrl"]; present && strings.TrimSpace(t.PolicyURL) == "" {
 			return Loaded{}, dnsid.NewArgumentError("dnsid: omit logTrust.policyUrl instead of supplying a blank URL", nil)
 		}
+		if t.Profiles != nil && len(t.Profiles) == 0 {
+			return Loaded{}, dnsid.NewArgumentError("dnsid: omit logTrust.profiles instead of supplying an empty list", nil)
+		}
 		documents, _ := members["profiles"].([]any)
 		for i, document := range documents {
 			data, err := json.Marshal(document)
