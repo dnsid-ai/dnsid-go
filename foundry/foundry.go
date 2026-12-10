@@ -97,6 +97,9 @@ func New(loaded config.Loaded, deps Dependencies) (*Client, error) {
 		loaded.KeySource = config.KeySource{}
 	}
 	if deps.LogRegistry == nil {
+		if !hasTrust(loaded.LogTrust) {
+			loaded.LogTrust.Managed = true
+		}
 		if err := validateTrust(loaded.LogTrust); err != nil {
 			return nil, err
 		}
