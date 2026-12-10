@@ -7,7 +7,7 @@ require (
 	github.com/aws/aws-sdk-go-v2/config v1.33.23
 	github.com/aws/aws-sdk-go-v2/service/kms v1.63.2
 	github.com/aws/smithy-go v1.28.11
-	github.com/dnsid-ai/dnsid-go v0.51.0
+	github.com/dnsid-ai/dnsid-go v0.51.1
 	github.com/lestrrat-go/jwx/v3 v3.4.0
 )
 
