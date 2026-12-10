@@ -111,4 +111,10 @@ destination. Checkpoint-store initialization and recovery remain application-own
 
 CLI integration, hosted cross-SDK scenarios, key-provisioning internals, rotation
 orchestration, and retire/revoke operations are outside this subpackage's create
-workflow. Same-name terminal replacement is disabled.
+workflow.
+
+If the saved record for a name is revoked or retired, `Create` with a new
+operational key starts a new creation and keeps the old record in the new
+document's `replaced` list. `Create` with the old key returns `Terminal` and
+asks for a new key. A handle to the old identity returns `Integrity` and does
+not change the new record.
