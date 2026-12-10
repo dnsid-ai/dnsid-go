@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.51.1] - 2026-12-10
+
+### Bug Fixes
+
+- fix(foundry): allow Create to replace revoked or retired identity ([#197](https://github.com/dnsid-ai/dnsid-go/pull/197))
+
 ## [0.51.0] - 2026-12-09
 
 ### Features
