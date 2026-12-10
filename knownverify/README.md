@@ -6,11 +6,12 @@ Systems AI, Inc.'s `UNREGISTERED` outcome, permanent registration URL
 `optional`).
 
 - Core DNSid packages never import or re-export this package.
-- This package depends only on verification surfaces (`dnsid` and `httpsig`)
-  and pulls in no registry, key-provisioning, or Foundry creation dependencies.
+- This package adds no imports beyond `dnsid` and `httpsig` (no `foundry`,
+  `key/aws`, or `key/gcp` subpackages).
 - Broken DNS lookups (`dns_resolution`), DNSSEC failures (`dnssec_failed`),
   malformed records or headers, invalid signatures, and revoked/retired states
-  never map to `UNREGISTERED` and are never passed through in `optional` mode.
+  never map to `UNREGISTERED`; they are always returned unchanged to the caller
+  and are never allowed through as `UNREGISTERED` in `optional` mode.
 
 ## Usage
 

@@ -994,8 +994,10 @@ func TestConformanceVectors(t *testing.T) {
 		Message       string `json:"message"`
 	}
 	type headerRepeatSpec struct {
-		Char  string `json:"char"`
-		Count int    `json:"count"`
+		Prefix string `json:"prefix"`
+		Char   string `json:"char"`
+		Count  int    `json:"count"`
+		Suffix string `json:"suffix"`
 	}
 	type expectSpec struct {
 		Kind               string `json:"kind"`
@@ -1083,14 +1085,7 @@ func TestConformanceVectors(t *testing.T) {
 	}
 	hookSentinel := errors.New("observer hook failed")
 	modeOf := func(s string) knownverify.GateMode {
-		switch s {
-		case "STRICT":
-			return knownverify.GateModeStrict
-		case "OPTIONAL":
-			return knownverify.GateModeOptional
-		default:
-			return knownverify.GateMode(s)
-		}
+		return knownverify.GateMode(s)
 	}
 	buildUnderlying := func(u underlyingSpec) (*dnsid.VerifiedDomain, error) {
 		switch u.Kind {
@@ -1296,7 +1291,7 @@ func TestConformanceVectors(t *testing.T) {
 				req.Header[entry[0]] = append(req.Header[entry[0]], entry[1])
 			}
 			for k, spec := range tc.HeaderRepeat {
-				req.Header.Set(k, strings.Repeat(spec.Char, spec.Count))
+				req.Header.Set(k, spec.Prefix+strings.Repeat(spec.Char, spec.Count)+spec.Suffix)
 			}
 			ctx := context.Background()
 			if tc.Canceled {

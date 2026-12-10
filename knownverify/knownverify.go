@@ -475,12 +475,17 @@ func hasNonBlankHeader(h http.Header, name string) bool {
 }
 
 // inspectSignatureInputForUnregistered inspects Signature-Input after a
-// RecordNotFound error. It returns (subject, true) when Signature-Input has at
-// most one signature member (with subject populated if its keyid parses cleanly
-// to a valid 246-octet agent FQDN), and ("", false) when multiple signature
-// members are present so another candidate's hard error cannot be masked.
+// RecordNotFound error. It returns (subject, true) ONLY when Signature-Input is
+// within maxHeaderInspectBytes, parses as a valid RFC 8941 dictionary, and
+// contains exactly one signature member (with subject populated if its keyid
+// parses cleanly to a valid 246-octet agent FQDN). Missing, oversized,
+// unparseable, or multi-signature headers return ("", false) so another
+// candidate's hard error cannot be masked.
 func inspectSignatureInputForUnregistered(h http.Header) (string, bool) {
 	values := headerValuesASCII(h, "Signature-Input")
+	if len(values) == 0 {
+		return "", false
+	}
 	total := 0
 	for i, v := range values {
 		if i > 0 {
@@ -488,15 +493,15 @@ func inspectSignatureInputForUnregistered(h http.Header) (string, bool) {
 		}
 		total += len(v)
 		if total > maxHeaderInspectBytes {
-			return "", true
+			return "", false
 		}
 	}
 	raw := strings.Join(values, ", ")
 	inputs, err := httpsig.ParseSignatureInput(raw)
 	if err != nil {
-		return "", true
+		return "", false
 	}
-	if len(inputs) > 1 {
+	if len(inputs) != 1 {
 		return "", false
 	}
 	for _, params := range inputs {
@@ -510,5 +515,5 @@ func inspectSignatureInputForUnregistered(h http.Header) (string, bool) {
 		}
 		return normalized, true
 	}
-	return "", true
+	return "", false
 }
