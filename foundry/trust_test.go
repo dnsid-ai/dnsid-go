@@ -142,9 +142,59 @@ func TestNoStateReplicaAfterRotationRecoversCurrentKey(t *testing.T) {
 	}
 }
 
+func TestNewDefaultsToManagedLogTrustWhenOmitted(t *testing.T) {
+	f := newFixture(t)
+	loaded := config.Loaded{Registry: f.client.loaded.Registry}
+	deps := f.client.deps
+	deps.LogRegistry = nil
+
+	client, err := New(loaded, deps)
+	if err != nil {
+		t.Fatalf("New with omitted LogTrust failed: %v", err)
+	}
+	id, err := client.Create(context.Background(), "default-trust")
+	if err != nil {
+		t.Fatalf("Create with default managed trust failed: %v", err)
+	}
+	saved := f.document("default-trust")
+	wantTrust, err := trustSnapshot(config.LogTrust{Managed: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !sameJSON(saved.LogTrust, wantTrust) {
+		t.Fatalf("saved LogTrust = %s, want %s", saved.LogTrust, wantTrust)
+	}
+	// The embedded managed catalog must reject the fake testnet/log.example stream
+	// before countersigning or scanning history.
+	_, err = id.Active(context.Background())
+	requireKind(t, err, Integrity)
+	if len(f.registry.submissions) != 0 || f.log.historyCalls != 0 {
+		t.Fatal("untrusted log was countersigned or blindly scanned under default managed trust")
+	}
+
+	// Reopening with omitted LogTrust or explicit Managed: true matches saved binding.
+	for _, reopenTrust := range []config.LogTrust{{}, {Managed: true}} {
+		reopenClient, err := New(config.Loaded{Registry: f.client.loaded.Registry, LogTrust: reopenTrust}, deps)
+		if err != nil {
+			t.Fatalf("New reopen (%+v): %v", reopenTrust, err)
+		}
+		if _, err := reopenClient.Create(context.Background(), "default-trust"); err != nil {
+			t.Fatalf("Create reopen (%+v): %v", reopenTrust, err)
+		}
+	}
+
+	// Reopening with a different explicit policy fails binding verification.
+	otherClient, err := New(config.Loaded{Registry: f.client.loaded.Registry, LogTrust: config.LogTrust{PolicyURL: "https://policy.example/other"}}, deps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = otherClient.Create(context.Background(), "default-trust")
+	requireKind(t, err, Integrity)
+}
+
 func TestNewRejectsInvalidTrustBeforeDiscovery(t *testing.T) {
 	f := newFixture(t)
-	for _, trust := range []config.LogTrust{{}, {Managed: true, PolicyURL: "https://policy.example"}, {PolicyURL: "http://policy.example"}} {
+	for _, trust := range []config.LogTrust{{Managed: true, PolicyURL: "https://policy.example"}, {PolicyURL: "http://policy.example"}} {
 		_, err := New(config.Loaded{Registry: f.client.loaded.Registry, LogTrust: trust}, Dependencies{KeyProvider: f.operational, RegistryClient: f.registry, Store: f.store})
 		if err == nil {
 			t.Fatal("invalid trust accepted")
