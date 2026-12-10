@@ -70,7 +70,28 @@ failed attempts from `RegistrationError` with the same request and key; a failur
 does not establish that no agent exists. Publication configuration is not trust
 policy. Managed Live remains the separate HTTP 202 operation.
 
+### Verification fetch errors
+
+Verification follows compliance commit `1b07343`. Destination-address policy,
+URL credentials/fragments, and redirect-count rejections now use the permanent
+`VerificationCodeFetchPolicyDenied`. Certificate, non-HTTPS, and forbidden
+redirect-host failures remain `VerificationCodeTLSError`.
+
+Unexpected HTTP responses now use `VerificationCodeHTTPError` and expose
+`VerificationError.HTTPStatus()`. HTTP 408, 429, and 500–599 are transient;
+other unexpected statuses are permanent. `VerificationCodeJWKSUnavailable`
+is a core code for transport acquisition failures. Malformed or oversized
+JWKS/status responses use `VerificationCodeRecordInvalid`, not an availability
+code. Update code-based retry handlers and injected `HTTPSFetcher` error
+reporting; see [OPERATIONS.md](OPERATIONS.md) for the full matrix and failure
+precedence. The `HTTPSFetcher` method signature is unchanged.
+
 ### Managed recovery records and injected clients
+
+Managed issuance and rotation retain the existing `IdempotencyKey` and exact
+signed bytes on both APIs. V2 uses the key only as a local recovery identifier
+and sends no `Idempotency-Key` header. Existing records, including Foundry
+issuance records, need no additional operation-identifier field or migration.
 
 Prepared-event clients, including Foundry dependencies, must implement
 `RegistryTarget() dnsid.RegistryConfig` with a canonical URL and resolved

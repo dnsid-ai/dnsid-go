@@ -511,6 +511,9 @@ func validateManagedIssuanceCompletionState(issuance *ManagedIssuanceState) erro
 	if err := issuance.RegistryTarget.Validate(); err != nil {
 		return err
 	}
+	if err := validateManagedIdempotencyKey(issuance.IdempotencyKey); err != nil {
+		return err
+	}
 	if len(issuance.EntryBytes) == 0 || issuance.EntryHash == "" {
 		return errors.New("accepted issuance is missing exact entry bytes or hash")
 	}

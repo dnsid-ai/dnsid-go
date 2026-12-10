@@ -18,7 +18,7 @@ func MissingRequiredField(rec *TXTRecord) string
 MissingRequiredField returns the first missing required non\-signature DNSid TXT tag name, or "" if the unsigned record has all required signing inputs.
 
 <a name="NormalizeDNSName"></a>
-## type [AgentError](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L247-L252>)
+## type [AgentError](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L231-L236>)
 
 AgentError matches the OpenAPI AgentError schema.
 
@@ -32,7 +32,7 @@ type AgentError struct {
 ```
 
 <a name="AgentEvent"></a>
-## type [ArgumentError](<https://github.com/dnsid-ai/dnsid-go/blob/main/errors.go#L158>)
+## type [ArgumentError](<https://github.com/dnsid-ai/dnsid-go/blob/main/errors.go#L157>)
 
 ArgumentError is the shared SDK ArgumentError category.
 
@@ -41,7 +41,7 @@ type ArgumentError = sdkerrors.ArgumentError
 ```
 
 <a name="NewArgumentError"></a>
-### func [NewArgumentError](<https://github.com/dnsid-ai/dnsid-go/blob/main/errors.go#L161>)
+### func [NewArgumentError](<https://github.com/dnsid-ai/dnsid-go/blob/main/errors.go#L160>)
 
 ```go
 func NewArgumentError(msg string, cause error) *ArgumentError
@@ -50,7 +50,7 @@ func NewArgumentError(msg string, cause error) *ArgumentError
 NewArgumentError creates an argument error with an optional underlying cause.
 
 <a name="CanonicalRecordContentResponse"></a>
-## type [ParseError](<https://github.com/dnsid-ai/dnsid-go/blob/main/errors.go#L108>)
+## type [ParseError](<https://github.com/dnsid-ai/dnsid-go/blob/main/errors.go#L107>)
 
 ParseError is the shared SDK ParseError category.
 
@@ -59,7 +59,7 @@ type ParseError = sdkerrors.ParseError
 ```
 
 <a name="NewParseError"></a>
-### func [NewParseError](<https://github.com/dnsid-ai/dnsid-go/blob/main/errors.go#L111>)
+### func [NewParseError](<https://github.com/dnsid-ai/dnsid-go/blob/main/errors.go#L110>)
 
 ```go
 func NewParseError(msg string, cause error) *ParseError
@@ -102,7 +102,7 @@ func (e *RegistrationError) Unwrap() error
 
 
 <a name="RegistryAPI"></a>
-## type [RegistryAPIError](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L1552-L1564>)
+## type [RegistryAPIError](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L1404-L1416>)
 
 RegistryAPIError represents a registry transport failure, non\-2xx API response, or submission\-recovery failure. The registry error schema uses fields "error" and "message".
 
@@ -123,7 +123,7 @@ type RegistryAPIError struct {
 ```
 
 <a name="RegistryAPIError.Error"></a>
-### func \(\*RegistryAPIError\) [Error](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L1568>)
+### func \(\*RegistryAPIError\) [Error](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L1420>)
 
 ```go
 func (e *RegistryAPIError) Error() string
@@ -132,7 +132,7 @@ func (e *RegistryAPIError) Error() string
 Error implements error, formatting the HTTP status with the registry's error code and message when present.
 
 <a name="RegistryAPIError.RetrySameEntry"></a>
-### func \(\*RegistryAPIError\) [RetrySameEntry](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L1599>)
+### func \(\*RegistryAPIError\) [RetrySameEntry](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L1451>)
 
 ```go
 func (e *RegistryAPIError) RetrySameEntry() bool
@@ -141,7 +141,7 @@ func (e *RegistryAPIError) RetrySameEntry() bool
 RetrySameEntry reports whether v1 requires retrying the exact submitted bytes with the same idempotency key. Unclassified HTTP 5xx errors are indeterminate; known terminal protocol errors override that fallback. V2 returns false: SubmitPreparedEvent reconciles status before any resend.
 
 <a name="RegistryAPIError.SubmissionState"></a>
-### func \(\*RegistryAPIError\) [SubmissionState](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L1620>)
+### func \(\*RegistryAPIError\) [SubmissionState](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L1472>)
 
 ```go
 func (e *RegistryAPIError) SubmissionState() SubmissionState
@@ -150,7 +150,7 @@ func (e *RegistryAPIError) SubmissionState() SubmissionState
 SubmissionState maps a prepared\-event submission failure to the durable lifecycle state shared by managed coordinators.
 
 <a name="RegistryAPIError.Transient"></a>
-### func \(\*RegistryAPIError\) [Transient](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L1647>)
+### func \(\*RegistryAPIError\) [Transient](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L1499>)
 
 ```go
 func (e *RegistryAPIError) Transient() bool
@@ -159,7 +159,7 @@ func (e *RegistryAPIError) Transient() bool
 Transient reports whether retrying the registry operation may succeed. Prepared\-event callers must additionally honor RetrySameEntry so a retry never regenerates signed bytes.
 
 <a name="RegistryAPIError.Unwrap"></a>
-### func \(\*RegistryAPIError\) [Unwrap](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L1588>)
+### func \(\*RegistryAPIError\) [Unwrap](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L1440>)
 
 ```go
 func (e *RegistryAPIError) Unwrap() error
@@ -168,7 +168,7 @@ func (e *RegistryAPIError) Unwrap() error
 Unwrap returns the underlying transport failure, if any.
 
 <a name="RegistryChainHead"></a>
-## type [RegistryWorkflowError](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L1846-L1850>)
+## type [RegistryWorkflowError](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L1698-L1702>)
 
 RegistryWorkflowError reports a terminal or interrupted registry workflow.
 
@@ -181,7 +181,7 @@ type RegistryWorkflowError struct {
 ```
 
 <a name="RegistryWorkflowError.Error"></a>
-### func \(\*RegistryWorkflowError\) [Error](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L1854>)
+### func \(\*RegistryWorkflowError\) [Error](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L1706>)
 
 ```go
 func (e *RegistryWorkflowError) Error() string
@@ -190,7 +190,7 @@ func (e *RegistryWorkflowError) Error() string
 Error implements error, naming the terminal workflow status when the registration is available.
 
 <a name="RegistryWorkflowError.Unwrap"></a>
-### func \(\*RegistryWorkflowError\) [Unwrap](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L1872>)
+### func \(\*RegistryWorkflowError\) [Unwrap](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L1724>)
 
 ```go
 func (e *RegistryWorkflowError) Unwrap() error
@@ -239,7 +239,7 @@ func (e *UnsupportedRegistry) Unwrap() error
 Unwrap preserves workflow and transport details.
 
 <a name="ValidationError"></a>
-## type [ValidationError](<https://github.com/dnsid-ai/dnsid-go/blob/main/errors.go#L117-L120>)
+## type [ValidationError](<https://github.com/dnsid-ai/dnsid-go/blob/main/errors.go#L116-L119>)
 
 ValidationError is returned when input parses successfully but fails a semantic or structural rule: required tags missing, FQDN normalization violations, policy\-flag whitelist violations, host equality checks, etc. A ValidationError is always permanent.
 
@@ -251,7 +251,7 @@ type ValidationError struct {
 ```
 
 <a name="NewValidationError"></a>
-### func [NewValidationError](<https://github.com/dnsid-ai/dnsid-go/blob/main/errors.go#L123>)
+### func [NewValidationError](<https://github.com/dnsid-ai/dnsid-go/blob/main/errors.go#L122>)
 
 ```go
 func NewValidationError(msg string, cause error) *ValidationError
@@ -260,7 +260,7 @@ func NewValidationError(msg string, cause error) *ValidationError
 NewValidationError constructs a ValidationError wrapping cause with msg.
 
 <a name="ValidationError.Error"></a>
-### func \(\*ValidationError\) [Error](<https://github.com/dnsid-ai/dnsid-go/blob/main/errors.go#L128>)
+### func \(\*ValidationError\) [Error](<https://github.com/dnsid-ai/dnsid-go/blob/main/errors.go#L127>)
 
 ```go
 func (e *ValidationError) Error() string
@@ -269,7 +269,7 @@ func (e *ValidationError) Error() string
 Error implements error.
 
 <a name="ValidationError.Is"></a>
-### func \(\*ValidationError\) [Is](<https://github.com/dnsid-ai/dnsid-go/blob/main/errors.go#L152>)
+### func \(\*ValidationError\) [Is](<https://github.com/dnsid-ai/dnsid-go/blob/main/errors.go#L151>)
 
 ```go
 func (e *ValidationError) Is(target error) bool
@@ -278,7 +278,7 @@ func (e *ValidationError) Is(target error) bool
 Is matches any other \*ValidationError. ValidationError is a category, not an identity: errors.Is\(anyValidationError, anyOther\) returns true. Use errors.As to read Message / Cause.
 
 <a name="ValidationError.Unwrap"></a>
-### func \(\*ValidationError\) [Unwrap](<https://github.com/dnsid-ai/dnsid-go/blob/main/errors.go#L142>)
+### func \(\*ValidationError\) [Unwrap](<https://github.com/dnsid-ai/dnsid-go/blob/main/errors.go#L141>)
 
 ```go
 func (e *ValidationError) Unwrap() error
@@ -307,6 +307,9 @@ const (
     VerificationCodeRecordInvalid     VerificationCode = "record_invalid"
     VerificationCodeSignatureInvalid  VerificationCode = "signature_invalid"
     VerificationCodeTLSError          VerificationCode = "tls_error"
+    VerificationCodeFetchPolicyDenied VerificationCode = "fetch_policy_denied"
+    VerificationCodeHTTPError         VerificationCode = "http_error"
+    VerificationCodeJWKSUnavailable   VerificationCode = "jwks_unavailable"
     VerificationCodeKeyAgeExceeded    VerificationCode = "key_age_exceeded"
     VerificationCodeStatusUnavailable VerificationCode = "status_unavailable"
     VerificationCodeStatusNotActive   VerificationCode = "status_not_active"
@@ -355,18 +358,12 @@ const (
 )
 ```
 
-<a name="VerificationCodeJWKSUnavailable"></a>VerificationCodeJWKSUnavailable is a Go binding extension for JWKS fetch failures, which the core contract does not otherwise name.
-
-```go
-const VerificationCodeJWKSUnavailable VerificationCode = "jwks_unavailable"
-```
-
 <a name="VerificationConfig"></a>
-## type [VerificationError](<https://github.com/dnsid-ai/dnsid-go/blob/main/errors.go#L175-L184>)
+## type [VerificationError](<https://github.com/dnsid-ai/dnsid-go/blob/main/errors.go#L174-L184>)
 
 VerificationError is returned when runtime verification fails: signature mismatch, JWKS fetch failure, status check failure, key not found, revoked agent, expired/invalid token, etc. The Code classifies the failure; Transient indicates whether retrying might succeed.
 
-Fields are unexported and accessed via Code\(\), Transient\(\), AgentState\(\), and Message\(\). This prevents accidental mutation of the package\-level sentinel values \(ErrTokenExpired, ErrTXTRecordNotFound, etc.\) that callers may obtain via errors.As. The wrapped cause is exposed via Unwrap\(\).
+Fields are unexported and accessed via Code\(\), Transient\(\), AgentState\(\), HTTPStatus\(\), and Message\(\). This prevents accidental mutation of the package\-level sentinel values \(ErrTokenExpired, ErrTXTRecordNotFound, etc.\) that callers may obtain via errors.As. The wrapped cause is exposed via Unwrap\(\).
 
 ```go
 type VerificationError struct {
@@ -375,7 +372,7 @@ type VerificationError struct {
 ```
 
 <a name="NewVerificationError"></a>
-### func [NewVerificationError](<https://github.com/dnsid-ai/dnsid-go/blob/main/errors.go#L206>)
+### func [NewVerificationError](<https://github.com/dnsid-ai/dnsid-go/blob/main/errors.go#L212>)
 
 ```go
 func NewVerificationError(code VerificationCode, transient bool, msg string, cause error, opts ...VerificationErrorOption) *VerificationError
@@ -384,16 +381,16 @@ func NewVerificationError(code VerificationCode, transient bool, msg string, cau
 NewVerificationError constructs a VerificationError.
 
 <a name="VerificationError.AgentState"></a>
-### func \(\*VerificationError\) [AgentState](<https://github.com/dnsid-ai/dnsid-go/blob/main/errors.go#L237>)
+### func \(\*VerificationError\) [AgentState](<https://github.com/dnsid-ai/dnsid-go/blob/main/errors.go#L243>)
 
 ```go
 func (e *VerificationError) AgentState() AgentState
 ```
 
-AgentState returns the agent state recorded with this error, if any \(populated when a status check returned a specific state\).
+AgentState returns the validated non\-ACTIVE state for StatusNotActive, or an empty string if none is known. HTTP statuses do not establish a state.
 
 <a name="VerificationError.Code"></a>
-### func \(\*VerificationError\) [Code](<https://github.com/dnsid-ai/dnsid-go/blob/main/errors.go#L220>)
+### func \(\*VerificationError\) [Code](<https://github.com/dnsid-ai/dnsid-go/blob/main/errors.go#L226>)
 
 ```go
 func (e *VerificationError) Code() VerificationCode
@@ -402,7 +399,7 @@ func (e *VerificationError) Code() VerificationCode
 Code returns the failure classifier.
 
 <a name="VerificationError.Error"></a>
-### func \(\*VerificationError\) [Error](<https://github.com/dnsid-ai/dnsid-go/blob/main/errors.go#L272>)
+### func \(\*VerificationError\) [Error](<https://github.com/dnsid-ai/dnsid-go/blob/main/errors.go#L287>)
 
 ```go
 func (e *VerificationError) Error() string
@@ -410,8 +407,17 @@ func (e *VerificationError) Error() string
 
 Error implements error.
 
+<a name="VerificationError.HTTPStatus"></a>
+### func \(\*VerificationError\) [HTTPStatus](<https://github.com/dnsid-ai/dnsid-go/blob/main/errors.go#L252>)
+
+```go
+func (e *VerificationError) HTTPStatus() int
+```
+
+HTTPStatus returns the unexpected response status for VerificationCodeHTTPError, or zero when no HTTP status is recorded. HTTP statuses never establish AgentState.
+
 <a name="VerificationError.Is"></a>
-### func \(\*VerificationError\) [Is](<https://github.com/dnsid-ai/dnsid-go/blob/main/errors.go#L314>)
+### func \(\*VerificationError\) [Is](<https://github.com/dnsid-ai/dnsid-go/blob/main/errors.go#L329>)
 
 ```go
 func (e *VerificationError) Is(target error) bool
@@ -420,7 +426,7 @@ func (e *VerificationError) Is(target error) bool
 Is matches another \*VerificationError with the same Code. It also matches a sentinel exemplar whose Code is a parent category of the receiver's Code \(see invalidClaimsChildren\). This lets callers compare against a sentinel — e.g. errors.Is\(err, ErrTXTRecordNotFound\) — without holding the original pointer, and lets specific claim errors satisfy the broader errors.Is\(err, ErrInvalidClaims\) check.
 
 <a name="VerificationError.Message"></a>
-### func \(\*VerificationError\) [Message](<https://github.com/dnsid-ai/dnsid-go/blob/main/errors.go#L264>)
+### func \(\*VerificationError\) [Message](<https://github.com/dnsid-ai/dnsid-go/blob/main/errors.go#L279>)
 
 ```go
 func (e *VerificationError) Message() string
@@ -429,7 +435,7 @@ func (e *VerificationError) Message() string
 Message returns the human\-readable detail string.
 
 <a name="VerificationError.Transient"></a>
-### func \(\*VerificationError\) [Transient](<https://github.com/dnsid-ai/dnsid-go/blob/main/errors.go#L228>)
+### func \(\*VerificationError\) [Transient](<https://github.com/dnsid-ai/dnsid-go/blob/main/errors.go#L234>)
 
 ```go
 func (e *VerificationError) Transient() bool
@@ -438,7 +444,7 @@ func (e *VerificationError) Transient() bool
 Transient reports whether retrying might succeed.
 
 <a name="VerificationError.Unwrap"></a>
-### func \(\*VerificationError\) [Unwrap](<https://github.com/dnsid-ai/dnsid-go/blob/main/errors.go#L290>)
+### func \(\*VerificationError\) [Unwrap](<https://github.com/dnsid-ai/dnsid-go/blob/main/errors.go#L305>)
 
 ```go
 func (e *VerificationError) Unwrap() error
@@ -447,7 +453,7 @@ func (e *VerificationError) Unwrap() error
 Unwrap returns the wrapped cause, if any.
 
 <a name="VerificationError.VerifiedEntityKeyThumbprint"></a>
-### func \(\*VerificationError\) [VerifiedEntityKeyThumbprint](<https://github.com/dnsid-ai/dnsid-go/blob/main/errors.go#L256>)
+### func \(\*VerificationError\) [VerifiedEntityKeyThumbprint](<https://github.com/dnsid-ai/dnsid-go/blob/main/errors.go#L271>)
 
 ```go
 func (e *VerificationError) VerifiedEntityKeyThumbprint() string
@@ -456,7 +462,7 @@ func (e *VerificationError) VerifiedEntityKeyThumbprint() string
 VerifiedEntityKeyThumbprint returns the observed verified record\-signing key's RFC 7638 SHA\-256 thumbprint for a VerificationCodeCounterpartyNotAccepted error; empty for other codes.
 
 <a name="VerificationError.VerifiedGovernanceID"></a>
-### func \(\*VerificationError\) [VerifiedGovernanceID](<https://github.com/dnsid-ai/dnsid-go/blob/main/errors.go#L246>)
+### func \(\*VerificationError\) [VerifiedGovernanceID](<https://github.com/dnsid-ai/dnsid-go/blob/main/errors.go#L261>)
 
 ```go
 func (e *VerificationError) VerifiedGovernanceID() string
@@ -480,10 +486,19 @@ type VerificationErrorOption func(*VerificationError)
 func WithAgentState(state AgentState) VerificationErrorOption
 ```
 
-WithAgentState attaches an agent state to a VerificationError. Used when a status check returned a specific state \(e.g. "revoked"\).
+WithAgentState records a validated non\-ACTIVE state for StatusNotActive. Never infer an agent state from an HTTP response status.
+
+<a name="WithHTTPStatus"></a>
+### func [WithHTTPStatus](<https://github.com/dnsid-ai/dnsid-go/blob/main/errors.go#L197>)
+
+```go
+func WithHTTPStatus(status int) VerificationErrorOption
+```
+
+WithHTTPStatus records the unexpected response status for VerificationCodeHTTPError. A zero value means no HTTP response status is available.
 
 <a name="WithVerifiedIdentity"></a>
-### func [WithVerifiedIdentity](<https://github.com/dnsid-ai/dnsid-go/blob/main/errors.go#L198>)
+### func [WithVerifiedIdentity](<https://github.com/dnsid-ai/dnsid-go/blob/main/errors.go#L204>)
 
 ```go
 func WithVerifiedIdentity(governanceID, entityKeyThumbprint string) VerificationErrorOption

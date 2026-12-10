@@ -409,6 +409,9 @@ func validatePersistedManagedRotation(rotation *ManagedKeyRotationState) error {
 	if err := rotation.RegistryTarget.Validate(); err != nil {
 		return err
 	}
+	if err := validateManagedIdempotencyKey(rotation.IdempotencyKey); err != nil {
+		return err
+	}
 	domain, err := dnsid.NormalizeFQDN(rotation.Domain)
 	if err != nil {
 		return fmt.Errorf("invalid persisted domain: %w", err)

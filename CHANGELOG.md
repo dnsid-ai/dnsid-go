@@ -1,5 +1,51 @@
 # Changelog
 
+## [0.51.0] - 2026-12-09
+
+### Features
+
+- feat!: (foundry)retire Live registration nonce/proof exchange (#173) ([#174](https://github.com/dnsid-ai/dnsid-go/pull/174))
+
+### Bug Fixes
+
+- fix: align verification and recovery with compliance design ([#194](https://github.com/dnsid-ai/dnsid-go/pull/194))
+
+### Other
+
+- build(deps): bump taiki-e/install-action from 2.90.3 to 2.90.11 ([#186](https://github.com/dnsid-ai/dnsid-go/pull/186))
+- build(deps): bump anchore/sbom-action from 0.24.3 to 0.24.4 ([#185](https://github.com/dnsid-ai/dnsid-go/pull/185))
+- build(deps): bump actions/setup-go from 7.0.0 to 7.1.0 ([#183](https://github.com/dnsid-ai/dnsid-go/pull/183))
+- build(deps): bump dnsid-ai/github-actions/.github/workflows/security-go.yml ([#187](https://github.com/dnsid-ai/dnsid-go/pull/187))
+
+## [0.50.1] - 2026-12-08
+
+### Documentation
+
+- docs: add v1 and v2 registry issuance examples ([#181](https://github.com/dnsid-ai/dnsid-go/pull/181))
+
+### Chores
+
+- chore(deps): bump actions/download-artifact from 4.3.0 to 8.0.2 ([#123](https://github.com/dnsid-ai/dnsid-go/pull/123))
+- chore(deps): bump actions/upload-artifact from 4.6.2 to 7.0.2 ([#122](https://github.com/dnsid-ai/dnsid-go/pull/122))
+- chore(deps): bump taiki-e/install-action from 2.87.16 to 2.90.3 ([#146](https://github.com/dnsid-ai/dnsid-go/pull/146))
+- chore(deps): bump peter-evans/create-pull-request from 8.1.1 to 8.1.3 ([#149](https://github.com/dnsid-ai/dnsid-go/pull/149))
+- chore(deps): bump github.com/lestrrat-go/jwx/v3 from 3.2.0 to 3.4.0 ([#99](https://github.com/dnsid-ai/dnsid-go/pull/99))
+- chore(deps): bump golang.org/x/mod from 0.41.0 to 0.43.0 ([#147](https://github.com/dnsid-ai/dnsid-go/pull/147))
+- chore(deps): bump anchore/sbom-action from 0.24.2 to 0.24.3 ([#54](https://github.com/dnsid-ai/dnsid-go/pull/54))
+- chore(deps): bump golang.org/x/sys from 0.49.0 to 0.50.0 ([#148](https://github.com/dnsid-ai/dnsid-go/pull/148))
+
+### Other
+
+- build(deps): bump google.golang.org/api in /key/gcp ([#171](https://github.com/dnsid-ai/dnsid-go/pull/171))
+- build(deps): bump cloud.google.com/go/kms in /key/gcp ([#161](https://github.com/dnsid-ai/dnsid-go/pull/161))
+- build(deps): bump github.com/aws/smithy-go from 1.28.1 to 1.28.11 in /key/aws ([#152](https://github.com/dnsid-ai/dnsid-go/pull/152))
+- build(deps): bump github.com/aws/aws-sdk-go-v2 from 1.47.1 to 1.48.2 in /key/aws ([#154](https://github.com/dnsid-ai/dnsid-go/pull/154))
+- build(deps): bump github.com/lestrrat-go/jwx/v3 from 3.2.0 to 3.4.0 in /key/aws ([#101](https://github.com/dnsid-ai/dnsid-go/pull/101))
+- build(deps): bump github.com/aws/aws-sdk-go-v2/service/kms from 1.61.1 to 1.63.2 in /key/aws ([#151](https://github.com/dnsid-ai/dnsid-go/pull/151))
+- build(deps): bump github.com/WebDecoy/web-bot-auth from 0.4.1 to 0.5.1 ([#160](https://github.com/dnsid-ai/dnsid-go/pull/160))
+- build(deps): bump golang.org/x/net from 0.62.0 to 0.63.0 ([#170](https://github.com/dnsid-ai/dnsid-go/pull/170))
+- build(deps): bump github.com/aws/aws-sdk-go-v2/config from 1.33.7 to 1.33.23 in /key/aws ([#153](https://github.com/dnsid-ai/dnsid-go/pull/153))
+
 ## [0.50.0] - 2026-12-07
 
 ### Features

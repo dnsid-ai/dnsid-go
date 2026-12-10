@@ -22,6 +22,11 @@ go test -tags dnsid_foundry ./...
 
 The tag enables development builds; it does not certify a deployed server.
 
+For an opt-in test against dev or a running local registry, see the
+[registration smoke test](../scripts/registration-smoke/README.md). It checks
+transcript-free Live create/recovery and ordinary non-Live challenge submission.
+It creates identities and retains their keys and recovery state.
+
 `Create(ctx, name)` loads SDK environment configuration and the separate
 `DNSID_API_KEY` credential. File and code configuration use `New(loaded, deps)`
 and its `Create` method. Both use the same workflow. Injected providers and log
@@ -42,17 +47,17 @@ open an existing key at another path.
 
 Create stops after the identity ID and domain are saved, without waiting for
 public readiness.
-`Active(ctx)` completes proof and issuance, then freshly verifies DNS, signed
+`Active(ctx)` continues from the assigned identity and completes issuance, then freshly verifies DNS, signed
 HTTPS resources, the current provider key, protocol ACTIVE, and lifecycle-log
 evidence. Registry READY alone is insufficient. Each call uses the caller's
 deadline, or a default of 30 seconds for Create and 10 minutes for Active.
 Polling starts at one second and doubles to a maximum of 15 seconds. Non-cancellable provider
 calls are checked before and after; the provider's own timeout bounds those calls.
 Cancellation preserves progress and does not cancel the server identity.
-After an unknown proof outcome expires, request a reissue if the registry still
-waits for proof. HTTP 409 means the challenge was used; wait for registry status
-without resubmitting it. A successful reissue clears the old signature and outcome
-before signing the replacement challenge.
+Live registration has no separate nonce/proof exchange. If the operational key is
+unavailable, `Active` returns an error and keeps the assigned identity; call it
+again when the key can sign. Recovery documents saved in the retired
+`proof-pending` phase resume as `identity-known`.
 A refresh deadline preserves the previous signing state; it does not create a
 terminal or integrity pause. Saving a confirmed terminal or binding-mismatch pause
 uses a separate five-second cleanup budget, detached from caller cancellation.

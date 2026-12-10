@@ -4,7 +4,7 @@ go 1.26.10
 
 require (
 	cloud.google.com/go/kms v1.37.0
-	github.com/dnsid-ai/dnsid-go v0.50.0
+	github.com/dnsid-ai/dnsid-go v0.51.0
 	github.com/googleapis/gax-go/v2 v2.27.0
 	github.com/lestrrat-go/jwx/v3 v3.4.0
 	google.golang.org/api v0.317.0

@@ -89,6 +89,12 @@ when the entry's `lr` parses, the server reports a different stream as
 those bytes. A status read that returns 404 with `error` `not_found` rejects
 the saved bytes with `errorCode` `not_found`. Other 404 responses remain unresolved.
 
+Managed issuance and rotation retain the existing `IdempotencyKey` on both
+APIs. V1 sends it as transport metadata; v2 uses it only as the local recovery
+identifier and sends no `Idempotency-Key` header. Keep the key, exact signed
+bytes, and saved registry, stream, and key bindings unchanged during recovery.
+Existing records need no additional operation-identifier field.
+
 Every v2 `SubmitPreparedEvent` call reads registration status first, so resuming
 a queued or unknown outcome is the same call.
 Matching pending bytes remain submitting. A matching chain-head hash is
@@ -136,6 +142,37 @@ Core verification (`IdentityManager.VerifyDomain`) performs HTTPS JSON fetches f
 - Redirects are denied by default. JWKS fetches may follow HTTPS redirects that stay on the allowed host. Status fetches may follow HTTPS redirects, still using the safe dialer. Redirect targets with non-HTTPS schemes or userinfo are rejected.
 - Verification does not automatically retry failed DNS, JWKS, status, or log reads. Callers choose retry policy from the returned error type and `Transient()` flag. Registry prepared-event APIs expose `RegistryAPIError.RetrySameEntry()`. V1 retries indeterminate submissions with the exact same bytes and idempotency key. V2 reads registration status first and sends those bytes only when the server has not taken them; advanced or replaced streams require verified history recovery.
 - JSON response sizes are bounded: JWKS and registry responses are limited to 1 MiB, status responses to 64 KiB, and C2SP scan resources to their configured scan limits.
+
+Core verification fetch failures follow compliance commit `1b07343`:
+
+| Failure | `VerificationError.Code()` | `Transient()` |
+|---|---|---|
+| Certificate, non-HTTPS URL/redirect, or forbidden redirect-host failure | `VerificationCodeTLSError` | `false` |
+| Destination-address rejection, unsafe mixed resolution, or DNS rebinding | `VerificationCodeFetchPolicyDenied` | `false` |
+| URL credentials/fragments or redirect-count exhaustion | `VerificationCodeFetchPolicyDenied` | `false` |
+| JWKS DNS/connect/timeout failure or interrupted body read | `VerificationCodeJWKSUnavailable` | `true` |
+| Equivalent status transport failure | `VerificationCodeStatusUnavailable` | `true` |
+| Unexpected HTTP 408, 429, or 500–599 | `VerificationCodeHTTPError` | `true` |
+| Any other unexpected HTTP status, including 404, 410, and non-200 2xx | `VerificationCodeHTTPError` | `false` |
+| HTTP 200 with malformed JSON, invalid JWKS/status, or decoded response-size violation | `VerificationCodeRecordInvalid` | `false` |
+| Valid non-ACTIVE status | `VerificationCodeStatusNotActive` with `AgentState()` | `false` |
+
+`HTTPStatus()` returns the unexpected response status for `HTTPError`, or zero
+when absent. It is present only for `HTTPError`, never for TLS, fetch-policy, or
+transport failures. The SDK classifies HTTP failures without parsing their bodies and
+preserves transport, parse, and validation causes through `Unwrap()`. Invocation
+cancellation/deadlines remain context errors, not transient transport failures.
+These rules also apply to injected `HTTPSFetcher` implementations and refreshes.
+Injected fetchers report HTTP failures with `NewVerificationError`,
+`VerificationCodeHTTPError`, and `WithHTTPStatus(status)`; report certificate,
+non-HTTPS, and forbidden redirect-host failures with `VerificationCodeTLSError`.
+Destination-address, URL credential/fragment, and redirect-count rejections use
+`VerificationCodeFetchPolicyDenied`. Report malformed or oversized documents
+with `ParseError`, `ValidationError`, or `VerificationCodeRecordInvalid`.
+A returned transient verification failure, including an HTTP failure from status,
+means protocol INDETERMINATE, never verified-ACTIVE. Apply branch precedence
+before interpreting that result. Fetch-policy rejections are permanent and
+require changed input or configuration before another attempt.
 
 Example verification client with a hard request budget (set `DNSID_LOG_TRUST_PROFILE_FILE` to an independently trusted profile first):
 
@@ -207,7 +244,7 @@ The OIDC profile includes the token-exchange helper needed by demo and productio
 ## Local key-store durability and ownership
 
 - Use **one writing `LocalKeyProvider` instance per key file**, even within one process. Reuse that instance across goroutines. There is no cross-instance/process file locking; independent writers can overwrite each other's pending and retained keys. Serialize initial creation too: `O_EXCL` prevents clobbering an existing file, but another reader can observe an incomplete initial write.
-- Initial creation syncs the key file before closing it, then syncs the parent directory. Updates write a same-directory temporary file with mode `0600`, sync and close it, rename it over the destination, then sync the parent directory. Provision the parent directory durably before use. Durability depends on the OS, filesystem and storage honoring sync; unsupported directory sync is an error, not silently ignored.
+- `LoadOrCreateLocalKeyProvider` creates missing parent directories with mode `0700` (before umask), leaves existing directory permissions unchanged, and exclusively creates a `0600` key file. Initial creation syncs the key file before closing it, then syncs the parent directory. Updates write a same-directory temporary file with mode `0600`, sync and close it, rename it over the destination, then sync the parent directory. Provision the parent directory durably before use. Durability depends on the OS, filesystem and storage honoring sync; unsupported directory sync is an error, not silently ignored.
 - Errors before update publication restore the previous in-memory state. `errors.Is(err, dnsid.ErrKeyStoreDurability)` instead means the new file is already visible but directory sync failed: mutations remain applied in memory. `GenerateKey` returns the new pending kid **and an error** in this case; do not publish or advance a rotation workflow on that error. Initial creation leaves the file in place and returns no provider.
 - After a durability error, stop the workflow and resolve the storage problem. Inspect the current keys (reload first if creation failed or the process restarted), then call `Activate` with the **currently active kid** to re-persist the entire store without changing key states. Require success before resuming. Merely loading the file is not a durability retry; blindly repeating `GenerateKey` creates a different pending key, and repeating a completed `Purge` reports an unknown key. Reconcile any pending rotation state before proceeding.
 - Keep access-controlled, encrypted backups of local private keys and test recovery. The platform database cannot reconstruct locally generated private keys. Sync is not a backup and does not protect against storage loss, deletion, or competing writers.
@@ -438,6 +475,7 @@ Important overlap rules:
 Revocation behavior:
 
 - Core verification succeeds only when `su=` returns `ACTIVE`. `PENDING`, `PROVISIONING`, `VERIFYING`, `RETIRED`, and `REVOKED` fail with `VerificationCodeStatusNotActive`; a revoked status also carries the returned revocation reason when present.
+- After record authentication, a runtime JWKS HTTP error or any transient identity-branch failure lets status finish within the invocation budget. This includes JWKS timeouts and transient log failures. A validated non-ACTIVE status takes precedence over these errors unless a non-replaceable identity failure was also observed. Observed non-transient TLS, fetch-policy, record/key validation, key-age, and lifecycle-log integrity failures take precedence over status errors. ACTIVE, malformed, unavailable, or stale status without a validated non-ACTIVE state leaves the identity error intact; 404 and 410 never imply RETIRED or REVOKED. Invocation cancellation/deadlines take precedence over branch results. Any validated non-ACTIVE status evicts cached ACTIVE evidence and prevents older workers from restoring it, even when another error is returned. Failed record authentication never permits fetching the record's status URL.
 - Cached verified domains can continue to be returned until their status is rechecked. Set `StatusCheckInterval` to zero for immediate status rechecks, or call `EvictDomain` after an out-of-band revocation signal.
 - `fl=logchk` is **caller-owned policy**. Core, JOSE, OIDC, and HTTP-signature verification expose `VerifiedDomain.RequiresLogCheck()` without automatically fetching operation-level evidence. Applications requiring that check call `VerifiedDomain.VerifyLogEvidence` (or `IdentityManager.VerifyLogEvidence`) at their authorization boundary and must reject its failures. Mandatory lifecycle identity binding and key continuity remain part of core verification.
 - C2SP lifecycle-log non-revocation checks require a complete history source and a positive checkpoint-freshness policy. A selected-stream source that cannot prove absence of later revocation is not enough for non-revocation evidence.
