@@ -974,10 +974,13 @@ func TestVerifyHTTPRequest_UnsignedPartialSignedAndEdgeCases(t *testing.T) {
 }
 
 func TestConformanceVectors(t *testing.T) {
-	fixturePath := filepath.Join("..", "testdata", "knownverify", "known-verifier.json")
+	fixturePath := os.Getenv("KNOWN_VERIFIER_VECTORS_PATH")
+	if fixturePath == "" {
+		fixturePath = filepath.Join("..", "testdata", "knownverify", "known-verifier.json")
+	}
 	raw, err := os.ReadFile(fixturePath)
 	if err != nil {
-		t.Fatalf("read vendored conformance vectors %s: %v", fixturePath, err)
+		t.Fatalf("read conformance vectors %s: %v", fixturePath, err)
 	}
 
 	type underlyingSpec struct {
@@ -986,8 +989,13 @@ func TestConformanceVectors(t *testing.T) {
 		Code          string `json:"code"`
 		AgentState    string `json:"agentState"`
 		ErrorCategory string `json:"errorCategory"`
+		HTTPStatus    int    `json:"httpStatus"`
 		Transient     bool   `json:"transient"`
 		Message       string `json:"message"`
+	}
+	type headerRepeatSpec struct {
+		Char  string `json:"char"`
+		Count int    `json:"count"`
 	}
 	type expectSpec struct {
 		Kind               string `json:"kind"`
@@ -999,6 +1007,7 @@ func TestConformanceVectors(t *testing.T) {
 		Code               string `json:"code"`
 		AgentState         string `json:"agentState"`
 		ErrorCategory      string `json:"errorCategory"`
+		HTTPStatus         int    `json:"httpStatus"`
 		Transient          *bool  `json:"transient"`
 		ObserverCalls      int    `json:"observerCalls"`
 		ObserverCallsDelta int    `json:"observerCallsDelta"`
@@ -1007,18 +1016,24 @@ func TestConformanceVectors(t *testing.T) {
 	type fixture struct {
 		RegistrationURL string `json:"registrationUrl"`
 		DomainCases     []struct {
-			ID         string         `json:"id"`
-			Mode       string         `json:"mode"`
-			Domain     string         `json:"domain"`
-			Underlying underlyingSpec `json:"underlying"`
-			Expect     expectSpec     `json:"expect"`
+			ID                  string         `json:"id"`
+			Mode                string         `json:"mode"`
+			Domain              string         `json:"domain"`
+			Canceled            bool           `json:"canceled"`
+			OnUnregisteredError bool           `json:"onUnregisteredError"`
+			Underlying          underlyingSpec `json:"underlying"`
+			Expect              expectSpec     `json:"expect"`
 		} `json:"domainCases"`
 		HTTPCases []struct {
-			ID         string            `json:"id"`
-			Mode       string            `json:"mode"`
-			Headers    map[string]string `json:"headers"`
-			Underlying underlyingSpec    `json:"underlying"`
-			Expect     expectSpec        `json:"expect"`
+			ID                  string                      `json:"id"`
+			Mode                string                      `json:"mode"`
+			Canceled            bool                        `json:"canceled"`
+			OnUnregisteredError bool                        `json:"onUnregisteredError"`
+			Headers             map[string]string           `json:"headers"`
+			HeaderEntries       [][2]string                 `json:"headerEntries"`
+			HeaderRepeat        map[string]headerRepeatSpec `json:"headerRepeat"`
+			Underlying          underlyingSpec              `json:"underlying"`
+			Expect              expectSpec                  `json:"expect"`
 		} `json:"httpCases"`
 		SequenceCases []struct {
 			ID     string `json:"id"`
@@ -1062,7 +1077,11 @@ func TestConformanceVectors(t *testing.T) {
 		"KeyAgeExceeded":          dnsid.VerificationCodeKeyAgeExceeded,
 		"LogError":                dnsid.VerificationCodeLogError,
 		"CounterpartyNotAccepted": dnsid.VerificationCodeCounterpartyNotAccepted,
+		"TLSError":                dnsid.VerificationCodeTLSError,
+		"FetchPolicyDenied":       dnsid.VerificationCodeFetchPolicyDenied,
+		"HTTPError":               dnsid.VerificationCodeHTTPError,
 	}
+	hookSentinel := errors.New("observer hook failed")
 	modeOf := func(s string) knownverify.GateMode {
 		switch s {
 		case "STRICT":
@@ -1086,6 +1105,9 @@ func TestConformanceVectors(t *testing.T) {
 			if u.AgentState != "" {
 				opts = append(opts, dnsid.WithAgentState(dnsid.AgentState(u.AgentState)))
 			}
+			if u.HTTPStatus != 0 {
+				opts = append(opts, dnsid.WithHTTPStatus(u.HTTPStatus))
+			}
 			if u.ErrorCategory == "TERMINAL_STATE" {
 				code = dnsid.VerificationCodeTerminalState
 			}
@@ -1094,13 +1116,27 @@ func TestConformanceVectors(t *testing.T) {
 			return nil, dnsid.NewArgumentError(u.Message, nil)
 		case "validation_error":
 			return nil, &dnsid.ValidationError{Message: u.Message}
+		case "deadline_exceeded":
+			return nil, context.DeadlineExceeded
+		case "canceled":
+			return nil, context.Canceled
 		default:
 			t.Fatalf("unknown underlying kind %q", u.Kind)
 			return nil, nil
 		}
 	}
-	assertResult := func(t *testing.T, out *knownverify.Outcome, err error, exp expectSpec, events []knownverify.UnregisteredEvent, wantMode knownverify.GateMode) {
+	assertResult := func(t *testing.T, out *knownverify.Outcome, err error, panicVal any, exp expectSpec, events []knownverify.UnregisteredEvent, wantMode knownverify.GateMode) {
 		t.Helper()
+		if exp.Kind == "passthrough_hook_error" {
+			panicErr, ok := panicVal.(error)
+			if !ok || !errors.Is(panicErr, hookSentinel) {
+				t.Fatalf("hook panic = %v (out=%v, err=%v), want %v", panicVal, out, err, hookSentinel)
+			}
+			return
+		}
+		if panicVal != nil {
+			t.Fatalf("unexpected panic: %v", panicVal)
+		}
 		switch exp.Kind {
 		case "outcome":
 			if err != nil {
@@ -1163,6 +1199,9 @@ func TestConformanceVectors(t *testing.T) {
 			if exp.AgentState != "" && string(ve.AgentState()) != exp.AgentState {
 				t.Fatalf("ve.AgentState() = %q, want %q", ve.AgentState(), exp.AgentState)
 			}
+			if exp.HTTPStatus != 0 && ve.HTTPStatus() != exp.HTTPStatus {
+				t.Fatalf("ve.HTTPStatus() = %d, want %d", ve.HTTPStatus(), exp.HTTPStatus)
+			}
 			if exp.Transient != nil && ve.Transient() != *exp.Transient {
 				t.Fatalf("ve.Transient() = %v, want %v", ve.Transient(), *exp.Transient)
 			}
@@ -1176,6 +1215,14 @@ func TestConformanceVectors(t *testing.T) {
 			if out != nil || errors.Is(err, knownverify.ErrUnregistered) || !errors.As(err, &valErr) {
 				t.Fatalf("got (%v, %v), want *ValidationError", out, err)
 			}
+		case "passthrough_deadline_error":
+			if out != nil || errors.Is(err, knownverify.ErrUnregistered) || !errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("got (%v, %v), want context.DeadlineExceeded", out, err)
+			}
+		case "passthrough_canceled_error":
+			if out != nil || errors.Is(err, knownverify.ErrUnregistered) || !errors.Is(err, context.Canceled) {
+				t.Fatalf("got (%v, %v), want context.Canceled", out, err)
+			}
 		default:
 			t.Fatalf("unhandled expect.kind %q", exp.Kind)
 		}
@@ -1188,17 +1235,34 @@ func TestConformanceVectors(t *testing.T) {
 				return buildUnderlying(tc.Underlying)
 			}}
 			kv, err := knownverify.New(resolver, knownverify.Config{
-				Mode:           modeOf(tc.Mode),
-				OnUnregistered: func(ev knownverify.UnregisteredEvent) { events = append(events, ev) },
+				Mode: modeOf(tc.Mode),
+				OnUnregistered: func(ev knownverify.UnregisteredEvent) {
+					events = append(events, ev)
+					if tc.OnUnregisteredError {
+						panic(hookSentinel)
+					}
+				},
 			})
 			if err != nil {
 				t.Fatalf("New: %v", err)
 			}
-			out, err := kv.VerifyDomain(context.Background(), tc.Domain)
+			ctx := context.Background()
+			if tc.Canceled {
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithCancel(ctx)
+				cancel()
+			}
+			var out *knownverify.Outcome
+			var callErr error
+			var panicVal any
+			func() {
+				defer func() { panicVal = recover() }()
+				out, callErr = kv.VerifyDomain(ctx, tc.Domain)
+			}()
 			if len(events) != tc.Expect.ObserverCalls {
 				t.Fatalf("observerCalls = %d, want %d", len(events), tc.Expect.ObserverCalls)
 			}
-			assertResult(t, out, err, tc.Expect, events, modeOf(tc.Mode))
+			assertResult(t, out, callErr, panicVal, tc.Expect, events, modeOf(tc.Mode))
 		})
 	}
 
@@ -1212,9 +1276,14 @@ func TestConformanceVectors(t *testing.T) {
 				return buildUnderlying(tc.Underlying)
 			}}
 			kv, err := knownverify.New(stubResolver{}, knownverify.Config{
-				Mode:           modeOf(tc.Mode),
-				HTTPVerifier:   httpStub,
-				OnUnregistered: func(ev knownverify.UnregisteredEvent) { events = append(events, ev) },
+				Mode:         modeOf(tc.Mode),
+				HTTPVerifier: httpStub,
+				OnUnregistered: func(ev knownverify.UnregisteredEvent) {
+					events = append(events, ev)
+					if tc.OnUnregisteredError {
+						panic(hookSentinel)
+					}
+				},
 			})
 			if err != nil {
 				t.Fatalf("New: %v", err)
@@ -1223,14 +1292,32 @@ func TestConformanceVectors(t *testing.T) {
 			for k, v := range tc.Headers {
 				req.Header.Set(k, v)
 			}
-			out, err := kv.VerifyHTTPRequest(context.Background(), req)
+			for _, entry := range tc.HeaderEntries {
+				req.Header[entry[0]] = append(req.Header[entry[0]], entry[1])
+			}
+			for k, spec := range tc.HeaderRepeat {
+				req.Header.Set(k, strings.Repeat(spec.Char, spec.Count))
+			}
+			ctx := context.Background()
+			if tc.Canceled {
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithCancel(ctx)
+				cancel()
+			}
+			var out *knownverify.Outcome
+			var callErr error
+			var panicVal any
+			func() {
+				defer func() { panicVal = recover() }()
+				out, callErr = kv.VerifyHTTPRequest(ctx, req)
+			}()
 			if tc.Underlying.Kind == "must_not_be_called" && httpStub.called.Load() != 0 {
 				t.Fatalf("httpStub.called = %d, want 0", httpStub.called.Load())
 			}
 			if len(events) != tc.Expect.ObserverCalls {
 				t.Fatalf("observerCalls = %d, want %d", len(events), tc.Expect.ObserverCalls)
 			}
-			assertResult(t, out, err, tc.Expect, events, modeOf(tc.Mode))
+			assertResult(t, out, callErr, panicVal, tc.Expect, events, modeOf(tc.Mode))
 		})
 	}
 
@@ -1257,7 +1344,7 @@ func TestConformanceVectors(t *testing.T) {
 					t.Fatalf("step %d: delta=%d total=%d, want %d/%d",
 						i, delta, len(events), step.Expect.ObserverCallsDelta, step.Expect.ObserverCallsTotal)
 				}
-				assertResult(t, out, err, step.Expect, events, modeOf(seq.Mode))
+				assertResult(t, out, err, nil, step.Expect, events, modeOf(seq.Mode))
 			}
 		})
 	}
