@@ -142,7 +142,9 @@ func (e *ManagedKeyRotationSubmissionError) ShouldRetrySameBytes() bool {
 // incomplete local activation, supersession, pause release, or persistence.
 type ManagedKeyRotationActivationError struct {
 	Rotation *ManagedKeyRotationState
-	Err      error
+	// RetryPublication permits polling only while public confirmation is incomplete.
+	RetryPublication bool
+	Err              error
 }
 
 func (e *ManagedKeyRotationActivationError) Error() string {
@@ -348,7 +350,14 @@ func submitManagedRotation(ctx context.Context, client *Client, provider dnsid.K
 func finishManagedRotation(ctx context.Context, provider dnsid.KeyProvider, next *ManagedKeyRotationState, store ManagedKeyRotationStore, signing ApplicationSigningController, publication LocalPublicationVerifier) (*ManagedKeyRotationState, error) {
 	recoverable := next
 	if err := verifyManagedPublication(ctx, next, publication); err != nil {
-		return recoverable, &ManagedKeyRotationActivationError{Rotation: cloneManagedRotation(recoverable), Err: err}
+		var stale *operationalKeyMismatchError
+		var temporary interface{ Transient() bool }
+		// A verified log already at this exact successor can race the old public ku.
+		retry := errors.As(err, &stale) && stale.presented == next.PreviousThumbprint && stale.current == next.NewThumbprint
+		if errors.As(err, &temporary) && temporary.Transient() {
+			retry = true
+		}
+		return recoverable, &ManagedKeyRotationActivationError{Rotation: cloneManagedRotation(recoverable), RetryPublication: retry, Err: err}
 	}
 	if err := reconcileManagedRotation(provider, next); err != nil {
 		return recoverable, &ManagedKeyRotationActivationError{Rotation: cloneManagedRotation(recoverable), Err: err}
@@ -544,6 +553,9 @@ func verifyManagedPublication(ctx context.Context, rotation *ManagedKeyRotationS
 		return err
 	}
 	thumb, err := key.Thumbprint()
+	if err == nil && key.Kid() == rotation.PreviousKid && thumb == rotation.PreviousThumbprint {
+		return dnsid.NewVerificationError(dnsid.VerificationCodeLogError, true, "dnsid: accepted rotation is not published at ku yet", nil)
+	}
 	if err != nil || key.Kid() != rotation.NewKid || thumb != rotation.NewThumbprint {
 		return dnsid.NewValidationError("dnsid: published operational key does not match managed rotation", err)
 	}

@@ -24,30 +24,37 @@ import (
 // RecoveryDocument is the non-secret, portable recovery state for an exact name.
 // Use ParseRecoveryDocument and Export to validate imported and exported state.
 type RecoveryDocument struct {
-	SchemaVersion     int                      `json:"schemaVersion"`
-	Phase             string                   `json:"phase"`
-	RegistryURL       string                   `json:"registryUrl"`
-	RegistryAPI       dnsid.RegistryAPI        `json:"registryApi"`
-	OrganizationID    string                   `json:"organizationId"`
-	Name              string                   `json:"name"`
-	GovernanceID      string                   `json:"governanceId"`
-	LogTrust          json.RawMessage          `json:"logTrust,omitempty"`
-	KeySource         config.KeySource         `json:"keySource"`
-	CurrentKeySource  *config.KeySource        `json:"currentKeySource,omitempty"`
-	InitialPublicKey  json.RawMessage          `json:"initialPublicKey"`
-	CurrentPublicKey  json.RawMessage          `json:"currentPublicKey,omitempty"`
-	CreationInput     CreationInput            `json:"creationInput"`
-	IdentityID        string                   `json:"identityId,omitempty"`
-	Domain            string                   `json:"domain,omitempty"`
-	RequestID         string                   `json:"requestId,omitempty"`
-	RegistryStatus    string                   `json:"registryStatus,omitempty"`
-	RegistryError     *dnsid.AgentError        `json:"registryError,omitempty"`
-	ProtocolState     string                   `json:"protocolState,omitempty"`
-	SigningPaused     bool                     `json:"signingPaused,omitempty"`
-	PublicationConfig *dnsid.PublicationConfig `json:"publicationConfig,omitempty"`
-	OIDCIssuerURL     string                   `json:"oidcIssuerUrl,omitempty"`
-	EntityPublicKey   json.RawMessage          `json:"entityPublicKey,omitempty"`
-	Issuance          *IssuanceState           `json:"issuance,omitempty"`
+	SchemaVersion     int                               `json:"schemaVersion"`
+	Phase             string                            `json:"phase"`
+	RegistryURL       string                            `json:"registryUrl"`
+	RegistryAPI       dnsid.RegistryAPI                 `json:"registryApi"`
+	OrganizationID    string                            `json:"organizationId"`
+	Name              string                            `json:"name"`
+	GovernanceID      string                            `json:"governanceId"`
+	LogTrust          json.RawMessage                   `json:"logTrust,omitempty"`
+	KeySource         config.KeySource                  `json:"keySource"`
+	CurrentKeySource  *config.KeySource                 `json:"currentKeySource,omitempty"`
+	InitialPublicKey  json.RawMessage                   `json:"initialPublicKey"`
+	CurrentPublicKey  json.RawMessage                   `json:"currentPublicKey,omitempty"`
+	CreationInput     CreationInput                     `json:"creationInput"`
+	IdentityID        string                            `json:"identityId,omitempty"`
+	Domain            string                            `json:"domain,omitempty"`
+	RequestID         string                            `json:"requestId,omitempty"`
+	RegistryStatus    string                            `json:"registryStatus,omitempty"`
+	RegistryError     *dnsid.AgentError                 `json:"registryError,omitempty"`
+	ProtocolState     string                            `json:"protocolState,omitempty"`
+	SigningPaused     bool                              `json:"signingPaused,omitempty"`
+	PublicationConfig *dnsid.PublicationConfig          `json:"publicationConfig,omitempty"`
+	OIDCIssuerURL     string                            `json:"oidcIssuerUrl,omitempty"`
+	EntityPublicKey   json.RawMessage                   `json:"entityPublicKey,omitempty"`
+	Issuance          *IssuanceState                    `json:"issuance,omitempty"`
+	Rotation          *c2sptlog.ManagedKeyRotationState `json:"rotation,omitempty"`
+	LastRotation      *c2sptlog.ManagedKeyRotationState `json:"lastRotation,omitempty"`
+	RotationIntent    *RotationIntent                   `json:"rotationIntent,omitempty"`
+	// FailedRotation preserves a rejected operation without replacing the last completed rotation.
+	FailedRotation *c2sptlog.ManagedKeyRotationState `json:"failedRotation,omitempty"`
+	// LastRotationIntent retains the failed operation's pending-key reference.
+	LastRotationIntent *RotationIntent `json:"lastRotationIntent,omitempty"`
 	// Replaced holds exported revoked or retired records for the same name,
 	// oldest first.
 	Replaced []json.RawMessage `json:"replaced,omitempty"`
@@ -128,6 +135,36 @@ func ParseRecoveryDocument(data []byte) (*RecoveryDocument, error) {
 			return nil, err
 		}
 	}
+	for _, member := range []string{"rotation", "lastRotation", "failedRotation"} {
+		if raw, ok := fields[member]; ok && string(raw) != "null" {
+			var state map[string]json.RawMessage
+			if err := json.Unmarshal(raw, &state); err != nil {
+				return nil, err
+			}
+			if encoded, ok := state["entry_bytes"]; ok {
+				var text string
+				if err := json.Unmarshal(encoded, &text); err != nil {
+					return nil, err
+				}
+				bytes, err := base64.RawURLEncoding.Strict().DecodeString(text)
+				if err != nil {
+					// Earlier Go-only rotation records used padded standard base64.
+					bytes, err = base64.StdEncoding.Strict().DecodeString(text)
+				}
+				if err != nil {
+					return nil, err
+				}
+				state["entry_bytes"], err = json.Marshal(bytes)
+				if err != nil {
+					return nil, err
+				}
+			}
+			fields[member], err = json.Marshal(state)
+			if err != nil {
+				return nil, err
+			}
+		}
+	}
 	normalized, err = json.Marshal(fields)
 	if err != nil {
 		return nil, err
@@ -169,6 +206,12 @@ func (d *RecoveryDocument) Export() ([]byte, error) {
 		issuance, _ := obj["issuance"].(map[string]any)
 		operation, _ := issuance["operation"].(map[string]any)
 		operation["entry_bytes"] = base64.RawURLEncoding.EncodeToString(d.Issuance.Operation.EntryBytes)
+	}
+	for member, state := range map[string]*c2sptlog.ManagedKeyRotationState{"rotation": d.Rotation, "lastRotation": d.LastRotation, "failedRotation": d.FailedRotation} {
+		if state != nil {
+			object, _ := obj[member].(map[string]any)
+			object["entry_bytes"] = base64.RawURLEncoding.EncodeToString(state.EntryBytes)
+		}
 	}
 	preserveUnknown(d.original, obj, reflect.TypeFor[RecoveryDocument]())
 	if err := noSecrets(obj); err != nil {
