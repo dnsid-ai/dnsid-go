@@ -27,8 +27,15 @@ The example sets 10-minute checkpoint-age and bundle-lifetime limits and uses
 the default DNSSEC policy. It keeps checkpoint state in memory. Inject a durable
 `TrustedCheckpointStore` for rollback protection across restarts, reuse the
 registry, and do not share its store with pinned or managed trust for the same
-origins. Discovery retains at most 4,096 origin-to-selector bindings; reaching
-that limit fails without evicting continuity state. Later uncached operations do not reuse discovered roots or readers.
+origins. Stores must retain `DiscoveryScope` with each checkpoint and enforce a
+finite origin-admission limit across reopening. The memory store permits 4,096
+discovery origins; existing origins remain usable at capacity. Failed reads that
+install no checkpoint consume no slot. Constrain or rate-limit verification
+targets: valid histories from many origins can still fill finite storage. Raise
+the store's limit or migrate retained state to recover capacity; do not discard
+checkpoints. Later uncached operations do not reuse discovered roots or readers.
+Older discovery stores without scope metadata need the explicit adapter migration
+described in [compatibility](../../COMPATIBILITY.md#c2sp-trust-catalogs-and-advertised-log-trust).
 
 The configuration loader also supports this mode, with 10-minute freshness
 limits:

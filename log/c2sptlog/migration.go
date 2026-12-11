@@ -9,6 +9,26 @@ import (
 	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
 )
 
+func migrationVerifierForRegistry(registry *dnsidlog.LogRegistry) MigrationVerifier {
+	return func(ctx context.Context, event dnsidlog.LogEvent) (MigrationVerificationResult, error) {
+		reader, err := registry.NewReader(event.PreviousLog)
+		if err != nil {
+			return MigrationVerificationResult{}, err
+		}
+		return verifyMigrationThrough(ctx, event, reader)
+	}
+}
+
+func verifyMigrationThrough(ctx context.Context, event dnsidlog.LogEvent, reader dnsidlog.LogReader) (MigrationVerificationResult, error) {
+	source, ok := reader.(interface {
+		RebuildHistoryThrough(context.Context, string, dnsidlog.LogRef) (MigrationVerificationResult, error)
+	})
+	if !ok {
+		return MigrationVerificationResult{}, invalidMigration("dnsid: registered migration reader cannot verify an exact cutoff", nil)
+	}
+	return source.RebuildHistoryThrough(ctx, event.Domain, dnsidlog.LogRef(event.FinalEntryRef))
+}
+
 // RebuildHistoryThrough verifies an exact signed migration cutoff. It can be
 // called by an injected MigrationVerifier after selecting the source's trust
 // configuration. Later source events are not imported. A valid later copy of

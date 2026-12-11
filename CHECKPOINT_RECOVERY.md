@@ -136,7 +136,21 @@ The memory store validates matching nonempty origins, tree sizes in the nonnegat
 `int64` range used by Go's Merkle verifier, 32-byte roots, and nonzero witnessed
 instants with years 1–9999. Invalid caller tuples are `ArgumentError`; invalid
 loaded records are `CHECKPOINT_STORE_ERROR`. Load and CAS copy roots. Exact CAS
-includes witnessed time as an instant, not a timezone spelling.
+includes witnessed time as an instant, not a timezone spelling, and the exact
+`DiscoveryScope` marker. Empty means independently configured trust. Discovery
+requires its exact canonical scope; readers reject a missing or different marker
+before using stored continuity. Ordinary CAS and administrative re-baselining
+cannot change ownership. Durable adapters must preserve this metadata and finite
+origin-admission accounting across reopening. The memory store admits 4,096
+discovery origins atomically with their first checkpoint write; failed reads that
+install no checkpoint consume no slot. Existing origins remain usable at capacity.
+
+An older discovery store without ownership metadata needs an explicit, fenced
+adapter migration. Establish each original scope from independently retained
+configuration and preserve every existing checkpoint tuple in a durable commit.
+Without that provenance, fail closed. A current endpoint response does not
+establish the original scope. No verification path adopts old unmarked state,
+resets trust, or initializes an empty replacement to bypass this requirement.
 
 `ContextTrustedC2spCheckpointStore` adds `LoadContext` and `CompareAndSwapContext`
 without changing the existing administrative CAS idiom. The verifier uses these

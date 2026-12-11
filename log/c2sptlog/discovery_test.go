@@ -432,24 +432,28 @@ func TestDiscovery_ConcurrentReadersShareOneOperationProfile(t *testing.T) {
 }
 
 func TestDiscovery_BoundsRetainedSelectorsAndRejectsOriginCollision(t *testing.T) {
-	d := &discoveryRegistry{origins: make(map[string]trustSelector)}
-	first, _ := ParseReference(Method + ":public:https://example.com/log#one")
-	second := first
-	second.Scope = "testnet"
-	if err := d.bind(first); err != nil {
-		t.Fatal(err)
+	store := NewMemoryTrustedC2spCheckpointStore()
+	first := TrustedC2spCheckpoint{Origin: "example.com/log", RootHash: merkleRoot(nil), WitnessTime: time.Now().UTC(), DiscoveryScope: "public"}
+	if installed, err := store.CompareAndSwap(first.Origin, nil, first); err != nil || !installed {
+		t.Fatalf("install checkpoint: %v", err)
 	}
-	if err := d.bind(second); err == nil {
+	second := first
+	second.DiscoveryScope = "testnet"
+	if _, err := store.CompareAndSwap(first.Origin, &first, second); err == nil {
 		t.Fatal("accepted two scopes for one checkpoint origin")
 	}
 	for i := 1; i < maxDiscoveredOrigins; i++ {
-		d.origins[fmt.Sprintf("log-%d.example", i)] = trustSelector{}
+		candidate := first
+		candidate.Origin = fmt.Sprintf("log-%d.example", i)
+		if installed, err := store.CompareAndSwap(candidate.Origin, nil, candidate); err != nil || !installed {
+			t.Fatalf("install discovery origin: %v", err)
+		}
 	}
-	if err := d.bind(first); err != nil {
+	if installed, err := store.CompareAndSwap(first.Origin, &first, first); err != nil || !installed {
 		t.Fatal("retained selector failed at capacity")
 	}
-	first.LogPrefix = "https://new.example"
-	if err := d.bind(first); err == nil || len(d.origins) != maxDiscoveredOrigins {
+	second.Origin = "new.example"
+	if _, err := store.CompareAndSwap(second.Origin, nil, second); err == nil || len(store.checkpoints) != maxDiscoveredOrigins {
 		t.Fatal("origin limit evicted a continuity binding")
 	}
 }

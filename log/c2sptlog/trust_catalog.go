@@ -18,6 +18,8 @@ func selectorFor(ref Reference) trustSelector {
 }
 
 func newProfileCatalog(ctx context.Context, config VerificationRegistryConfig, maximum int64) (*dnsidlog.LogRegistry, error) {
+	registry := dnsidlog.NewLogRegistry()
+	config.migrationVerifier = migrationVerifierForRegistry(registry)
 	registries := make(map[trustSelector]*dnsidlog.LogRegistry, len(config.TrustProfiles))
 	origins := make(map[string]bool, len(config.TrustProfiles))
 	for _, profile := range config.TrustProfiles {
@@ -44,7 +46,6 @@ func newProfileCatalog(ctx context.Context, config VerificationRegistryConfig, m
 		registries[selector] = registry
 		origins[origin] = true
 	}
-	registry := dnsidlog.NewLogRegistry()
 	if err := registry.Register(Method, func(lr string) dnsidlog.LogReader {
 		ref, err := ParseReference(lr)
 		if err != nil {

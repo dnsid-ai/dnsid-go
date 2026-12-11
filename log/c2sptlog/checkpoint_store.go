@@ -77,6 +77,8 @@ func checkpointAdvanceError(kind CheckpointAdvanceErrorKind, old, next TrustedC2
 	}
 }
 
+const maxDiscoveredOrigins = 4096
+
 // TrustedC2spCheckpoint is append-only state scoped by checkpoint origin.
 // A store may be seeded out of band; otherwise its first accepted checkpoint
 // is trust on first use.
@@ -85,6 +87,10 @@ type TrustedC2spCheckpoint struct {
 	TreeSize    uint64
 	RootHash    []byte
 	WitnessTime time.Time
+	// DiscoveryScope binds discovery ownership to this origin's HTTPS selector.
+	// Empty means independently configured trust. Stores must preserve this
+	// field durably, compare it atomically, and never change it on replacement.
+	DiscoveryScope string
 }
 
 // TrustedC2spCheckpointStore atomically advances trusted checkpoint state.
@@ -92,6 +98,9 @@ type TrustedC2spCheckpoint struct {
 // replacement and exact expected state, with verification stopped. See
 // https://github.com/dnsid-ai/dnsid-go/blob/main/CHECKPOINT_RECOVERY.md.
 // Verification never resets trust; custom stores may reject administrative downgrades.
+// Stores must retain DiscoveryScope and include it in exact-state comparisons.
+// Discovery admission is atomic with the first checkpoint write and has a
+// documented finite origin limit. Reopening must retain ownership and accounting.
 type TrustedC2spCheckpointStore interface {
 	// Load returns the trusted checkpoint for origin, or nil (with a nil
 	// error) when none has been recorded.
@@ -136,10 +145,12 @@ type C2spFullLogSource interface {
 
 // MemoryTrustedC2spCheckpointStore protects against rollback for the lifetime
 // of this store instance. Use durable injected storage for protection across restarts.
+// It admits at most 4096 discovery origins without evicting existing records.
 // Construct it with NewMemoryTrustedC2spCheckpointStore before use.
 type MemoryTrustedC2spCheckpointStore struct {
-	mu          chan struct{}
-	checkpoints map[string]TrustedC2spCheckpoint
+	mu                chan struct{}
+	checkpoints       map[string]TrustedC2spCheckpoint
+	discoveredOrigins int
 }
 
 // NewMemoryTrustedC2spCheckpointStore returns an empty in-memory store. It is
@@ -232,10 +243,20 @@ func (s *MemoryTrustedC2spCheckpointStore) CompareAndSwapContext(ctx context.Con
 	} else if !ok || !trustedCheckpointsEqual(current, *expected) {
 		return false, nil
 	}
+	if ok && current.DiscoveryScope != candidate.DiscoveryScope {
+		return false, checkpointStoreError("checkpoint replacement cannot change discovery ownership", nil)
+	}
+	newDiscovery := !ok && candidate.DiscoveryScope != ""
+	if newDiscovery && s.discoveredOrigins >= maxDiscoveredOrigins {
+		return false, checkpointStoreError("trusted c2sp checkpoint store reached its discovery-origin limit", nil)
+	}
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
 	s.checkpoints[origin] = candidate
+	if newDiscovery {
+		s.discoveredOrigins++
+	}
 	return true, nil
 }
 
@@ -258,6 +279,7 @@ func (c *Client) advanceTrustedCheckpoints(ctx context.Context, checkpoints []*V
 }
 
 func (c *Client) advanceTrustedCheckpoint(ctx context.Context, candidate TrustedC2spCheckpoint) error {
+	candidate.DiscoveryScope = c.policy.discoveryScope
 	if err := validateTrustedCheckpoint(candidate.Origin, candidate); err != nil {
 		return dnsid.NewVerificationError(dnsid.VerificationCodeInvalidEvidence, false, "dnsid: invalid accepted c2sp checkpoint tuple", err)
 	}
@@ -286,6 +308,9 @@ func (c *Client) advanceTrustedCheckpoint(ctx context.Context, candidate Trusted
 		if trusted != nil {
 			if err := validateTrustedCheckpoint(candidate.Origin, *trusted); err != nil {
 				return checkpointStoreError("invalid stored c2sp checkpoint", err)
+			}
+			if trusted.DiscoveryScope != candidate.DiscoveryScope {
+				return checkpointStoreError("trusted c2sp checkpoint discovery scope does not match the reader", nil)
 			}
 			copy := cloneTrustedCheckpoint(*trusted)
 			trusted = &copy
@@ -413,6 +438,16 @@ func validateTrustedCheckpoint(origin string, checkpoint TrustedC2spCheckpoint) 
 	if origin == "" || checkpoint.Origin != origin || checkpoint.TreeSize > math.MaxInt64 || len(checkpoint.RootHash) != sha256.Size || checkpoint.WitnessTime.IsZero() || checkpoint.WitnessTime.Year() < 1 || checkpoint.WitnessTime.Year() > 9999 {
 		return dnsid.NewArgumentError("dnsid: checkpoint requires a matching nonempty origin, int64 tree size, SHA-256 root and valid witnessed time", nil)
 	}
+	if checkpoint.DiscoveryScope != "" {
+		ref, err := ParseReference(Method + ":" + checkpoint.DiscoveryScope + ":https://" + origin + "#checkpoint")
+		if err != nil {
+			return dnsid.NewArgumentError("dnsid: checkpoint discovery scope and origin must form a canonical HTTPS selector", err)
+		}
+		derived, err := ref.Origin()
+		if err != nil || derived != origin {
+			return dnsid.NewArgumentError("dnsid: checkpoint discovery selector does not match origin", err)
+		}
+	}
 	if checkpoint.TreeSize == 0 && !bytes.Equal(checkpoint.RootHash, merkleRoot(nil)) {
 		return dnsid.NewArgumentError("dnsid: empty checkpoint requires SHA-256 empty-tree root", nil)
 	}
@@ -425,5 +460,5 @@ func cloneTrustedCheckpoint(checkpoint TrustedC2spCheckpoint) TrustedC2spCheckpo
 }
 
 func trustedCheckpointsEqual(a, b TrustedC2spCheckpoint) bool {
-	return a.Origin == b.Origin && a.TreeSize == b.TreeSize && bytes.Equal(a.RootHash, b.RootHash) && a.WitnessTime.Equal(b.WitnessTime)
+	return a.Origin == b.Origin && a.TreeSize == b.TreeSize && bytes.Equal(a.RootHash, b.RootHash) && a.WitnessTime.Equal(b.WitnessTime) && a.DiscoveryScope == b.DiscoveryScope
 }

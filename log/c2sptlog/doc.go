@@ -20,8 +20,9 @@
 //
 // TrustProfiles supplies a nonempty catalog of independently accepted profiles.
 // Each exact scope and log prefix retains its own policy and bundle signers.
-// Duplicate selectors or checkpoint origins are rejected. Empty bundle-key
-// arrays select the bounded scanner. NewDnsidManagedVerificationRegistry is
+// Duplicate selectors or checkpoint origins are rejected. Migration predecessors
+// route through the returned registry under their own exact trust selection.
+// Empty bundle-key arrays select the bounded scanner. NewDnsidManagedVerificationRegistry is
 // the separately named, opt-in factory for SDK-embedded Identity Digital trust
 // roots and supports caller AdditionalProfiles without replacing managed trust;
 // the generic factory never selects those roots implicitly. The policy
@@ -52,8 +53,12 @@
 // The default checkpoint store is restart-ephemeral. Inject durable storage for
 // rollback protection across restarts. Never share checkpoint storage between
 // discovery and pinned/managed trust for the same origin, or between registries
-// using different policies for that origin. Discovery retains at most 4096
-// origin-to-selector bindings and fails at capacity without evicting bindings.
+// using different policies for that origin. DiscoveryScope is committed with
+// the first accepted checkpoint, survives reopening durable storage, and cannot
+// change on replacement. Discovery rejects existing records without its scope
+// marker. The memory store admits at most 4096 discovery origins and continues
+// serving existing origins at capacity; failed reads install no ownership.
+// Custom stores must preserve the marker and enforce a finite admission limit.
 //
 // Every event is an entity- or operational-key-signed JCS-canonical JSON
 // envelope. Verification replays a domain's entries in log order, checks the
@@ -74,8 +79,9 @@
 // the identity's verified reference, never a reference from the response body.
 // VerifyStreamBundle verifies an offline, producer-signed evidence bundle
 // without network access. RebuildHistoryThrough supplies exact-cutoff source
-// evidence for caller-configured migration verification, including valid later
-// copies of the final logical event.
+// evidence for migration verification, including valid later copies of the final
+// logical event. Convenience factories resolve predecessors through their
+// returned registry; lower-level clients can inject a MigrationVerifier.
 //
 // See https://docs.dnsid.ai for protocol guides and account setup.
 package c2sptlog

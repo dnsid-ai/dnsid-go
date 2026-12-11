@@ -41,7 +41,10 @@ list. It replaces the whole trust section during merge, including discovery or
 managed entries. The config helper sets checkpoint age and bundle lifetime to
 10 minutes. Checkpoint state is in memory; durable storage must be configured in
 code by constructing and injecting a registry. Never share checkpoint storage
-between discovery and pinned/managed trust for the same origin.
+between discovery and pinned/managed trust for the same origin. Discovery stores
+must persist `DiscoveryScope` with checkpoints and enforce finite admission;
+records without the expected marker fail closed. The loader does not migrate
+older discovery stores or initialize replacement storage.
 
 Registry configuration accepts `{"registry":{"registryUrl":"https://registry.example","api":"v2"}}`.
 The environment equivalent is `DNSID_REGISTRY_API=v2` alongside

@@ -57,6 +57,8 @@ type VerificationRegistryConfig struct {
 	ResourceFetcher BoundedResourceFetcher
 	// TrustedCheckpointStore records accepted checkpoints. When nil, an
 	// in-memory store protects against rollback for this process's lifetime.
+	// Discovery requires durable preservation of DiscoveryScope when persisted,
+	// atomic admission, and a documented finite origin limit in custom stores.
 	TrustedCheckpointStore TrustedC2spCheckpointStore
 	// MaxPolicyBytes bounds PolicyURL and discovered-profile responses.
 	// Zero uses 1 MiB.
@@ -82,6 +84,7 @@ type VerificationRegistryConfig struct {
 	RequireStreamBundle bool
 
 	migrationVerifier MigrationVerifier
+	discoveryScope    string
 }
 
 // NewVerificationRegistry creates a LogRegistry ready for verification of
@@ -91,6 +94,8 @@ type VerificationRegistryConfig struct {
 // Discovery instead fetches the exact advertised HTTPS trust profile lazily,
 // after record authentication in the ordinary IdentityManager flow. It delegates
 // root selection to that endpoint and does not change counterparty acceptance.
+// Migration predecessors use the returned registry's configured trust and
+// registered method readers, without discovery fallback for pinned catalogs.
 // Do not share checkpoint storage across discovery and pinned/managed trust for
 // the same origin. Catalogs sharing a store must use identical origin policies.
 //
@@ -120,6 +125,13 @@ func NewVerificationRegistry(ctx context.Context, config VerificationRegistryCon
 }
 
 func newPolicyVerificationRegistry(ctx context.Context, config VerificationRegistryConfig, maximum int64, options ...Option) (*dnsidlog.LogRegistry, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	registry := dnsidlog.NewLogRegistry()
+	if config.migrationVerifier == nil {
+		config.migrationVerifier = migrationVerifierForRegistry(registry)
+	}
 	fetcher := config.ResourceFetcher
 	document := append([]byte(nil), config.PolicyDocument...)
 	var err error
@@ -140,8 +152,12 @@ func newPolicyVerificationRegistry(ctx context.Context, config VerificationRegis
 			return nil, dnsid.NewArgumentError(fmt.Sprintf("dnsid: c2sp-tlog policy does not match log origin %q", config.ExpectedOrigin), err)
 		}
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	policy.MaxCheckpointAge = config.CheckpointMaxAge
 	policy.ClockSkew = config.AllowedClockSkew
+	policy.discoveryScope = config.discoveryScope
 
 	store := config.TrustedCheckpointStore
 	if store == nil {
@@ -173,11 +189,11 @@ func newPolicyVerificationRegistry(ctx context.Context, config VerificationRegis
 				MaxTreeSize:            scanConfig.MaxTreeSize,
 				TrustedCheckpointStore: store,
 				MigrationVerifier:      config.migrationVerifier,
+				discoveryScope:         config.discoveryScope,
 			},
 		}
 	}
 
-	registry := dnsidlog.NewLogRegistry()
 	options = append(options, WithSource(source), WithPolicy(policy), WithTrustedCheckpointStore(store), WithMigrationVerifier(config.migrationVerifier))
 	if err := Register(registry, options...); err != nil {
 		return nil, err
@@ -251,6 +267,9 @@ func validateVerificationRegistryConfig(ctx context.Context, config Verification
 func validateFactoryScanLimits(config ScanSourceConfig) error {
 	if config.MaxCheckpointBytes < 0 || config.MaxEntryBundleBytes < 0 || config.MaxTotalEntryBytes < 0 {
 		return dnsid.NewArgumentError("dnsid: c2sp-tlog scan byte limits must be positive", nil)
+	}
+	if config.MaxEntryBundleBytes > defaultScanMaxBundleBytes {
+		return dnsid.NewArgumentError("dnsid: c2sp-tlog entry bundle byte limit exceeds fixed maximum", nil)
 	}
 	if config.ResourceFetcher != nil {
 		return dnsid.NewArgumentError("dnsid: set VerificationRegistryConfig.ResourceFetcher when using the safe factory", nil)

@@ -35,6 +35,7 @@ type Policy struct {
 	Now               func() time.Time
 	MaxCheckpointAge  time.Duration
 	ClockSkew         time.Duration
+	discoveryScope    string
 	logVerifiers      []note.Verifier
 	quorumRule        *checkpointQuorumRule
 	trustedPublicKeys [][]byte

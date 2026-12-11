@@ -11,16 +11,10 @@ import (
 	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
 )
 
-// Retain selector bindings, not roots or readers. Never evict a binding and
-// thereby allow another selector to reuse the same checkpoint origin.
-const maxDiscoveredOrigins = 4096
-
 type discoveryRegistry struct {
 	config   VerificationRegistryConfig
 	maximum  int64
 	registry *dnsidlog.LogRegistry
-	mu       sync.Mutex
-	origins  map[string]trustSelector
 }
 
 type discoveryOperation struct {
@@ -37,7 +31,7 @@ type discoveryReader struct {
 }
 
 func newDiscoveryRegistry(config VerificationRegistryConfig, maximum int64) (*dnsidlog.LogRegistry, error) {
-	d := &discoveryRegistry{config: config, maximum: maximum, registry: dnsidlog.NewLogRegistry(), origins: make(map[string]trustSelector)}
+	d := &discoveryRegistry{config: config, maximum: maximum, registry: dnsidlog.NewLogRegistry()}
 	if err := d.registry.Register(Method, func(lr string) dnsidlog.LogReader {
 		ref, err := ParseReference(lr)
 		if err != nil {
@@ -53,27 +47,6 @@ func newDiscoveryRegistry(config VerificationRegistryConfig, maximum int64) (*dn
 	return d.registry, nil
 }
 
-func (d *discoveryRegistry) bind(ref Reference) error {
-	origin, err := ref.Origin()
-	if err != nil {
-		return err
-	}
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	selector := selectorFor(ref)
-	if previous, exists := d.origins[origin]; exists {
-		if previous != selector {
-			return fmt.Errorf("dnsid: discovered c2sp-tlog selectors collide on checkpoint origin")
-		}
-		return nil
-	}
-	if len(d.origins) >= maxDiscoveredOrigins {
-		return fmt.Errorf("dnsid: advertised-log trust reached its %d-origin limit", maxDiscoveredOrigins)
-	}
-	d.origins[origin] = selector
-	return nil
-}
-
 func (r *discoveryReader) client(ctx context.Context) (*Client, error) {
 	if r.snapshot != nil && r.scope != nil && r.scope.Err() == nil {
 		return r.snapshot, nil
@@ -85,6 +58,9 @@ func (r *discoveryReader) client(ctx context.Context) (*Client, error) {
 func (op *discoveryOperation) client(ctx context.Context, ref Reference) (*Client, error) {
 	op.mu.Lock()
 	defer op.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if !strings.HasPrefix(ref.LogPrefix, "https://") {
 		return nil, logVerificationError(fmt.Errorf("dnsid: advertised-log trust requires HTTPS in every scope"), false)
 	}
@@ -102,8 +78,8 @@ func (op *discoveryOperation) client(ctx context.Context, ref Reference) (*Clien
 		if profile.Scope != ref.Scope || profile.LogPrefix != ref.LogPrefix {
 			return nil, logVerificationError(fmt.Errorf("dnsid: advertised c2sp-tlog profile does not match the exact reference selector"), false)
 		}
-		if err := op.owner.bind(ref); err != nil {
-			return nil, logVerificationError(err, false)
+		if err := ctx.Err(); err != nil {
+			return nil, err
 		}
 		op.profiles[selector] = profile
 	}
@@ -112,6 +88,7 @@ func (op *discoveryOperation) client(ctx context.Context, ref Reference) (*Clien
 		return nil, invalidDiscoveryProfile(err)
 	}
 	config.migrationVerifier = op.verifyMigration
+	config.discoveryScope = ref.Scope
 	registry, err := newPolicyVerificationRegistry(ctx, config, op.owner.maximum, withTrustProfile(profile.Scope, profile.LogPrefix))
 	if err != nil {
 		return nil, invalidDiscoveryProfile(err)
@@ -146,13 +123,7 @@ func (op *discoveryOperation) verifyMigration(ctx context.Context, event dnsidlo
 	if err != nil {
 		return MigrationVerificationResult{}, err
 	}
-	source, ok := reader.(interface {
-		RebuildHistoryThrough(context.Context, string, dnsidlog.LogRef) (MigrationVerificationResult, error)
-	})
-	if !ok {
-		return MigrationVerificationResult{}, invalidMigration("dnsid: registered migration reader cannot verify an exact cutoff", nil)
-	}
-	return source.RebuildHistoryThrough(ctx, event.Domain, dnsidlog.LogRef(event.FinalEntryRef))
+	return verifyMigrationThrough(ctx, event, reader)
 }
 
 func (r *discoveryReader) Canonical(event dnsidlog.LogEvent) ([]byte, error) {

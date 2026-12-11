@@ -61,7 +61,24 @@ Profiles may contain an empty bundle-key array. Policy parsing now requires
 `0x04` witness keys and accepts multiple log lines, but only the key named for
 the bound checkpoint origin satisfies its log signature. Public profiles reject
 `quorum none`. Convert ordinary Ed25519 witness keys to cosignature verifier keys
-before supplying a policy.
+before supplying a policy. Log and witness keys must have distinct public-key
+bytes, regardless of note encoding or name. Policies permit at most 4,096
+directives and group-member references, 32 nested groups, and 4,096 expanded
+nodes per group. Catalog and standalone-policy factories route migrations through
+the returned registry without acquiring fallback trust.
+
+Checkpoint stores must persist `TrustedC2spCheckpoint.DiscoveryScope` and include
+it in exact-state comparisons. Empty means independently configured trust;
+discovery requires its exact scope. Ownership is immutable, and the first
+checkpoint write atomically consumes an origin slot. The memory store permits
+4,096 discovery origins; custom stores need a documented finite limit. Failed
+reads that install no checkpoint consume no slot.
+
+An older discovery store without scope metadata fails closed. Before reuse,
+perform an explicit, fenced adapter migration using independently retained
+selector configuration, preserving all checkpoint tuples. Do not infer scope
+from a newly fetched profile, delete checkpoints, or create an empty replacement.
+Pinned stores with empty scope metadata retain their existing behavior.
 
 `Discovery: true` opts into the advertised HTTPS trust-profile model in
 [compliance PR #84](https://github.com/dnsid-ai/dnsid-sdk-compliance/pull/84),
