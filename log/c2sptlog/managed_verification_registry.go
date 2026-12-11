@@ -176,7 +176,7 @@ func newDnsidManagedVerificationRegistry(ctx context.Context, config DnsidManage
 		store = NewMemoryTrustedC2spCheckpointStore()
 	}
 
-	profiles := make([]TrustProfile, 0, len(catalog)+len(config.AdditionalProfiles))
+	var profiles []TrustProfile
 	for _, entry := range catalog {
 		ref, err := ParseReference(Method + ":" + entry.scope + ":" + entry.logPrefix + "#managed-catalog")
 		if err != nil {
