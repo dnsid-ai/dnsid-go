@@ -134,7 +134,7 @@ registry images with real DNS and TLS.
 
 Core verification (`IdentityManager.VerifyDomain`) performs HTTPS JSON fetches for entity JWKS (`ek=`), operational JWKS (`ku=`), and status (`su=`):
 
-- SDK-managed HTTP clients use a rebinding-resistant transport: the hostname is resolved once, every returned address is checked, and the dial uses a validated concrete IP. By default, loopback and private addresses are rejected; `Config.Transport.PrivateAddressHosts` explicitly permits loopback or private-use addresses for named hosts or suffixes (for example, `.test`). Link-local, multicast, reserved, and mixed public/private resolutions remain rejected; IP-literal URLs are never exempted. When checking for a public destination, the transport judges IPv4-mapped (`::ffff:a.b.c.d`) and well-known NAT64 (`64:ff9b::a.b.c.d`, RFC 6052) addresses by the IPv4 address they carry, so the SDK can reach public hosts from IPv6-only networks that use DNS64. A NAT64 address never satisfies `PrivateAddressHosts`.
+- SDK-managed HTTP clients use a rebinding-resistant transport: the hostname is resolved once, every returned address is checked, and the dial uses a validated concrete IP. By default, loopback and private addresses are rejected; `Config.Transport.PrivateAddressHosts` explicitly permits loopback or private-use addresses for named hosts or suffixes (for example, `.test`). This includes counterparty-selected discovery paths and HTTPS ports on matching hosts before entity acceptance. Use narrow allowances; authenticating the record does not authorize internal network access. Link-local, multicast, reserved, and mixed public/private resolutions remain rejected; IP-literal URLs are never exempted. When checking for a public destination, the transport judges IPv4-mapped (`::ffff:a.b.c.d`) and well-known NAT64 (`64:ff9b::a.b.c.d`, RFC 6052) addresses by the IPv4 address they carry, so the SDK can reach public hosts from IPv6-only networks that use DNS64. A NAT64 address never satisfies `PrivateAddressHosts`.
 - The safe transport preserves settings from a supplied `*http.Transport`, including TLS settings and dial/handshake/idle knobs. Wrapped custom `RoundTripper` values cannot be cloned into the safe transport and are replaced with a new safe transport with a warning to stderr.
 - The safe dialer has a 10 second TCP dial timeout. Core, application-profile, and C2SP identity verification share the caller's context deadline; when absent, `dnsid.DefaultVerificationTimeout` supplies a **30 second overall budget**. Child DNS/HTTPS requests, redirects, JWT retries, signature candidates, and recursive migration checks do not restart that budget. Coalesced work has a finite 30 second ceiling, preserves each waiter's cancellation/deadline, and is canceled when all waiters leave. Per-resource HTTP timeouts can shorten, not extend, the invocation budget.
 - Every SDK network operation creates requests with the caller's context. Context cancellation and deadlines abort DNS lookup, connect, TLS handshake, response read, registry polling, C2SP log scans, and OIDC HTTP calls where those paths use SDK request helpers.
@@ -207,7 +207,26 @@ For revocation demos or sensitive authorization gates, keep `StatusCheckInterval
 - `Config.Verification.TrustedEntities` is a verifier-local allowlist applied by `VerifyDomain` after all protocol checks, on every invocation including cache hits. Entries match the verified record's `gi=` exactly after FQDN normalization; there are no wildcard, suffix, or transitive matches. `nil` makes no acceptance decision; an empty non-nil slice denies every counterparty.
 - `TrustedEntity.EntityKeyThumbprints` optionally pins the current record-signing (`ek`) key by RFC 7638 SHA-256 thumbprint. Pins never expand automatically on rotation; enroll a replacement pin through an authenticated operator channel and construct a new manager.
 - Denials are permanent `VerificationCodeCounterpartyNotAccepted` errors (`errors.Is(err, dnsid.ErrCounterpartyNotAccepted)`) exposing the observed `VerifiedGovernanceID()` and `VerifiedEntityKeyThumbprint()`. Messages never echo the configured allowlist or pins.
-- Verified protocol evidence is cached before acceptance runs; a denial is never cached and does not invalidate the evidence. Profile verifiers (JOSE, HTTP signatures, OIDC subject verification) inherit the policy through their `IdentityResolver`. Registry publication confirmation checks protocol evidence only and does not consult the allowlist, so a publisher need not allowlist itself.
+- Eligible verified protocol evidence is cached before acceptance runs; a denial is never cached and does not invalidate that evidence. Discovery evidence depending on unseen origins is ineligible until mandatory checks, any configured acceptance, and checkpoint publication succeed. Those acquisitions remain invocation-local; provisional evidence cannot satisfy another caller. Profile verifiers (JOSE, HTTP signatures, OIDC subject verification) inherit the policy through their `IdentityResolver`. Registry publication confirmation checks protocol evidence only and does not consult the allowlist, so a publisher need not allowlist itself.
+
+## Discovery admission
+
+`Discovery: true` admits verified unseen logs without requiring `TrustedEntities`.
+A configured list restricts entity acceptance; `[]` denies all. The manager stages
+new origins, including migration predecessors, until protocol, status, current-peer,
+freshness, and any configured acceptance checks pass. Failed or denied invocations
+before publication consume no new slot and cache no provisional evidence. Direct
+reader verification waits for the complete requested operation and migration chain;
+profile retrieval and preloading alone do not approve admission.
+
+The default store admits 4,096 discovery origins. Existing origins remain usable
+at capacity. Any counterparty passing verification can consume capacity when no
+allowlist is configured. Bound targets where feasible; rate limits alone do not
+prevent exhaustion. Recover by increasing capacity or performing a fenced migration
+that preserves checkpoints, scope markers, and admission accounting. Never expire
+or evict continuity state to free slots. A failure after authorized multi-origin
+publication starts may leave some checkpoints installed; reconcile rather than
+roll them back. See [checkpoint recovery](CHECKPOINT_RECOVERY.md).
 
 ## Application evidence and resource bounds
 

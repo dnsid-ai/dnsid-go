@@ -109,7 +109,7 @@ const (
 // DnsidManagedVerificationConfig configures shared infrastructure for
 // NewDnsidManagedVerificationRegistry. Trust roots, freshness, resource limits,
 // and bundle requirements are fixed by the managed catalog; callers needing
-// different policy use NewVerificationRegistry.
+// different runtime policy use NewVerificationRegistry.
 type DnsidManagedVerificationConfig struct {
 	// Transport applies deployment controls to SDK-managed public log reads.
 	// An explicit ResourceFetcher remains caller-owned and takes precedence.
@@ -120,6 +120,9 @@ type DnsidManagedVerificationConfig struct {
 	// TrustedCheckpointStore is shared by every managed log reader. When nil,
 	// an in-memory store protects against rollback for this registry's lifetime.
 	TrustedCheckpointStore TrustedC2spCheckpointStore
+	// AdditionalProfiles adds caller trust without replacing managed selectors
+	// or origins. Each profile uses the managed runtime defaults.
+	AdditionalProfiles []TrustProfile
 }
 
 type managedTrustEntry struct {
@@ -127,11 +130,6 @@ type managedTrustEntry struct {
 	logPrefix            string
 	trustProfileDocument string
 	policyDocument       string
-}
-
-type managedTrustSelector struct {
-	scope     string
-	logPrefix string
 }
 
 var dnsidManagedTrustCatalog = []managedTrustEntry{
@@ -178,21 +176,11 @@ func newDnsidManagedVerificationRegistry(ctx context.Context, config DnsidManage
 		store = NewMemoryTrustedC2spCheckpointStore()
 	}
 
-	registries := make(map[managedTrustSelector]*dnsidlog.LogRegistry, len(catalog))
+	var profiles []TrustProfile
 	for _, entry := range catalog {
 		ref, err := ParseReference(Method + ":" + entry.scope + ":" + entry.logPrefix + "#managed-catalog")
 		if err != nil {
 			return nil, fmt.Errorf("dnsid: invalid managed c2sp-tlog catalog selector: %w", err)
-		}
-		selector := managedTrustSelector{scope: ref.Scope, logPrefix: ref.LogPrefix}
-		if registries[selector] != nil {
-			return nil, fmt.Errorf("dnsid: duplicate managed c2sp-tlog catalog selector")
-		}
-
-		verificationConfig := VerificationRegistryConfig{
-			ResourceFetcher:        fetcher,
-			TrustedCheckpointStore: store,
-			CheckpointMaxAge:       managedVerificationFreshness,
 		}
 		switch {
 		case entry.trustProfileDocument != "" && entry.policyDocument == "":
@@ -203,46 +191,19 @@ func newDnsidManagedVerificationRegistry(ctx context.Context, config DnsidManage
 			if profile.Scope != ref.Scope || profile.LogPrefix != ref.LogPrefix {
 				return nil, fmt.Errorf("dnsid: managed c2sp-tlog trust profile selector mismatch")
 			}
-			verificationConfig.TrustProfile = &profile
-			verificationConfig.MaxBundleLifetime = managedVerificationFreshness
+			profiles = append(profiles, profile)
 		case entry.policyDocument != "" && entry.trustProfileDocument == "":
-			policy, err := ParsePolicy([]byte(entry.policyDocument))
-			if err != nil {
-				return nil, err
-			}
-			origin, err := ref.Origin()
-			if err != nil || policy.LogVerifier == nil || policy.LogVerifier.Name() != origin {
-				return nil, fmt.Errorf("dnsid: managed c2sp-tlog policy selector mismatch")
-			}
-			verificationConfig.PolicyDocument = []byte(entry.policyDocument)
+			profiles = append(profiles, TrustProfile{Version: 1, Scope: ref.Scope, LogPrefix: ref.LogPrefix, PolicyDocument: entry.policyDocument})
 		default:
 			return nil, fmt.Errorf("dnsid: managed c2sp-tlog catalog entry must contain exactly one trust document")
 		}
-
-		registry, err := NewVerificationRegistry(ctx, verificationConfig)
-		if err != nil {
-			return nil, err
-		}
-		registries[selector] = registry
 	}
-
-	registry := dnsidlog.NewLogRegistry()
-	if err := registry.Register(Method, func(lr string) dnsidlog.LogReader {
-		ref, err := ParseReference(lr)
-		if err != nil {
-			return errorReader{err: err}
-		}
-		selected := registries[managedTrustSelector{scope: ref.Scope, logPrefix: ref.LogPrefix}]
-		if selected == nil {
-			return errorReader{err: fmt.Errorf("dnsid: unknown managed c2sp-tlog trust selector")}
-		}
-		reader, err := selected.NewReader(lr)
-		if err != nil {
-			return errorReader{err: err}
-		}
-		return reader
-	}); err != nil {
-		return nil, err
-	}
-	return registry, nil
+	profiles = append(profiles, config.AdditionalProfiles...)
+	return NewVerificationRegistry(ctx, VerificationRegistryConfig{
+		TrustProfiles:          profiles,
+		ResourceFetcher:        fetcher,
+		TrustedCheckpointStore: store,
+		CheckpointMaxAge:       managedVerificationFreshness,
+		MaxBundleLifetime:      managedVerificationFreshness,
+	})
 }

@@ -18,11 +18,14 @@
 //			ExpectedOrigin: "tlog.example/log", // Reference.Origin of the record's lr
 //		})
 //
-// A parsed TrustProfile may instead bind one exact scope and log prefix to its
-// policy and accepted bundle signers; profiles are independently distributed
-// rather than discovered from the log. NewDnsidManagedVerificationRegistry is
+// TrustProfiles supplies a nonempty catalog of independently accepted profiles.
+// Each exact scope and log prefix retains its own policy and bundle signers.
+// Duplicate selectors or checkpoint origins are rejected. Migration predecessors
+// route through the returned registry under their own exact trust selection.
+// Empty bundle-key arrays select the bounded scanner. NewDnsidManagedVerificationRegistry is
 // the separately named, opt-in factory for SDK-embedded Identity Digital trust
-// roots; the generic factory never selects those roots implicitly. The policy
+// roots and supports caller AdditionalProfiles without replacing managed trust;
+// the generic factory never selects those roots implicitly. The policy
 // URL is caller-selected trusted configuration and is never derived from an
 // unverified log reference. The factory uses one bounded, redirect-free,
 // rebinding-resistant ResourceFetcher for policy and standard log resources;
@@ -36,6 +39,44 @@
 // readers use tiles in both preferred- and required-bundle modes; consistency
 // failures never trigger a raw scan. Advanced deployments can compose
 // ParsePolicy, NewScanSource, Register, and a durable checkpoint store directly.
+//
+// Discovery explicitly delegates trust to the authenticated record's advertised
+// HTTPS log. It fetches exactly <log-prefix>/dnsid-trust-profile, validates its
+// exact selector, and reuses the ordinary profile reader. MaxBundleLifetime is
+// required. Discovery is mutually exclusive with all other trust inputs and
+// performs no network I/O at construction. Each uncached operation fetches a
+// new immutable profile snapshot, including migration predecessors. Root changes
+// never reset checkpoint continuity. The endpoint controls log, witness, and
+// bundle roots; this mode does not establish independent witness operation or
+// change TrustedEntities. Explicit discovery opt-in admits verified unseen logs
+// without an entity allowlist. If TrustedEntities is configured, it must accept
+// the verified entity; an empty list denies all. See examples/dynamic-log-trust.
+//
+// New-origin checkpoints, including migration predecessors, remain invocation-local
+// until the complete requested verification succeeds. IdentityManager also waits
+// for status, current-peer, freshness, and any configured acceptance checks before
+// publication or caching. Discovery acquisitions do not share provisional evidence
+// between invocations; ordinary verified-domain cache hits remain available.
+// Direct-reader verification approves its target and fully verified predecessors,
+// but profile retrieval or preloading alone does not. No successful result depends
+// on an uncommitted checkpoint. Authorized multi-origin publication is not a
+// transaction: retain and reconcile checkpoints installed before a later failure.
+// Private-host allowances include counterparty-selected paths and HTTPS ports
+// before acceptance; record authentication does not authorize internal access.
+//
+// The default checkpoint store is restart-ephemeral. Inject durable storage for
+// rollback protection across restarts. Never share checkpoint storage between
+// discovery and pinned/managed trust for the same origin, or between registries
+// using different policies for that origin. DiscoveryScope is committed with
+// the first accepted checkpoint, survives reopening durable storage, and cannot
+// change on replacement. Discovery rejects existing records without its scope
+// marker. The memory store admits at most 4096 discovery origins and continues
+// serving existing origins at capacity; failed reads install no ownership.
+// Custom stores must preserve the marker and enforce a finite admission limit.
+// Valid counterparties can exhaust capacity, including without an entity allowlist.
+// Bound verification targets where feasible; rate limits alone do not prevent
+// exhaustion. Recovery increases capacity or migrates all retained state under
+// fenced administration, never by automatic expiry, eviction, or trust reset.
 //
 // Every event is an entity- or operational-key-signed JCS-canonical JSON
 // envelope. Verification replays a domain's entries in log order, checks the
@@ -56,8 +97,9 @@
 // the identity's verified reference, never a reference from the response body.
 // VerifyStreamBundle verifies an offline, producer-signed evidence bundle
 // without network access. RebuildHistoryThrough supplies exact-cutoff source
-// evidence for caller-configured migration verification, including valid later
-// copies of the final logical event.
+// evidence for migration verification, including valid later copies of the final
+// logical event. Convenience factories resolve predecessors through their
+// returned registry; lower-level clients can inject a MigrationVerifier.
 //
 // See https://docs.dnsid.ai for protocol guides and account setup.
 package c2sptlog

@@ -38,7 +38,7 @@ supported DNSid-managed log**. This SDK catalog covers public
 explicit trust choice, not automatic trust in the log named by DNS.
 
 For another log, replace the entire `logTrust` section with either
-`{"profile": <independently trusted C2SP trust-profile object>}` or
+`{"profiles": [<independently trusted C2SP trust-profile object>]}` or
 `{"policyUrl": "<independently trusted HTTPS policy URL>"}`.
 These are placeholders, not copy-ready JSON. Obtain log/witness keys, quorum policy,
 and (for signed bundles) bundle verifier keys independently of the identity being

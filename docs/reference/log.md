@@ -104,7 +104,7 @@ const (
 ```
 
 <a name="ParseLogRef"></a>
-## func [ParseLogRef](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L298>)
+## func [ParseLogRef](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L303>)
 
 ```go
 func ParseLogRef(lr string) (method, entryRef string, err error)
@@ -113,7 +113,7 @@ func ParseLogRef(lr string) (method, entryRef string, err error)
 ParseLogRef splits an lr value into its method and entry reference at the first colon. It returns an error if lr has no colon, an empty method, or a method that is not lowercase alphanumeric\-with\-hyphens.
 
 <a name="ValidRevocationReason"></a>
-## func [ValidRevocationReason](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L49>)
+## func [ValidRevocationReason](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L50>)
 
 ```go
 func ValidRevocationReason(reason string) bool
@@ -122,7 +122,7 @@ func ValidRevocationReason(reason string) bool
 ValidRevocationReason reports whether reason is a draft 01 REVOCATION reason code.
 
 <a name="AgentState"></a>
-## type [AgentState](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L62>)
+## type [AgentState](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L63>)
 
 AgentState is the canonical lifecycle state of a DNSid agent. The six states form the fixed protocol state machine \(spec §Agent States\). It is a defined type \(not a type alias\) to provide compile\-time safety: callers must use the typed constants or ParseAgentState to construct values.
 
@@ -153,7 +153,7 @@ const (
 ```
 
 <a name="AgentStates"></a>
-### func [AgentStates](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L121>)
+### func [AgentStates](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L122>)
 
 ```go
 func AgentStates() []AgentState
@@ -162,7 +162,7 @@ func AgentStates() []AgentState
 AgentStates returns the six canonical lifecycle states in order.
 
 <a name="ParseAgentState"></a>
-### func [ParseAgentState](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L80>)
+### func [ParseAgentState](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L81>)
 
 ```go
 func ParseAgentState(s string) (AgentState, error)
@@ -171,7 +171,7 @@ func ParseAgentState(s string) (AgentState, error)
 ParseAgentState converts a raw string \(e.g. from a database column, JSON field, or registry response\) into the typed AgentState. It returns an error if s is not one of the six canonical states.
 
 <a name="AgentState.IsValid"></a>
-### func \(AgentState\) [IsValid](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L68>)
+### func \(AgentState\) [IsValid](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L69>)
 
 ```go
 func (s AgentState) IsValid() bool
@@ -180,7 +180,7 @@ func (s AgentState) IsValid() bool
 IsValid reports whether s is one of the six canonical lifecycle states.
 
 <a name="AgentState.String"></a>
-### func \(AgentState\) [String](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L65>)
+### func \(AgentState\) [String](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L66>)
 
 ```go
 func (s AgentState) String() string
@@ -189,7 +189,7 @@ func (s AgentState) String() string
 String implements fmt.Stringer.
 
 <a name="BilateralBinding"></a>
-## type [BilateralBinding](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L182-L186>)
+## type [BilateralBinding](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L183-L187>)
 
 BilateralBinding is the verified key anchor established by ISSUANCE.
 
@@ -202,7 +202,7 @@ type BilateralBinding struct {
 ```
 
 <a name="BilateralBindingInput"></a>
-## type [BilateralBindingInput](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L174-L179>)
+## type [BilateralBindingInput](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L175-L180>)
 
 BilateralBindingInput is the current DNS record material checked against an ISSUANCE event. It is log\-owned to avoid coupling log bindings to the root package's TXT record representation.
 
@@ -216,7 +216,7 @@ type BilateralBindingInput struct {
 ```
 
 <a name="DomainLog"></a>
-## type [DomainLog](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L392-L395>)
+## type [DomainLog](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L397-L400>)
 
 DomainLog is a verified lifecycle event history for a domain.
 
@@ -227,7 +227,7 @@ type DomainLog struct {
 ```
 
 <a name="NewDomainLog"></a>
-### func [NewDomainLog](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L399>)
+### func [NewDomainLog](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L404>)
 
 ```go
 func NewDomainLog(domain string, events []LogEvent) *DomainLog
@@ -236,7 +236,7 @@ func NewDomainLog(domain string, events []LogEvent) *DomainLog
 NewDomainLog constructs a DomainLog over events already verified by a LogReader. It copies the events slice; events must be in log order.
 
 <a name="DomainLog.Domain"></a>
-### func \(\*DomainLog\) [Domain](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L405>)
+### func \(\*DomainLog\) [Domain](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L410>)
 
 ```go
 func (l *DomainLog) Domain() string
@@ -245,7 +245,7 @@ func (l *DomainLog) Domain() string
 Domain returns the domain the history belongs to. It returns "" on a nil receiver.
 
 <a name="DomainLog.Events"></a>
-### func \(\*DomainLog\) [Events](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L414>)
+### func \(\*DomainLog\) [Events](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L419>)
 
 ```go
 func (l *DomainLog) Events() []LogEvent
@@ -254,7 +254,7 @@ func (l *DomainLog) Events() []LogEvent
 Events returns a copy of the lifecycle events in log order. It returns nil on a nil receiver.
 
 <a name="DomainLog.SnapshotAt"></a>
-### func \(\*DomainLog\) [SnapshotAt](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L443>)
+### func \(\*DomainLog\) [SnapshotAt](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L448>)
 
 ```go
 func (l *DomainLog) SnapshotAt(at time.Time) (*DomainSnapshot, error)
@@ -263,7 +263,7 @@ func (l *DomainLog) SnapshotAt(at time.Time) (*DomainSnapshot, error)
 SnapshotAt replays the domain's events with timestamps at or before at and returns the resulting lifecycle state. It enforces the lifecycle state machine while replaying and returns an error if the log is empty, if the events at or before at are not a contiguous prefix of the log, if no ISSUANCE event is found, or if an event sequence is invalid \(for example, a rotation before issuance or a non\-migration event after a terminal state\). Events for other domains are ignored.
 
 <a name="DomainSnapshot"></a>
-## type [DomainSnapshot](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L425-L434>)
+## type [DomainSnapshot](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L430-L439>)
 
 DomainSnapshot is the materialized lifecycle state at a point in time. HistoricalState holds one of the AgentState\* values; ActiveKey, ActiveKeyThumbprint, and KeyBoundAt describe the operational key in effect at SnapshotAt; Events holds the lifecycle prefix the snapshot was materialized from.
 
@@ -281,7 +281,7 @@ type DomainSnapshot struct {
 ```
 
 <a name="LifecycleBindingVerifier"></a>
-## type [LifecycleBindingVerifier](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L237-L239>)
+## type [LifecycleBindingVerifier](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L238-L240>)
 
 LifecycleBindingVerifier optionally combines bilateral\-binding and operational\-continuity verification over one consistent log snapshot. IdentityManager uses this fast path when available and otherwise calls the corresponding LogReader methods separately.
 
@@ -292,7 +292,7 @@ type LifecycleBindingVerifier interface {
 ```
 
 <a name="Log"></a>
-## type [Log](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L162-L169>)
+## type [Log](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L163-L170>)
 
 Log writes signed lifecycle events for a local identity.
 
@@ -308,7 +308,7 @@ type Log interface {
 ```
 
 <a name="LogEvent"></a>
-## type [LogEvent](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L129-L159>)
+## type [LogEvent](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L130-L160>)
 
 LogEvent is the SDK's method\-agnostic lifecycle event carrier. Only the fields relevant to Type are populated; all other fields are left at their zero values and omitted from JSON. Signature fields hold unpadded base64url values. Key algorithms are read from the embedded JWKs. A log binding that does not independently encode initial thumbprints derives them from those JWKs before returning the shared event.
 
@@ -347,7 +347,7 @@ type LogEvent struct {
 ```
 
 <a name="LogEventType"></a>
-## type [LogEventType](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L24>)
+## type [LogEventType](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L25>)
 
 LogEventType is a lifecycle event type identifier.
 
@@ -381,7 +381,7 @@ const (
 ```
 
 <a name="LogReader"></a>
-## type [LogReader](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L207-L231>)
+## type [LogReader](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L208-L232>)
 
 LogReader reads and verifies lifecycle evidence for one bound lr value.
 
@@ -414,7 +414,7 @@ type LogReader interface {
 ```
 
 <a name="LogRef"></a>
-## type [LogRef](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L21>)
+## type [LogRef](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L22>)
 
 LogRef identifies an entry in a lifecycle log as \{method\}:\{entry\-ref\}.
 
@@ -423,7 +423,7 @@ type LogRef string
 ```
 
 <a name="LogRegistry"></a>
-## type [LogRegistry](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L242-L245>)
+## type [LogRegistry](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L246-L250>)
 
 LogRegistry maps log method names to bound LogReader factories.
 
@@ -434,7 +434,7 @@ type LogRegistry struct {
 ```
 
 <a name="NewLogRegistry"></a>
-### func [NewLogRegistry](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L248>)
+### func [NewLogRegistry](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L253>)
 
 ```go
 func NewLogRegistry() *LogRegistry
@@ -443,7 +443,7 @@ func NewLogRegistry() *LogRegistry
 NewLogRegistry returns an empty registry with no methods registered.
 
 <a name="LogRegistry.NewReader"></a>
-### func \(\*LogRegistry\) [NewReader](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L274>)
+### func \(\*LogRegistry\) [NewReader](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L279>)
 
 ```go
 func (r *LogRegistry) NewReader(lr string) (LogReader, error)
@@ -452,7 +452,7 @@ func (r *LogRegistry) NewReader(lr string) (LogReader, error)
 NewReader returns a LogReader bound to the lr value. It returns an error only when lr is malformed; a nil registry, an unregistered method, or a factory that returns nil all yield a NoopLogReader, so evidence failures surface at verification time rather than at construction. NewReader is safe for concurrent use.
 
 <a name="LogRegistry.Register"></a>
-### func \(\*LogRegistry\) [Register](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L256>)
+### func \(\*LogRegistry\) [Register](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L261>)
 
 ```go
 func (r *LogRegistry) Register(method string, factory func(lr string) LogReader) error
@@ -461,7 +461,7 @@ func (r *LogRegistry) Register(method string, factory func(lr string) LogReader)
 Register binds factory to a log method name. The method must be lowercase alphanumeric\-with\-hyphens \(\[a\-z\]\[a\-z0\-9\-\]\*\) and factory must be non\-nil; otherwise Register returns an error. Registering an already\-registered method replaces its factory. Register is safe for concurrent use.
 
 <a name="LoggedStateEvidence"></a>
-## type [LoggedStateEvidence](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L194-L204>)
+## type [LoggedStateEvidence](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L195-L205>)
 
 LoggedStateEvidence records the proof boundary accepted for a complete lifecycle\-state decision. LoggedState is historical log state, not current protocol status. HistoryStart and HistoryEnd bound the referenced log stream. PriorEvidence retains the independently verified boundaries imported by inbound migrations, oldest first. Checkpoint and CompleteThrough are opaque to callers.
 
@@ -480,7 +480,7 @@ type LoggedStateEvidence struct {
 ```
 
 <a name="NoopLogReader"></a>
-## type [NoopLogReader](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L347>)
+## type [NoopLogReader](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L352>)
 
 NoopLogReader fails every evidence operation for an unregistered method. Each method returns a \*VerificationError with code "log\_error" naming the unregistered Method; the error is not transient.
 
@@ -489,7 +489,7 @@ type NoopLogReader struct{ Method string }
 ```
 
 <a name="NoopLogReader.Canonical"></a>
-### func \(NoopLogReader\) [Canonical](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L354>)
+### func \(NoopLogReader\) [Canonical](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L359>)
 
 ```go
 func (n NoopLogReader) Canonical(LogEvent) ([]byte, error)
@@ -498,7 +498,7 @@ func (n NoopLogReader) Canonical(LogEvent) ([]byte, error)
 Canonical implements LogReader; it always fails.
 
 <a name="NoopLogReader.KeyTimestamp"></a>
-### func \(NoopLogReader\) [KeyTimestamp](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L357>)
+### func \(NoopLogReader\) [KeyTimestamp](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L362>)
 
 ```go
 func (n NoopLogReader) KeyTimestamp(context.Context, string, string) (time.Time, error)
@@ -507,7 +507,7 @@ func (n NoopLogReader) KeyTimestamp(context.Context, string, string) (time.Time,
 KeyTimestamp implements LogReader; it always fails.
 
 <a name="NoopLogReader.ReadEvent"></a>
-### func \(NoopLogReader\) [ReadEvent](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L382>)
+### func \(NoopLogReader\) [ReadEvent](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L387>)
 
 ```go
 func (n NoopLogReader) ReadEvent(context.Context, LogRef) (LogEvent, error)
@@ -516,7 +516,7 @@ func (n NoopLogReader) ReadEvent(context.Context, LogRef) (LogEvent, error)
 ReadEvent implements LogReader; it always fails.
 
 <a name="NoopLogReader.RebuildHistory"></a>
-### func \(NoopLogReader\) [RebuildHistory](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L387>)
+### func \(NoopLogReader\) [RebuildHistory](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L392>)
 
 ```go
 func (n NoopLogReader) RebuildHistory(context.Context, string) ([]LogEvent, error)
@@ -525,7 +525,7 @@ func (n NoopLogReader) RebuildHistory(context.Context, string) ([]LogEvent, erro
 RebuildHistory implements LogReader; it always fails.
 
 <a name="NoopLogReader.VerifyBilateralBinding"></a>
-### func \(NoopLogReader\) [VerifyBilateralBinding](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L362>)
+### func \(NoopLogReader\) [VerifyBilateralBinding](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L367>)
 
 ```go
 func (n NoopLogReader) VerifyBilateralBinding(context.Context, BilateralBindingInput) (BilateralBinding, error)
@@ -534,7 +534,7 @@ func (n NoopLogReader) VerifyBilateralBinding(context.Context, BilateralBindingI
 VerifyBilateralBinding implements LogReader; it always fails.
 
 <a name="NoopLogReader.VerifyGovernanceRelationship"></a>
-### func \(NoopLogReader\) [VerifyGovernanceRelationship](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L372>)
+### func \(NoopLogReader\) [VerifyGovernanceRelationship](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L377>)
 
 ```go
 func (n NoopLogReader) VerifyGovernanceRelationship(context.Context, string, string) error
@@ -543,7 +543,7 @@ func (n NoopLogReader) VerifyGovernanceRelationship(context.Context, string, str
 VerifyGovernanceRelationship always fails with the unregistered\-method error.
 
 <a name="NoopLogReader.VerifyNonRevocation"></a>
-### func \(NoopLogReader\) [VerifyNonRevocation](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L377>)
+### func \(NoopLogReader\) [VerifyNonRevocation](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L382>)
 
 ```go
 func (n NoopLogReader) VerifyNonRevocation(context.Context, string, time.Time) (LoggedStateEvidence, error)
@@ -552,7 +552,7 @@ func (n NoopLogReader) VerifyNonRevocation(context.Context, string, time.Time) (
 VerifyNonRevocation implements LogReader; it always fails.
 
 <a name="NoopLogReader.VerifyOperationalContinuity"></a>
-### func \(NoopLogReader\) [VerifyOperationalContinuity](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L367>)
+### func \(NoopLogReader\) [VerifyOperationalContinuity](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L372>)
 
 ```go
 func (n NoopLogReader) VerifyOperationalContinuity(context.Context, string, string, string) error
@@ -561,7 +561,7 @@ func (n NoopLogReader) VerifyOperationalContinuity(context.Context, string, stri
 VerifyOperationalContinuity implements LogReader; it always fails.
 
 <a name="VerificationError"></a>
-## type [VerificationError](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L311-L315>)
+## type [VerificationError](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L316-L320>)
 
 VerificationError is a structured lifecycle\-log verification failure.
 
@@ -572,7 +572,7 @@ type VerificationError struct {
 ```
 
 <a name="VerificationError.Code"></a>
-### func \(\*VerificationError\) [Code](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L321>)
+### func \(\*VerificationError\) [Code](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L326>)
 
 ```go
 func (e *VerificationError) Code() string
@@ -581,7 +581,7 @@ func (e *VerificationError) Code() string
 Code returns the machine\-readable failure code \(for example "log\_error"\).
 
 <a name="VerificationError.Error"></a>
-### func \(\*VerificationError\) [Error](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L318>)
+### func \(\*VerificationError\) [Error](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L323>)
 
 ```go
 func (e *VerificationError) Error() string
@@ -590,7 +590,7 @@ func (e *VerificationError) Error() string
 Error implements the error interface; it returns the failure message.
 
 <a name="VerificationError.Message"></a>
-### func \(\*VerificationError\) [Message](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L324>)
+### func \(\*VerificationError\) [Message](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L329>)
 
 ```go
 func (e *VerificationError) Message() string
@@ -599,7 +599,7 @@ func (e *VerificationError) Message() string
 Message returns the human\-readable failure message.
 
 <a name="VerificationError.Transient"></a>
-### func \(\*VerificationError\) [Transient](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L327>)
+### func \(\*VerificationError\) [Transient](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L332>)
 
 ```go
 func (e *VerificationError) Transient() bool
