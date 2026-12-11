@@ -41,12 +41,14 @@ type Loaded struct {
 
 // LogTrust selects the lifecycle-log trust used to build a LogRegistry when
 // the caller does not inject one. Exactly one variant must be set when the
-// section is present; Construct rejects two or more.
+// section is present. Managed may be combined with Profiles.
 type LogTrust struct {
+	// Discovery explicitly trusts current roots from the authenticated lr's HTTPS endpoint.
+	Discovery bool
 	// Managed selects the SDK-embedded DNSid-managed trust catalog.
 	Managed bool
-	// Profile is a parsed DNSid C2SP trust-profile document.
-	Profile *c2sptlog.TrustProfile
+	// Profiles supplies exact-log trust profiles, optionally added to Managed.
+	Profiles []c2sptlog.TrustProfile
 	// PolicyDocument is an independently trusted C2SP tlog-policy document.
 	PolicyDocument []byte
 	// PolicyURL is an independently trusted HTTPS trust-policy location.
@@ -54,7 +56,7 @@ type LogTrust struct {
 }
 
 func (t LogTrust) isZero() bool {
-	return !t.Managed && t.Profile == nil && t.PolicyDocument == nil && t.PolicyURL == ""
+	return !t.Discovery && !t.Managed && t.Profiles == nil && t.PolicyDocument == nil && t.PolicyURL == ""
 }
 
 // Registry holds registry control-plane settings.
@@ -164,7 +166,7 @@ func LoadEnvironment(getenv func(string) string) (Loaded, error) {
 		if err != nil {
 			return Loaded{}, err
 		}
-		l.LogTrust.Profile = &profile
+		l.LogTrust.Profiles = []c2sptlog.TrustProfile{profile}
 	}
 
 	l.Registry.RegistryURL = env("DNSID_REGISTRY_URL")
@@ -495,19 +497,20 @@ func verifyConfiguredOperationalKey(ctx context.Context, manager *dnsid.Identity
 // LogRegistryFromTrust builds verification-only log bindings from explicit trust.
 func LogRegistryFromTrust(ctx context.Context, t LogTrust, transport dnsid.TransportConfig) (*dnsidlog.LogRegistry, error) {
 	variants := 0
-	for _, set := range []bool{t.Managed, t.Profile != nil, t.PolicyDocument != nil, t.PolicyURL != ""} {
+	for _, set := range []bool{t.Discovery, t.Managed || t.Profiles != nil, t.PolicyDocument != nil, t.PolicyURL != ""} {
 		if set {
 			variants++
 		}
 	}
-	if variants != 1 {
-		return nil, dnsid.NewArgumentError("dnsid: LogTrust must set exactly one of Managed, Profile, PolicyDocument, or PolicyURL", nil)
+	if variants != 1 || (t.Profiles != nil && len(t.Profiles) == 0) {
+		return nil, dnsid.NewArgumentError("dnsid: LogTrust must select Discovery, Managed with optional Profiles, Profiles, PolicyDocument, or PolicyURL", nil)
 	}
 	if t.Managed {
-		return c2sptlog.NewDnsidManagedVerificationRegistry(ctx, c2sptlog.DnsidManagedVerificationConfig{Transport: transport})
+		return c2sptlog.NewDnsidManagedVerificationRegistry(ctx, c2sptlog.DnsidManagedVerificationConfig{Transport: transport, AdditionalProfiles: t.Profiles})
 	}
 	return c2sptlog.NewVerificationRegistry(ctx, c2sptlog.VerificationRegistryConfig{
-		TrustProfile:      t.Profile,
+		Discovery:         t.Discovery,
+		TrustProfiles:     t.Profiles,
 		PolicyDocument:    t.PolicyDocument,
 		PolicyURL:         t.PolicyURL,
 		Transport:         transport,

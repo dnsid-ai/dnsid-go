@@ -48,6 +48,31 @@ expected to work. Cross a major version (e.g. `jwx/v3` → `v4`) only after it i
 Until the SDK reaches v1.0.0, breaking public API changes increment the minor version. Features
 increment the minor version and backward-compatible fixes increment the patch version.
 
+### C2SP trust catalogs and advertised-log trust
+
+Replace `VerificationRegistryConfig.TrustProfile` with `TrustProfiles` and
+`config.LogTrust.Profile` with `Profiles`, wrapping a single profile in a slice.
+Deployment JSON now uses `"profiles": [profile]`; the old `"profile"` member is
+rejected. `DNSID_LOG_TRUST_PROFILE_FILE` still reads one document. Managed trust
+accepts `AdditionalProfiles`, or `Managed: true` with `Profiles` through config.
+Duplicate selectors and checkpoint origins are constructor errors.
+
+Profiles may contain an empty bundle-key array. Policy parsing now requires
+`0x04` witness keys and accepts multiple log lines, but only the key named for
+the bound checkpoint origin satisfies its log signature. Public profiles reject
+`quorum none`. Convert ordinary Ed25519 witness keys to cosignature verifier keys
+before supplying a policy.
+
+`Discovery: true` opts into the advertised HTTPS trust-profile model in
+[compliance PR #84](https://github.com/dnsid-ai/dnsid-sdk-compliance/pull/84),
+with catalogs from [PR #72](https://github.com/dnsid-ai/dnsid-sdk-compliance/pull/72).
+Discovery stays disabled unless selected; it never supplies fallback roots for
+pinned or managed registries. It changes trust bootstrap only. The advertised-log
+method amendment is still a draft requiring upstream agreement before release.
+See the [verifier example](examples/dynamic-log-trust/) for configuration and
+security limits. Existing record, entry, bundle, and checkpoint formats are
+unchanged. Foundry keeps the existing singleton recovery-snapshot format.
+
 ### Web Bot Auth draft -01
 
 The Web Bot Auth profile now targets

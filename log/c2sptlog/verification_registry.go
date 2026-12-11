@@ -18,13 +18,17 @@ const (
 )
 
 // VerificationRegistryConfig configures NewVerificationRegistry. Exactly one
-// of TrustProfile, PolicyDocument, and PolicyURL must be set. A PolicyURL is a
-// caller-selected trust-policy location; it is never inferred from an
-// identity's untrusted lr value.
+// of Discovery, TrustProfiles, PolicyDocument, and PolicyURL must be set.
+// PolicyURL is a caller-selected trust-policy location; it is never inferred
+// from an identity's untrusted lr value.
 type VerificationRegistryConfig struct {
-	// TrustProfile binds one exact scope and log prefix to an independently
-	// distributed policy document and bundle signer keys.
-	TrustProfile *TrustProfile
+	// Discovery explicitly trusts the authenticated record's advertised HTTPS
+	// log endpoint for current policy and bundle keys. It does not establish
+	// independent witness operation or grant counterparty acceptance.
+	Discovery bool
+	// TrustProfiles is a nonempty catalog of independently supplied profiles.
+	// Each exact scope and log prefix retains its own policy and bundle keys.
+	TrustProfiles []TrustProfile
 	// PolicyDocument contains an independently trusted C2SP tlog-policy
 	// document. The bytes are parsed locally and are not fetched from the log.
 	PolicyDocument []byte
@@ -33,8 +37,8 @@ type VerificationRegistryConfig struct {
 	PolicyURL string
 	// ExpectedOrigin, when set, is the checkpoint origin (Reference.Origin)
 	// the policy's log key must be named for. It stops a trusted policy for
-	// log A being installed for a record naming log B. TrustProfile enforces
-	// this from its own scope and log prefix, so it is optional there.
+	// log A being installed for a record naming log B. Each trust profile
+	// enforces this from its scope and prefix, so it is optional there.
 	ExpectedOrigin string
 	// Transport applies DNSid deployment transport controls (custom DNS server,
 	// extra CA bundle, private-network permission) to the policy fetch and all
@@ -54,7 +58,8 @@ type VerificationRegistryConfig struct {
 	// TrustedCheckpointStore records accepted checkpoints. When nil, an
 	// in-memory store protects against rollback for this process's lifetime.
 	TrustedCheckpointStore TrustedC2spCheckpointStore
-	// MaxPolicyBytes bounds a PolicyURL response. Zero uses 1 MiB.
+	// MaxPolicyBytes bounds PolicyURL and discovered-profile responses.
+	// Zero uses 1 MiB.
 	MaxPolicyBytes int64
 	// CheckpointMaxAge enables fresh logged-state and non-revocation checks.
 	// Zero leaves freshness unset, so those checks fail closed.
@@ -65,7 +70,7 @@ type VerificationRegistryConfig struct {
 	// BundleVerifiers are independently trusted stream-bundle signer keys.
 	// When non-empty, bundles are preferred over raw global-log scans.
 	BundleVerifiers []note.Verifier
-	// MaxBundleLifetime is required when BundleVerifiers is non-empty.
+	// MaxBundleLifetime is required for Discovery or any accepted bundle keys.
 	MaxBundleLifetime time.Duration
 	// MaxStreamBundleBytes and MaxStreamBundleEvents bound bundle responses.
 	// Zero uses the package defaults.
@@ -75,38 +80,49 @@ type VerificationRegistryConfig struct {
 	// consistency checks. ReadEvent may use the scanner to discover the FQDN
 	// before requiring its bundle history.
 	RequireStreamBundle bool
+
+	migrationVerifier MigrationVerifier
 }
 
 // NewVerificationRegistry creates a LogRegistry ready for verification of
 // c2sp-tlog lifecycle references. It loads and parses the caller-selected trust
 // policy, configures the bounded standard tiled-log scanner, and installs a
 // process-lifetime checkpoint store unless the caller supplies a durable one.
+// Discovery instead fetches the exact advertised HTTPS trust profile lazily,
+// after record authentication in the ordinary IdentityManager flow. It delegates
+// root selection to that endpoint and does not change counterparty acceptance.
+// Do not share checkpoint storage across discovery and pinned/managed trust for
+// the same origin. Catalogs sharing a store must use identical origin policies.
 //
 // PolicyURL is trusted configuration, not discovery. Applications must not
 // derive it from an unverified identity record or from the log prefix itself.
 // Advanced deployments with private transports or custom stream sources should
 // compose ParsePolicy, NewScanSource, and Register directly.
 func NewVerificationRegistry(ctx context.Context, config VerificationRegistryConfig) (*dnsidlog.LogRegistry, error) {
-	var profileOptions []Option
-	if config.TrustProfile != nil {
-		if config.PolicyDocument != nil || config.PolicyURL != "" || len(config.BundleVerifiers) != 0 {
-			return nil, dnsid.NewArgumentError("dnsid: c2sp-tlog trust profile is mutually exclusive with direct policy and bundle verifier configuration", nil)
-		}
-		verifiers, err := config.TrustProfile.validate()
-		if err != nil {
-			return nil, dnsid.NewArgumentError("dnsid: invalid c2sp-tlog trust profile", err)
-		}
-		config.PolicyDocument = []byte(config.TrustProfile.PolicyDocument)
-		config.BundleVerifiers = verifiers
-		profileOptions = append(profileOptions, withTrustProfile(config.TrustProfile.Scope, config.TrustProfile.LogPrefix))
-		config.TrustProfile = nil
-	}
 	fetcher, maximum, err := validateVerificationRegistryConfig(ctx, config)
 	if err != nil {
 		return nil, err
 	}
+	config.ResourceFetcher = fetcher
+	config.Transport = dnsid.TransportConfig{}
+	config.ScanSourceConfig.HTTPClient = nil
+	config.ScanSourceConfig.Transport = nil
+	if config.TrustedCheckpointStore == nil {
+		config.TrustedCheckpointStore = NewMemoryTrustedC2spCheckpointStore()
+	}
+	if config.Discovery {
+		return newDiscoveryRegistry(config, maximum)
+	}
+	if config.TrustProfiles != nil {
+		return newProfileCatalog(ctx, config, maximum)
+	}
+	return newPolicyVerificationRegistry(ctx, config, maximum)
+}
 
-	document := config.PolicyDocument
+func newPolicyVerificationRegistry(ctx context.Context, config VerificationRegistryConfig, maximum int64, options ...Option) (*dnsidlog.LogRegistry, error) {
+	fetcher := config.ResourceFetcher
+	document := append([]byte(nil), config.PolicyDocument...)
+	var err error
 	if config.PolicyURL != "" {
 		document, err = fetchBounded(fetcher, ctx, config.PolicyURL, maximum)
 		if err != nil {
@@ -118,12 +134,11 @@ func NewVerificationRegistry(ctx context.Context, config VerificationRegistryCon
 	if err != nil {
 		return nil, err
 	}
-	if config.ExpectedOrigin != "" && (policy.LogVerifier == nil || policy.LogVerifier.Name() != config.ExpectedOrigin) {
-		name := ""
-		if policy.LogVerifier != nil {
-			name = policy.LogVerifier.Name()
+	if config.ExpectedOrigin != "" {
+		policy, err = policy.forOrigin(config.ExpectedOrigin)
+		if err != nil {
+			return nil, dnsid.NewArgumentError(fmt.Sprintf("dnsid: c2sp-tlog policy does not match log origin %q", config.ExpectedOrigin), err)
 		}
-		return nil, dnsid.NewArgumentError(fmt.Sprintf("dnsid: c2sp-tlog policy log key %q does not match log origin %q", name, config.ExpectedOrigin), nil)
 	}
 	policy.MaxCheckpointAge = config.CheckpointMaxAge
 	policy.ClockSkew = config.AllowedClockSkew
@@ -157,13 +172,13 @@ func NewVerificationRegistry(ctx context.Context, config VerificationRegistryCon
 				MaxEvents:              config.MaxStreamBundleEvents,
 				MaxTreeSize:            scanConfig.MaxTreeSize,
 				TrustedCheckpointStore: store,
+				MigrationVerifier:      config.migrationVerifier,
 			},
 		}
 	}
 
 	registry := dnsidlog.NewLogRegistry()
-	options := []Option{WithSource(source), WithPolicy(policy), WithTrustedCheckpointStore(store)}
-	options = append(options, profileOptions...)
+	options = append(options, WithSource(source), WithPolicy(policy), WithTrustedCheckpointStore(store), WithMigrationVerifier(config.migrationVerifier))
 	if err := Register(registry, options...); err != nil {
 		return nil, err
 	}
@@ -176,8 +191,20 @@ func validateVerificationRegistryConfig(ctx context.Context, config Verification
 	}
 	hasDocument := config.PolicyDocument != nil
 	hasURL := config.PolicyURL != ""
-	if hasDocument == hasURL {
-		return nil, 0, dnsid.NewArgumentError("dnsid: exactly one c2sp-tlog policy document or URL is required", nil)
+	variants := 0
+	for _, set := range []bool{config.Discovery, config.TrustProfiles != nil, hasDocument, hasURL} {
+		if set {
+			variants++
+		}
+	}
+	if variants != 1 {
+		return nil, 0, dnsid.NewArgumentError("dnsid: c2sp-tlog discovery, trust profiles, policy document, and policy URL are mutually exclusive; exactly one is required", nil)
+	}
+	if (config.Discovery || config.TrustProfiles != nil) && config.BundleVerifiers != nil {
+		return nil, 0, dnsid.NewArgumentError("dnsid: c2sp-tlog discovery and profiles are mutually exclusive with direct bundle verifiers", nil)
+	}
+	if config.TrustProfiles != nil && len(config.TrustProfiles) == 0 {
+		return nil, 0, dnsid.NewArgumentError("dnsid: c2sp-tlog trust profiles must not be empty", nil)
 	}
 	if hasURL {
 		if _, err := parseResourceURL(config.PolicyURL, true); err != nil {
@@ -194,10 +221,10 @@ func validateVerificationRegistryConfig(ctx context.Context, config Verification
 	if config.AllowedClockSkew < 0 {
 		return nil, 0, dnsid.NewArgumentError("dnsid: c2sp-tlog allowed clock skew must be non-negative", nil)
 	}
-	if config.RequireStreamBundle && len(config.BundleVerifiers) == 0 {
+	if config.RequireStreamBundle && !config.Discovery && config.TrustProfiles == nil && len(config.BundleVerifiers) == 0 {
 		return nil, 0, dnsid.NewArgumentError("dnsid: required c2sp stream bundles need an accepted verifier", nil)
 	}
-	if len(config.BundleVerifiers) > 0 && config.MaxBundleLifetime <= 0 {
+	if (config.Discovery || len(config.BundleVerifiers) > 0) && config.MaxBundleLifetime <= 0 {
 		return nil, 0, dnsid.NewArgumentError("dnsid: c2sp stream bundle maximum lifetime must be positive", nil)
 	}
 	if config.MaxStreamBundleBytes < 0 || config.MaxStreamBundleEvents < 0 {

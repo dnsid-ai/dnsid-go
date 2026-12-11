@@ -18,11 +18,13 @@
 //			ExpectedOrigin: "tlog.example/log", // Reference.Origin of the record's lr
 //		})
 //
-// A parsed TrustProfile may instead bind one exact scope and log prefix to its
-// policy and accepted bundle signers; profiles are independently distributed
-// rather than discovered from the log. NewDnsidManagedVerificationRegistry is
+// TrustProfiles supplies a nonempty catalog of independently accepted profiles.
+// Each exact scope and log prefix retains its own policy and bundle signers.
+// Duplicate selectors or checkpoint origins are rejected. Empty bundle-key
+// arrays select the bounded scanner. NewDnsidManagedVerificationRegistry is
 // the separately named, opt-in factory for SDK-embedded Identity Digital trust
-// roots; the generic factory never selects those roots implicitly. The policy
+// roots and supports caller AdditionalProfiles without replacing managed trust;
+// the generic factory never selects those roots implicitly. The policy
 // URL is caller-selected trusted configuration and is never derived from an
 // unverified log reference. The factory uses one bounded, redirect-free,
 // rebinding-resistant ResourceFetcher for policy and standard log resources;
@@ -36,6 +38,22 @@
 // readers use tiles in both preferred- and required-bundle modes; consistency
 // failures never trigger a raw scan. Advanced deployments can compose
 // ParsePolicy, NewScanSource, Register, and a durable checkpoint store directly.
+//
+// Discovery explicitly delegates trust to the authenticated record's advertised
+// HTTPS log. It fetches exactly <log-prefix>/dnsid-trust-profile, validates its
+// exact selector, and reuses the ordinary profile reader. MaxBundleLifetime is
+// required. Discovery is mutually exclusive with all other trust inputs and
+// performs no network I/O at construction. Each uncached operation fetches a
+// new immutable profile snapshot, including migration predecessors. Root changes
+// never reset checkpoint continuity. The endpoint controls log, witness, and
+// bundle roots; this mode does not establish independent witness operation or
+// change TrustedEntities. See examples/dynamic-log-trust for verifier setup.
+//
+// The default checkpoint store is restart-ephemeral. Inject durable storage for
+// rollback protection across restarts. Never share checkpoint storage between
+// discovery and pinned/managed trust for the same origin, or between registries
+// using different policies for that origin. Discovery retains at most 4096
+// origin-to-selector bindings and fails at capacity without evicting bindings.
 //
 // Every event is an entity- or operational-key-signed JCS-canonical JSON
 // envelope. Verification replays a domain's entries in log order, checks the

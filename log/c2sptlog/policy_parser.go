@@ -31,7 +31,7 @@ func ParsePolicy(document []byte) (policyResult Policy, errResult error) {
 		}
 	}()
 	components := make(map[string]*checkpointQuorumRule)
-	var logVerifier note.Verifier
+	var logVerifiers []note.Verifier
 	var witnesses []note.Verifier
 	var trustedPublicKeys [][]byte
 	var quorum *checkpointQuorumRule
@@ -55,14 +55,16 @@ func ParsePolicy(document []byte) (policyResult Policy, errResult error) {
 			if len(fields) != 2 && len(fields) != 3 {
 				return fail("log requires a verifier key and optional URL")
 			}
-			if logVerifier != nil {
-				return fail("verification policy requires exactly one log key")
-			}
 			v, err := note.NewVerifier(fields[1])
 			if err != nil {
 				return fail("invalid log verifier key")
 			}
-			logVerifier = v
+			for _, existing := range logVerifiers {
+				if existing.Name() == v.Name() {
+					return fail("duplicate log origin")
+				}
+			}
+			logVerifiers = append(logVerifiers, v)
 			publicKey, err := signedNotePublicKey(fields[1])
 			if err != nil {
 				return fail("invalid log verifier key")
@@ -78,6 +80,14 @@ func ParsePolicy(document []byte) (policyResult Policy, errResult error) {
 			}
 			if _, exists := components[name]; exists {
 				return fail("duplicate witness or group name")
+			}
+			parts := strings.SplitN(fields[2], "+", 3)
+			if len(parts) != 3 {
+				return fail("invalid witness verifier key")
+			}
+			encoded, err := base64.StdEncoding.Strict().DecodeString(parts[2])
+			if err != nil || len(encoded) != 33 || encoded[0] != 0x04 {
+				return fail("witness key must use the 0x04 cosignature type")
 			}
 			v, err := formatnote.NewVerifierForCosignatureV1(fields[2])
 			if err != nil {
@@ -138,10 +148,10 @@ func ParsePolicy(document []byte) (policyResult Policy, errResult error) {
 	if err := scanner.Err(); err != nil {
 		return Policy{}, fmt.Errorf("dnsid: reading c2sp-tlog policy: %w", err)
 	}
-	if logVerifier == nil || quorum == nil {
-		return Policy{}, fmt.Errorf("dnsid: c2sp-tlog policy requires one log and one quorum directive")
+	if len(logVerifiers) == 0 || quorum == nil {
+		return Policy{}, fmt.Errorf("dnsid: c2sp-tlog policy requires at least one log and one quorum directive")
 	}
-	return Policy{LogVerifier: logVerifier, WitnessVerifiers: witnesses, WitnessQuorum: quorum.minimumSignatures(), quorumRule: quorum, trustedPublicKeys: trustedPublicKeys}, nil
+	return Policy{LogVerifier: logVerifiers[0], logVerifiers: logVerifiers, WitnessVerifiers: witnesses, WitnessQuorum: quorum.minimumSignatures(), quorumRule: quorum, trustedPublicKeys: trustedPublicKeys}, nil
 }
 
 func signedNotePublicKey(key string) ([]byte, error) {

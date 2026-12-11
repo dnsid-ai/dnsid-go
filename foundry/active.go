@@ -21,7 +21,7 @@ import (
 
 func validateTrust(trust config.LogTrust) error {
 	variants := 0
-	for _, present := range []bool{trust.Managed, trust.Profile != nil, trust.PolicyDocument != nil, trust.PolicyURL != ""} {
+	for _, present := range []bool{trust.Discovery, trust.Managed || trust.Profiles != nil, trust.PolicyDocument != nil, trust.PolicyURL != ""} {
 		if present {
 			variants++
 		}
@@ -29,25 +29,13 @@ func validateTrust(trust config.LogTrust) error {
 	if variants != 1 {
 		return dnsid.NewArgumentError("foundry: logTrust must select exactly one variant, or inject a LogRegistry", nil)
 	}
-	if trust.Profile != nil {
-		data, err := json.Marshal(trust.Profile)
-		if err != nil {
-			return err
-		}
-		if _, err := c2sptlog.ParseTrustProfile(data); err != nil {
-			return err
-		}
+	if trust.PolicyURL == "" {
+		_, err := config.LogRegistryFromTrust(context.Background(), trust, dnsid.TransportConfig{})
+		return err
 	}
-	if trust.PolicyDocument != nil {
-		if _, err := c2sptlog.ParsePolicy(trust.PolicyDocument); err != nil {
-			return err
-		}
-	}
-	if trust.PolicyURL != "" {
-		u, err := url.Parse(trust.PolicyURL)
-		if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Fragment != "" {
-			return dnsid.NewArgumentError("foundry: log policy URL must be HTTPS without userinfo or fragment", err)
-		}
+	u, err := url.Parse(trust.PolicyURL)
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Fragment != "" {
+		return dnsid.NewArgumentError("foundry: log policy URL must be HTTPS without userinfo or fragment", err)
 	}
 	return nil
 }

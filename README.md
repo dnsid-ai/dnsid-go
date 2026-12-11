@@ -142,7 +142,8 @@ For local registration through verified log issuance with either API, see
 
 - **[QUICKSTART.md](QUICKSTART.md)** — sign as an agent, mint a JWT, and sign an HTTP request.
 - **[Trust policy example](examples/trust-policy/)** — status interval, entity-key pins, and log/bundle trust. [Full guide](https://docs.dnsid.ai/sdk-trust-policy/).
-- **[Multiple log providers](examples/multiple-log-providers/)** — combine two trusted profiles through configuration dependency injection.
+- **[Multiple log providers](examples/multiple-log-providers/)** — configure an exact-log trust catalog, optionally alongside managed logs.
+- **[Dynamic log trust](examples/dynamic-log-trust/)** — configure a verifier to trust advertised HTTPS log profiles, with separate entity acceptance.
 - **[Key rotation example](examples/key-rotation/)** — local keys, testnet publication, and durable restart recovery.
 - **[examples/](examples/)** — runnable programs for domain verification, key rotation, and Web Bot Auth.
 - **[docs.dnsid.ai](https://docs.dnsid.ai)** — protocol docs and account setup.

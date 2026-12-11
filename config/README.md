@@ -18,6 +18,31 @@ Merge is field-wise; lists replace and log trust is atomic. Operational key-sour
 fields replace as a group; `entityKeyPath` merges independently. Scalar zero values
 cannot clear other nonzero base values; edit the merged value to clear them.
 
+Log trust selects one of `discovery: true`, `managed: true`, `profiles`,
+`policyDocument` (code/environment only), or `policyUrl`. Managed trust can also
+include `profiles`; caller profiles cannot replace managed selectors or
+checkpoint origins. `profiles` must be a nonempty array of complete version 1
+trust-profile documents. Each profile has its own witness quorum and bundle
+keys; an empty bundle-key array selects the bounded scanner.
+
+```json
+{ "logTrust": { "discovery": true } }
+```
+
+Discovery trusts the authenticated record's advertised HTTPS endpoint for
+current log, witness, and bundle roots. Construction performs no discovery I/O.
+It does not establish independent witness operation or change `trustedEntities`.
+See the [dynamic verifier example](../examples/dynamic-log-trust/) for the trust
+limits. Explicit `false` values are rejected in deployment files. There is no
+environment switch for discovery or managed trust.
+
+`DNSID_LOG_TRUST_PROFILE_FILE` loads one profile as a one-element `Profiles`
+list. It replaces the whole trust section during merge, including discovery or
+managed entries. The config helper sets checkpoint age and bundle lifetime to
+10 minutes. Checkpoint state is in memory; durable storage must be configured in
+code by constructing and injecting a registry. Never share checkpoint storage
+between discovery and pinned/managed trust for the same origin.
+
 Registry configuration accepts `{"registry":{"registryUrl":"https://registry.example","api":"v2"}}`.
 The environment equivalent is `DNSID_REGISTRY_API=v2` alongside
 `DNSID_REGISTRY_URL`; omit the API or use `v1` for the original contract.

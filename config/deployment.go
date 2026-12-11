@@ -51,9 +51,10 @@ func LoadDeploymentFile(path string) (Loaded, error) {
 			} `json:"transport"`
 		} `json:"dnsid"`
 		LogTrust *struct {
-			Managed   *bool                  `json:"managed"`
-			Profile   *c2sptlog.TrustProfile `json:"profile"`
-			PolicyURL string                 `json:"policyUrl"`
+			Discovery *bool                   `json:"discovery"`
+			Managed   *bool                   `json:"managed"`
+			Profiles  []c2sptlog.TrustProfile `json:"profiles"`
+			PolicyURL string                  `json:"policyUrl"`
 		} `json:"logTrust"`
 		Registry struct {
 			RegistryURL string            `json:"registryUrl"`
@@ -101,7 +102,23 @@ func LoadDeploymentFile(path string) (Loaded, error) {
 		if t.Managed != nil && !*t.Managed {
 			return Loaded{}, dnsid.NewArgumentError("dnsid: omit logTrust.managed instead of setting false", nil)
 		}
-		l.LogTrust = LogTrust{Managed: t.Managed != nil, Profile: t.Profile, PolicyURL: t.PolicyURL}
+		if t.Discovery != nil && !*t.Discovery {
+			return Loaded{}, dnsid.NewArgumentError("dnsid: omit logTrust.discovery instead of setting false", nil)
+		}
+		members, _ := object["logTrust"].(map[string]any)
+		documents, _ := members["profiles"].([]any)
+		for i, document := range documents {
+			data, err := json.Marshal(document)
+			if err != nil {
+				return Loaded{}, dnsid.NewArgumentError("dnsid: invalid log trust profile", err)
+			}
+			profile, err := c2sptlog.ParseTrustProfile(data)
+			if err != nil {
+				return Loaded{}, dnsid.NewArgumentError("dnsid: invalid log trust profile", err)
+			}
+			t.Profiles[i] = profile
+		}
+		l.LogTrust = LogTrust{Discovery: t.Discovery != nil, Managed: t.Managed != nil, Profiles: t.Profiles, PolicyURL: t.PolicyURL}
 		if l.LogTrust.isZero() {
 			return Loaded{}, dnsid.NewArgumentError("dnsid: logTrust must select a variant", nil)
 		}

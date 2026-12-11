@@ -16,8 +16,10 @@ import (
 )
 
 // Policy is the local trust configuration for verifying c2sp-tlog
-// checkpoints and inclusion proofs. LogVerifier is required and must match
-// the log's signing key; WitnessVerifiers and WitnessQuorum define which
+// checkpoints and inclusion proofs. LogVerifier is required for a manually
+// constructed policy. ParsePolicy accepts multiple log lines and selects only
+// the log whose key name matches the bound checkpoint origin; LogVerifier
+// initially exposes the first log. WitnessVerifiers and WitnessQuorum define which
 // witness cosignatures are accepted and how many are required (public
 // streams require a quorum of at least 1). CheckpointTime, when set,
 // overrides the default witness-timestamp rule. Now defaults to time.Now.
@@ -33,6 +35,7 @@ type Policy struct {
 	Now               func() time.Time
 	MaxCheckpointAge  time.Duration
 	ClockSkew         time.Duration
+	logVerifiers      []note.Verifier
 	quorumRule        *checkpointQuorumRule
 	trustedPublicKeys [][]byte
 	skipProofVerify   bool
@@ -59,6 +62,23 @@ func (p Policy) now() time.Time {
 		return p.Now()
 	}
 	return time.Now()
+}
+
+func (p Policy) forOrigin(origin string) (Policy, error) {
+	if len(p.logVerifiers) == 0 {
+		if p.LogVerifier != nil && p.LogVerifier.Name() == origin {
+			return p, nil
+		}
+	} else {
+		for _, verifier := range p.logVerifiers {
+			if verifier.Name() == origin {
+				p.LogVerifier = verifier
+				p.logVerifiers = nil
+				return p, nil
+			}
+		}
+	}
+	return Policy{}, fmt.Errorf("dnsid: c2sp-tlog policy has no log key for origin %q", origin)
 }
 
 // VerifyProof verifies rawProof as an inclusion proof for entry in the log
@@ -119,6 +139,10 @@ func (p Policy) verifyCheckpoint(ref Reference, rawCheckpoint []byte) (verified 
 		return nil, fmt.Errorf("dnsid: public c2sp-tlog policy requires independent witness quorum")
 	}
 	origin, err := ref.Origin()
+	if err != nil {
+		return nil, err
+	}
+	p, err = p.forOrigin(origin)
 	if err != nil {
 		return nil, err
 	}
