@@ -31,7 +31,12 @@ keys; an empty bundle-key array selects the bounded scanner.
 
 Discovery trusts the authenticated record's advertised HTTPS endpoint for
 current log, witness, and bundle roots. Construction performs no discovery I/O.
-It does not establish independent witness operation or change `trustedEntities`.
+It does not establish independent witness operation. Explicit discovery opt-in
+admits unseen logs after mandatory verification and any configured `trustedEntities`
+acceptance succeed. That allowlist is optional; `[]` denies all. New checkpoints,
+including migration predecessors, remain provisional until these checks pass and
+are not cached before publication. Private-host transport allowances permit
+counterparty-selected HTTPS paths and ports on matching hosts before acceptance.
 See the [dynamic verifier example](../examples/dynamic-log-trust/) for the trust
 limits. Explicit `false` values are rejected in deployment files. There is no
 environment switch for discovery or managed trust.

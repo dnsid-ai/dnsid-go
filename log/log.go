@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/dnsid-ai/dnsid-go/internal/logadmission"
 	"github.com/dnsid-ai/dnsid-go/internal/sdkerrors"
 
 	"github.com/lestrrat-go/jwx/v3/jwk"
@@ -238,8 +239,12 @@ type LifecycleBindingVerifier interface {
 	VerifyLifecycleBinding(ctx context.Context, input BilateralBindingInput, currentOperationalThumbprint string) (BilateralBinding, error)
 }
 
+// Share isolation metadata across SDK packages without a public registry option.
+type admissionRegistry = logadmission.Registry
+
 // LogRegistry maps log method names to bound LogReader factories.
 type LogRegistry struct {
+	admissionRegistry
 	mu        sync.RWMutex
 	factories map[string]func(lr string) LogReader
 }

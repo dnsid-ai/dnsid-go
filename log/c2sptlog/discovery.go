@@ -8,6 +8,7 @@ import (
 	"time"
 
 	dnsid "github.com/dnsid-ai/dnsid-go"
+	"github.com/dnsid-ai/dnsid-go/internal/logadmission"
 	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
 )
 
@@ -21,6 +22,8 @@ type discoveryOperation struct {
 	owner    *discoveryRegistry
 	mu       sync.Mutex
 	profiles map[trustSelector]TrustProfile
+	pending  []pendingDiscoveryCheckpoint
+	closed   bool
 }
 
 type discoveryReader struct {
@@ -32,6 +35,7 @@ type discoveryReader struct {
 
 func newDiscoveryRegistry(config VerificationRegistryConfig, maximum int64) (*dnsidlog.LogRegistry, error) {
 	d := &discoveryRegistry{config: config, maximum: maximum, registry: dnsidlog.NewLogRegistry()}
+	logadmission.RequireIsolation(d.registry)
 	if err := d.registry.Register(Method, func(lr string) dnsidlog.LogReader {
 		ref, err := ParseReference(lr)
 		if err != nil {
@@ -48,16 +52,32 @@ func newDiscoveryRegistry(config VerificationRegistryConfig, maximum int64) (*dn
 }
 
 func (r *discoveryReader) client(ctx context.Context) (*Client, error) {
-	if r.snapshot != nil && r.scope != nil && r.scope.Err() == nil {
+	if logadmission.IsShared(ctx) {
+		return nil, logadmission.ErrIsolation
+	}
+	scope := logadmission.FromContext(ctx)
+	if scope == nil {
+		return nil, checkpointStoreError("discovery verification requires an admission scope", nil)
+	}
+	operation, err := scope.Operation(r.owner, func() logadmission.Operation {
+		return &discoveryOperation{owner: r.owner, profiles: make(map[trustSelector]TrustProfile)}
+	})
+	if err != nil {
+		return nil, err
+	}
+	op := operation.(*discoveryOperation)
+	if r.snapshot != nil && r.snapshot.policy.admission == op && r.scope != nil && r.scope.Err() == nil {
 		return r.snapshot, nil
 	}
-	op := &discoveryOperation{owner: r.owner, profiles: make(map[trustSelector]TrustProfile)}
 	return op.client(ctx, r.ref)
 }
 
 func (op *discoveryOperation) client(ctx context.Context, ref Reference) (*Client, error) {
 	op.mu.Lock()
 	defer op.mu.Unlock()
+	if op.closed {
+		return nil, context.Canceled
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -67,6 +87,9 @@ func (op *discoveryOperation) client(ctx context.Context, ref Reference) (*Clien
 	selector := selectorFor(ref)
 	profile, exists := op.profiles[selector]
 	if !exists {
+		if len(op.profiles) > defaultMaxMigrationDepth {
+			return nil, invalidMigration("dnsid: too many discovered log selectors", nil)
+		}
 		data, err := fetchBounded(op.owner.config.ResourceFetcher, ctx, ref.LogPrefix+"/dnsid-trust-profile", op.owner.maximum)
 		if err != nil {
 			return nil, logVerificationError(err, false)
@@ -89,6 +112,7 @@ func (op *discoveryOperation) client(ctx context.Context, ref Reference) (*Clien
 	}
 	config.migrationVerifier = op.verifyMigration
 	config.discoveryScope = ref.Scope
+	config.admission = op
 	registry, err := newPolicyVerificationRegistry(ctx, config, op.owner.maximum, withTrustProfile(profile.Scope, profile.LogPrefix))
 	if err != nil {
 		return nil, invalidDiscoveryProfile(err)
@@ -138,6 +162,11 @@ func (r *discoveryReader) PreloadHistory(ctx context.Context, domain string) (dn
 	parent := ctx
 	ctx, cancel := dnsid.VerificationContext(ctx)
 	defer cancel()
+	if logadmission.FromContext(ctx) == nil && !logadmission.IsShared(ctx) {
+		var scope *logadmission.Scope
+		ctx, scope = logadmission.Begin(ctx)
+		defer scope.Close() // Preloading alone does not approve admission.
+	}
 	client, err := r.client(ctx)
 	if err != nil {
 		return nil, err
@@ -158,92 +187,84 @@ func (r *discoveryReader) PreloadHistory(ctx context.Context, domain string) (dn
 	return &discoveryReader{ref: r.ref, owner: r.owner, snapshot: snapshot, scope: parent}, nil
 }
 
-func (r *discoveryReader) KeyTimestamp(ctx context.Context, domain, thumb string) (time.Time, error) {
+func discoveryRead[T any](ctx context.Context, r *discoveryReader, read func(context.Context, *Client) (T, error)) (result T, err error) {
 	ctx, cancel := dnsid.VerificationContext(ctx)
 	defer cancel()
-	client, err := r.client(ctx)
-	if err != nil {
-		return time.Time{}, err
+	scope := logadmission.FromContext(ctx)
+	direct := scope == nil && !logadmission.IsShared(ctx)
+	if direct {
+		ctx, scope = logadmission.Begin(ctx)
+		defer scope.Close()
 	}
-	return client.KeyTimestamp(ctx, domain, thumb)
+	client, err := r.client(ctx)
+	if err == nil {
+		result, err = read(ctx, client)
+	}
+	if err == nil {
+		err = ctx.Err()
+	}
+	if err == nil && direct {
+		err = scope.Commit(ctx)
+	}
+	if err != nil {
+		var zero T
+		return zero, err
+	}
+	return result, nil
+}
+
+func (r *discoveryReader) KeyTimestamp(ctx context.Context, domain, thumb string) (time.Time, error) {
+	return discoveryRead(ctx, r, func(ctx context.Context, client *Client) (time.Time, error) {
+		return client.KeyTimestamp(ctx, domain, thumb)
+	})
 }
 
 func (r *discoveryReader) VerifyBilateralBinding(ctx context.Context, input dnsidlog.BilateralBindingInput) (dnsidlog.BilateralBinding, error) {
-	ctx, cancel := dnsid.VerificationContext(ctx)
-	defer cancel()
-	client, err := r.client(ctx)
-	if err != nil {
-		return dnsidlog.BilateralBinding{}, err
-	}
-	return client.VerifyBilateralBinding(ctx, input)
+	return discoveryRead(ctx, r, func(ctx context.Context, client *Client) (dnsidlog.BilateralBinding, error) {
+		return client.VerifyBilateralBinding(ctx, input)
+	})
 }
 
 func (r *discoveryReader) VerifyLifecycleBinding(ctx context.Context, input dnsidlog.BilateralBindingInput, thumb string) (dnsidlog.BilateralBinding, error) {
-	ctx, cancel := dnsid.VerificationContext(ctx)
-	defer cancel()
-	client, err := r.client(ctx)
-	if err != nil {
-		return dnsidlog.BilateralBinding{}, err
-	}
-	return client.VerifyLifecycleBinding(ctx, input, thumb)
+	return discoveryRead(ctx, r, func(ctx context.Context, client *Client) (dnsidlog.BilateralBinding, error) {
+		return client.VerifyLifecycleBinding(ctx, input, thumb)
+	})
 }
 
 func (r *discoveryReader) VerifyOperationalContinuity(ctx context.Context, domain, initial, current string) error {
-	ctx, cancel := dnsid.VerificationContext(ctx)
-	defer cancel()
-	client, err := r.client(ctx)
-	if err != nil {
-		return err
-	}
-	return client.VerifyOperationalContinuity(ctx, domain, initial, current)
+	_, err := discoveryRead(ctx, r, func(ctx context.Context, client *Client) (struct{}, error) {
+		return struct{}{}, client.VerifyOperationalContinuity(ctx, domain, initial, current)
+	})
+	return err
 }
 
 func (r *discoveryReader) VerifyGovernanceRelationship(ctx context.Context, domain, governanceID string) error {
-	ctx, cancel := dnsid.VerificationContext(ctx)
-	defer cancel()
-	client, err := r.client(ctx)
-	if err != nil {
-		return err
-	}
-	return client.VerifyGovernanceRelationship(ctx, domain, governanceID)
+	_, err := discoveryRead(ctx, r, func(ctx context.Context, client *Client) (struct{}, error) {
+		return struct{}{}, client.VerifyGovernanceRelationship(ctx, domain, governanceID)
+	})
+	return err
 }
 
 func (r *discoveryReader) VerifyNonRevocation(ctx context.Context, domain string, at time.Time) (dnsidlog.LoggedStateEvidence, error) {
-	ctx, cancel := dnsid.VerificationContext(ctx)
-	defer cancel()
-	client, err := r.client(ctx)
-	if err != nil {
-		return dnsidlog.LoggedStateEvidence{}, err
-	}
-	return client.VerifyNonRevocation(ctx, domain, at)
+	return discoveryRead(ctx, r, func(ctx context.Context, client *Client) (dnsidlog.LoggedStateEvidence, error) {
+		return client.VerifyNonRevocation(ctx, domain, at)
+	})
 }
 
 func (r *discoveryReader) ReadEvent(ctx context.Context, ref dnsidlog.LogRef) (dnsidlog.LogEvent, error) {
-	ctx, cancel := dnsid.VerificationContext(ctx)
-	defer cancel()
-	client, err := r.client(ctx)
-	if err != nil {
-		return dnsidlog.LogEvent{}, err
-	}
-	return client.ReadEvent(ctx, ref)
+	return discoveryRead(ctx, r, func(ctx context.Context, client *Client) (dnsidlog.LogEvent, error) {
+		return client.ReadEvent(ctx, ref)
+	})
 }
 
 func (r *discoveryReader) RebuildHistory(ctx context.Context, domain string) ([]dnsidlog.LogEvent, error) {
-	ctx, cancel := dnsid.VerificationContext(ctx)
-	defer cancel()
-	client, err := r.client(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return client.RebuildHistory(ctx, domain)
+	return discoveryRead(ctx, r, func(ctx context.Context, client *Client) ([]dnsidlog.LogEvent, error) {
+		return client.RebuildHistory(ctx, domain)
+	})
 }
 
 func (r *discoveryReader) RebuildHistoryThrough(ctx context.Context, domain string, ref dnsidlog.LogRef) (MigrationVerificationResult, error) {
-	ctx, cancel := dnsid.VerificationContext(ctx)
-	defer cancel()
-	client, err := r.client(ctx)
-	if err != nil {
-		return MigrationVerificationResult{}, err
-	}
-	return client.RebuildHistoryThrough(ctx, domain, ref)
+	return discoveryRead(ctx, r, func(ctx context.Context, client *Client) (MigrationVerificationResult, error) {
+		return client.RebuildHistoryThrough(ctx, domain, ref)
+	})
 }

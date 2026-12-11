@@ -142,8 +142,17 @@ requires its exact canonical scope; readers reject a missing or different marker
 before using stored continuity. Ordinary CAS and administrative re-baselining
 cannot change ownership. Durable adapters must preserve this metadata and finite
 origin-admission accounting across reopening. The memory store admits 4,096
-discovery origins atomically with their first checkpoint write; failed reads that
-install no checkpoint consume no slot. Existing origins remain usable at capacity.
+discovery origins atomically with their first checkpoint write. The verifier
+stages unseen origins until the complete requested verification and migration
+chain succeed; the manager also waits for status, current-peer, freshness, and
+any configured entity acceptance checks. Denied or failed operations before
+publication consume no slot and leave no reusable provisional evidence. Explicit
+discovery opt-in permits admission without an entity allowlist. Existing origins
+remain usable at capacity. Authorized multi-origin publication is not a cross-origin
+transaction: a later failure can leave earlier checkpoints installed. Preserve and
+reconcile them; do not roll back trust. Capacity recovery requires a larger
+store limit or a fenced migration preserving all checkpoints, scope markers,
+and admission accounting; never expire or evict continuity to free slots.
 
 An older discovery store without ownership metadata needs an explicit, fenced
 adapter migration. Establish each original scope from independently retained

@@ -101,6 +101,9 @@ type TrustedC2spCheckpoint struct {
 // Stores must retain DiscoveryScope and include it in exact-state comparisons.
 // Discovery admission is atomic with the first checkpoint write and has a
 // documented finite origin limit. Reopening must retain ownership and accounting.
+// Discovery readers defer first publication until the complete operation and any
+// configured manager acceptance checks pass. Multi-origin publication may leave
+// authorized checkpoints installed on later failure; never delete them to recover.
 type TrustedC2spCheckpointStore interface {
 	// Load returns the trusted checkpoint for origin, or nil (with a nil
 	// error) when none has been recorded.
@@ -279,6 +282,13 @@ func (c *Client) advanceTrustedCheckpoints(ctx context.Context, checkpoints []*V
 }
 
 func (c *Client) advanceTrustedCheckpoint(ctx context.Context, candidate TrustedC2spCheckpoint) error {
+	if c.policy.admission != nil {
+		return c.policy.admission.advance(ctx, c, candidate)
+	}
+	return c.publishTrustedCheckpoint(ctx, candidate)
+}
+
+func (c *Client) publishTrustedCheckpoint(ctx context.Context, candidate TrustedC2spCheckpoint) error {
 	candidate.DiscoveryScope = c.policy.discoveryScope
 	if err := validateTrustedCheckpoint(candidate.Origin, candidate); err != nil {
 		return dnsid.NewVerificationError(dnsid.VerificationCodeInvalidEvidence, false, "dnsid: invalid accepted c2sp checkpoint tuple", err)
@@ -309,23 +319,11 @@ func (c *Client) advanceTrustedCheckpoint(ctx context.Context, candidate Trusted
 			if err := validateTrustedCheckpoint(candidate.Origin, *trusted); err != nil {
 				return checkpointStoreError("invalid stored c2sp checkpoint", err)
 			}
-			if trusted.DiscoveryScope != candidate.DiscoveryScope {
-				return checkpointStoreError("trusted c2sp checkpoint discovery scope does not match the reader", nil)
-			}
 			copy := cloneTrustedCheckpoint(*trusted)
 			trusted = &copy
-			switch {
-			case candidate.TreeSize < trusted.TreeSize:
-				return checkpointAdvanceError(CheckpointAdvanceRollback, *trusted, candidate, nil)
-			case candidate.TreeSize == trusted.TreeSize:
-				if !bytes.Equal(candidate.RootHash, trusted.RootHash) {
-					return checkpointAdvanceError(CheckpointAdvanceRootConflict, *trusted, candidate, nil)
-				}
-				return nil
-			default:
-				if err := c.verifyCheckpointConsistency(ctx, *trusted, candidate); err != nil {
-					return err
-				}
+			unchanged, err := c.checkCheckpointAdvance(ctx, *trusted, candidate)
+			if err != nil || unchanged {
+				return err
 			}
 		}
 		if err := ctx.Err(); err != nil {
@@ -344,6 +342,23 @@ func (c *Client) advanceTrustedCheckpoint(ctx context.Context, candidate Trusted
 		if advanced {
 			return nil
 		}
+	}
+}
+
+func (c *Client) checkCheckpointAdvance(ctx context.Context, trusted, candidate TrustedC2spCheckpoint) (bool, error) {
+	if trusted.DiscoveryScope != candidate.DiscoveryScope {
+		return false, checkpointStoreError("trusted c2sp checkpoint discovery scope does not match the reader", nil)
+	}
+	switch {
+	case candidate.TreeSize < trusted.TreeSize:
+		return false, checkpointAdvanceError(CheckpointAdvanceRollback, trusted, candidate, nil)
+	case candidate.TreeSize == trusted.TreeSize:
+		if !bytes.Equal(candidate.RootHash, trusted.RootHash) {
+			return false, checkpointAdvanceError(CheckpointAdvanceRootConflict, trusted, candidate, nil)
+		}
+		return true, nil
+	default:
+		return false, c.verifyCheckpointConsistency(ctx, trusted, candidate)
 	}
 }
 

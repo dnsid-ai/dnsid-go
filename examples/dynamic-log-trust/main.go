@@ -11,8 +11,8 @@ import (
 )
 
 func main() {
-	if len(os.Args) != 3 {
-		panic("usage: dynamic-log-trust <domain> <accepted-governance-id>")
+	if len(os.Args) != 2 {
+		panic("usage: dynamic-log-trust <domain>")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -29,11 +29,7 @@ func main() {
 	if err != nil {
 		panic(err)
 	}
-	verifier, err := dnsid.NewIdentityManager(dnsid.Config{
-		Verification: dnsid.VerificationConfig{
-			TrustedEntities: []dnsid.TrustedEntity{{GovernanceID: os.Args[2]}},
-		},
-	}, nil, dnsid.WithLogRegistry(registry))
+	verifier, err := dnsid.NewIdentityManager(dnsid.Config{}, nil, dnsid.WithLogRegistry(registry))
 	if err != nil {
 		panic(err)
 	}

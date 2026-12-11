@@ -24,7 +24,9 @@ const (
 type VerificationRegistryConfig struct {
 	// Discovery explicitly trusts the authenticated record's advertised HTTPS
 	// log endpoint for current policy and bundle keys. It does not establish
-	// independent witness operation or grant counterparty acceptance.
+	// independent witness operation or grant counterparty acceptance. Verified
+	// unseen origins are admitted after all mandatory checks and any configured
+	// entity acceptance succeed; no entity allowlist is required.
 	Discovery bool
 	// TrustProfiles is a nonempty catalog of independently supplied profiles.
 	// Each exact scope and log prefix retains its own policy and bundle keys.
@@ -85,6 +87,7 @@ type VerificationRegistryConfig struct {
 
 	migrationVerifier MigrationVerifier
 	discoveryScope    string
+	admission         *discoveryOperation
 }
 
 // NewVerificationRegistry creates a LogRegistry ready for verification of
@@ -93,7 +96,9 @@ type VerificationRegistryConfig struct {
 // process-lifetime checkpoint store unless the caller supplies a durable one.
 // Discovery instead fetches the exact advertised HTTPS trust profile lazily,
 // after record authentication in the ordinary IdentityManager flow. It delegates
-// root selection to that endpoint and does not change counterparty acceptance.
+// root selection to that endpoint and does not require an entity allowlist.
+// New origins remain staged until verification and any configured acceptance
+// succeed; provisional evidence is not cached or shared between invocations.
 // Migration predecessors use the returned registry's configured trust and
 // registered method readers, without discovery fallback for pinned catalogs.
 // Do not share checkpoint storage across discovery and pinned/managed trust for
@@ -158,6 +163,7 @@ func newPolicyVerificationRegistry(ctx context.Context, config VerificationRegis
 	policy.MaxCheckpointAge = config.CheckpointMaxAge
 	policy.ClockSkew = config.AllowedClockSkew
 	policy.discoveryScope = config.discoveryScope
+	policy.admission = config.admission
 
 	store := config.TrustedCheckpointStore
 	if store == nil {
@@ -190,6 +196,7 @@ func newPolicyVerificationRegistry(ctx context.Context, config VerificationRegis
 				TrustedCheckpointStore: store,
 				MigrationVerifier:      config.migrationVerifier,
 				discoveryScope:         config.discoveryScope,
+				admission:              config.admission,
 			},
 		}
 	}

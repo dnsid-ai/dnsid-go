@@ -43,7 +43,9 @@ type Loaded struct {
 // the caller does not inject one. Exactly one variant must be set when the
 // section is present. Managed may be combined with Profiles.
 type LogTrust struct {
-	// Discovery explicitly trusts current roots from the authenticated lr's HTTPS endpoint.
+	// Discovery explicitly trusts current roots from the authenticated lr's HTTPS
+	// endpoint. It admits verified unseen origins after mandatory checks and any
+	// configured entity acceptance; an entity allowlist is not required.
 	Discovery bool
 	// Managed selects the SDK-embedded DNSid-managed trust catalog.
 	Managed bool

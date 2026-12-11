@@ -28,9 +28,11 @@ registry, err := c2sptlog.NewVerificationRegistry(ctx,
 
 TrustProfiles supplies a nonempty catalog of independently accepted profiles. Each exact scope and log prefix retains its own policy and bundle signers. Duplicate selectors or checkpoint origins are rejected. Migration predecessors route through the returned registry under their own exact trust selection. Empty bundle\-key arrays select the bounded scanner. NewDnsidManagedVerificationRegistry is the separately named, opt\-in factory for SDK\-embedded Identity Digital trust roots and supports caller AdditionalProfiles without replacing managed trust; the generic factory never selects those roots implicitly. The policy URL is caller\-selected trusted configuration and is never derived from an unverified log reference. The factory uses one bounded, redirect\-free, rebinding\-resistant ResourceFetcher for policy and standard log resources; custom fetchers must declare all public\-read SecurityGuarantees. Supplying independently trusted BundleVerifiers and MaxBundleLifetime makes verified per\-domain stream bundles the preferred source; RequireStreamBundle disables raw\-scan fallback for deployment checks. Configure CheckpointMaxAge to enable fresh logged\-state and non\-revocation checks, which otherwise fail closed. Checkpoint growth reuses an already verified complete scan, then an explicit consistency proof source, then candidate\-authenticated hash tiles. Built\-in readers use tiles in both preferred\- and required\-bundle modes; consistency failures never trigger a raw scan. Advanced deployments can compose ParsePolicy, NewScanSource, Register, and a durable checkpoint store directly.
 
-Discovery explicitly delegates trust to the authenticated record's advertised HTTPS log. It fetches exactly \<log\-prefix\>/dnsid\-trust\-profile, validates its exact selector, and reuses the ordinary profile reader. MaxBundleLifetime is required. Discovery is mutually exclusive with all other trust inputs and performs no network I/O at construction. Each uncached operation fetches a new immutable profile snapshot, including migration predecessors. Root changes never reset checkpoint continuity. The endpoint controls log, witness, and bundle roots; this mode does not establish independent witness operation or change TrustedEntities. See examples/dynamic\-log\-trust for verifier setup.
+Discovery explicitly delegates trust to the authenticated record's advertised HTTPS log. It fetches exactly \<log\-prefix\>/dnsid\-trust\-profile, validates its exact selector, and reuses the ordinary profile reader. MaxBundleLifetime is required. Discovery is mutually exclusive with all other trust inputs and performs no network I/O at construction. Each uncached operation fetches a new immutable profile snapshot, including migration predecessors. Root changes never reset checkpoint continuity. The endpoint controls log, witness, and bundle roots; this mode does not establish independent witness operation or change TrustedEntities. Explicit discovery opt\-in admits verified unseen logs without an entity allowlist. If TrustedEntities is configured, it must accept the verified entity; an empty list denies all. See examples/dynamic\-log\-trust.
 
-The default checkpoint store is restart\-ephemeral. Inject durable storage for rollback protection across restarts. Never share checkpoint storage between discovery and pinned/managed trust for the same origin, or between registries using different policies for that origin. DiscoveryScope is committed with the first accepted checkpoint, survives reopening durable storage, and cannot change on replacement. Discovery rejects existing records without its scope marker. The memory store admits at most 4096 discovery origins and continues serving existing origins at capacity; failed reads install no ownership. Custom stores must preserve the marker and enforce a finite admission limit.
+New\-origin checkpoints, including migration predecessors, remain invocation\-local until the complete requested verification succeeds. IdentityManager also waits for status, current\-peer, freshness, and any configured acceptance checks before publication or caching. Discovery acquisitions do not share provisional evidence between invocations; ordinary verified\-domain cache hits remain available. Direct\-reader verification approves its target and fully verified predecessors, but profile retrieval or preloading alone does not. No successful result depends on an uncommitted checkpoint. Authorized multi\-origin publication is not a transaction: retain and reconcile checkpoints installed before a later failure. Private\-host allowances include counterparty\-selected paths and HTTPS ports before acceptance; record authentication does not authorize internal access.
+
+The default checkpoint store is restart\-ephemeral. Inject durable storage for rollback protection across restarts. Never share checkpoint storage between discovery and pinned/managed trust for the same origin, or between registries using different policies for that origin. DiscoveryScope is committed with the first accepted checkpoint, survives reopening durable storage, and cannot change on replacement. Discovery rejects existing records without its scope marker. The memory store admits at most 4096 discovery origins and continues serving existing origins at capacity; failed reads install no ownership. Custom stores must preserve the marker and enforce a finite admission limit. Valid counterparties can exhaust capacity, including without an entity allowlist. Bound verification targets where feasible; rate limits alone do not prevent exhaustion. Recovery increases capacity or migrates all retained state under fenced administration, never by automatic expiry, eviction, or trust reset.
 
 Every event is an entity\- or operational\-key\-signed JCS\-canonical JSON envelope. Verification replays a domain's entries in log order, checks the lifecycle signature chain \(ISSUANCE bilateral signatures, rotation old\-key/new\-key signatures, entity signatures on later events\), and logical predecessor metadata \(Chain\) in every scope. EventID excludes signatures; signature\-only copies never advance state. Indexes and exact complete entry bytes remain inclusion evidence. DNSidMethodRevision pins this breaking pre\-1.0 correction; old index/leaf chains are not accepted. A TrustedC2spCheckpointStore protects verified checkpoints against rollback.
 
@@ -305,7 +307,7 @@ func GenerateStreamID() (string, error)
 GenerateStreamID returns an opaque identity\-instance stream identifier with 128 bits of cryptographically secure randomness, encoded as unpadded base64url. Callers must generate a new value for each replacement identity.
 
 <a name="LeafHash"></a>
-## func [LeafHash](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/proof.go#L300>)
+## func [LeafHash](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/proof.go#L301>)
 
 ```go
 func LeafHash(entry []byte) tlog.Hash
@@ -334,13 +336,13 @@ NewDnsidManagedVerificationRegistry creates a LogRegistry for the reviewed, SDK\
 The catalog covers the DNSid development, production, partner \(https://log.partners.dnsid.ai\), and staging \(https://log.stg.dnsid.ai\) logs, and the Known development \(https://log.dev.knownsystems.ai\), staging \(https://log.stg.knownsystems.ai\), and production \(https://log.knownsystems.ai\) logs. Each prefers signed stream bundles with safe raw\-scan fallback. The default checkpoint store is restart\-ephemeral; deployments needing rollback protection across restarts should inject durable storage and retain the returned registry for the process lifetime.
 
 <a name="NewVerificationRegistry"></a>
-## func [NewVerificationRegistry](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/verification_registry.go#L106>)
+## func [NewVerificationRegistry](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/verification_registry.go#L111>)
 
 ```go
 func NewVerificationRegistry(ctx context.Context, config VerificationRegistryConfig) (*dnsidlog.LogRegistry, error)
 ```
 
-NewVerificationRegistry creates a LogRegistry ready for verification of c2sp\-tlog lifecycle references. It loads and parses the caller\-selected trust policy, configures the bounded standard tiled\-log scanner, and installs a process\-lifetime checkpoint store unless the caller supplies a durable one. Discovery instead fetches the exact advertised HTTPS trust profile lazily, after record authentication in the ordinary IdentityManager flow. It delegates root selection to that endpoint and does not change counterparty acceptance. Migration predecessors use the returned registry's configured trust and registered method readers, without discovery fallback for pinned catalogs. Do not share checkpoint storage across discovery and pinned/managed trust for the same origin. Catalogs sharing a store must use identical origin policies.
+NewVerificationRegistry creates a LogRegistry ready for verification of c2sp\-tlog lifecycle references. It loads and parses the caller\-selected trust policy, configures the bounded standard tiled\-log scanner, and installs a process\-lifetime checkpoint store unless the caller supplies a durable one. Discovery instead fetches the exact advertised HTTPS trust profile lazily, after record authentication in the ordinary IdentityManager flow. It delegates root selection to that endpoint and does not require an entity allowlist. New origins remain staged until verification and any configured acceptance succeed; provisional evidence is not cached or shared between invocations. Migration predecessors use the returned registry's configured trust and registered method readers, without discovery fallback for pinned catalogs. Do not share checkpoint storage across discovery and pinned/managed trust for the same origin. Catalogs sharing a store must use identical origin policies.
 
 PolicyURL is trusted configuration, not discovery. Applications must not derive it from an unverified identity record or from the log prefix itself. Advanced deployments with private transports or custom stream sources should compose ParsePolicy, NewScanSource, and Register directly.
 
@@ -417,7 +419,7 @@ type BoundedResourceFetcher interface {
 ```
 
 <a name="C2spConsistencyProofSource"></a>
-## type [C2spConsistencyProofSource](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/checkpoint_store.go#L130-L132>)
+## type [C2spConsistencyProofSource](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/checkpoint_store.go#L133-L135>)
 
 C2spConsistencyProofSource supplies an RFC 6962 consistency proof between two checkpoint sizes. Implementations return untrusted hashes.
 
@@ -428,7 +430,7 @@ type C2spConsistencyProofSource interface {
 ```
 
 <a name="C2spFullLogSource"></a>
-## type [C2spFullLogSource](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/checkpoint_store.go#L142-L144>)
+## type [C2spFullLogSource](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/checkpoint_store.go#L145-L147>)
 
 C2spFullLogSource supplies all raw entries in \[0, treeSize\). It is an optional fallback for lower\-level custom readers without proof or hash\-tile capability. Required\-bundle mode disables this fallback. The SDK recomputes both roots; the source is not trusted.
 
@@ -807,7 +809,7 @@ type CompleteSource interface {
 ```
 
 <a name="ContextTrustedC2spCheckpointStore"></a>
-## type [ContextTrustedC2spCheckpointStore](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/checkpoint_store.go#L122-L126>)
+## type [ContextTrustedC2spCheckpointStore](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/checkpoint_store.go#L125-L129>)
 
 ContextTrustedC2spCheckpointStore supports cancellation during lock waits and staging, up to publication. Stores that wait or stage writes must implement this interface; legacy synchronous operations start publication when called. Once publication starts, errors may leave an indeterminate outcome. Callers must reconcile storage before recovery, never assume that an error undid a write.
 
@@ -1252,7 +1254,7 @@ func (e *ManagedKeyRotationSubmissionError) Unwrap() error
 
 
 <a name="MemoryTrustedC2spCheckpointStore"></a>
-## type [MemoryTrustedC2spCheckpointStore](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/checkpoint_store.go#L150-L154>)
+## type [MemoryTrustedC2spCheckpointStore](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/checkpoint_store.go#L153-L157>)
 
 MemoryTrustedC2spCheckpointStore protects against rollback for the lifetime of this store instance. Use durable injected storage for protection across restarts. It admits at most 4096 discovery origins without evicting existing records. Construct it with NewMemoryTrustedC2spCheckpointStore before use.
 
@@ -1263,7 +1265,7 @@ type MemoryTrustedC2spCheckpointStore struct {
 ```
 
 <a name="NewMemoryTrustedC2spCheckpointStore"></a>
-### func [NewMemoryTrustedC2spCheckpointStore](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/checkpoint_store.go#L158>)
+### func [NewMemoryTrustedC2spCheckpointStore](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/checkpoint_store.go#L161>)
 
 ```go
 func NewMemoryTrustedC2spCheckpointStore() *MemoryTrustedC2spCheckpointStore
@@ -1272,7 +1274,7 @@ func NewMemoryTrustedC2spCheckpointStore() *MemoryTrustedC2spCheckpointStore
 NewMemoryTrustedC2spCheckpointStore returns an empty in\-memory store. It is safe for concurrent use.
 
 <a name="MemoryTrustedC2spCheckpointStore.CompareAndSwap"></a>
-### func \(\*MemoryTrustedC2spCheckpointStore\) [CompareAndSwap](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/checkpoint_store.go#L211>)
+### func \(\*MemoryTrustedC2spCheckpointStore\) [CompareAndSwap](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/checkpoint_store.go#L214>)
 
 ```go
 func (s *MemoryTrustedC2spCheckpointStore) CompareAndSwap(origin string, expected *TrustedC2spCheckpoint, candidate TrustedC2spCheckpoint) (bool, error)
@@ -1281,7 +1283,7 @@ func (s *MemoryTrustedC2spCheckpointStore) CompareAndSwap(origin string, expecte
 CompareAndSwap implements TrustedC2spCheckpointStore. It returns an error on invalid input. Administrative replacements require external authorization.
 
 <a name="MemoryTrustedC2spCheckpointStore.CompareAndSwapContext"></a>
-### func \(\*MemoryTrustedC2spCheckpointStore\) [CompareAndSwapContext](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/checkpoint_store.go#L217>)
+### func \(\*MemoryTrustedC2spCheckpointStore\) [CompareAndSwapContext](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/checkpoint_store.go#L220>)
 
 ```go
 func (s *MemoryTrustedC2spCheckpointStore) CompareAndSwapContext(ctx context.Context, origin string, expected *TrustedC2spCheckpoint, candidate TrustedC2spCheckpoint) (bool, error)
@@ -1290,7 +1292,7 @@ func (s *MemoryTrustedC2spCheckpointStore) CompareAndSwapContext(ctx context.Con
 CompareAndSwapContext cancels lock waits and checks cancellation immediately before publication. It never leaves a queued write running after return.
 
 <a name="MemoryTrustedC2spCheckpointStore.Load"></a>
-### func \(\*MemoryTrustedC2spCheckpointStore\) [Load](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/checkpoint_store.go#L166>)
+### func \(\*MemoryTrustedC2spCheckpointStore\) [Load](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/checkpoint_store.go#L169>)
 
 ```go
 func (s *MemoryTrustedC2spCheckpointStore) Load(origin string) (*TrustedC2spCheckpoint, error)
@@ -1299,7 +1301,7 @@ func (s *MemoryTrustedC2spCheckpointStore) Load(origin string) (*TrustedC2spChec
 Load implements TrustedC2spCheckpointStore. It returns a copy of the stored checkpoint, nil when none is recorded, and an error on a nil receiver.
 
 <a name="MemoryTrustedC2spCheckpointStore.LoadContext"></a>
-### func \(\*MemoryTrustedC2spCheckpointStore\) [LoadContext](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/checkpoint_store.go#L171>)
+### func \(\*MemoryTrustedC2spCheckpointStore\) [LoadContext](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/checkpoint_store.go#L174>)
 
 ```go
 func (s *MemoryTrustedC2spCheckpointStore) LoadContext(ctx context.Context, origin string) (*TrustedC2spCheckpoint, error)
@@ -1414,7 +1416,7 @@ func WithTrustedCheckpointStore(store TrustedC2spCheckpointStore) Option
 WithTrustedCheckpointStore sets the store that records the largest verified checkpoint per origin, protecting subsequent reads against log rollback. Without a store, no rollback protection is applied.
 
 <a name="Policy"></a>
-## type [Policy](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/proof.go#L30-L43>)
+## type [Policy](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/proof.go#L30-L44>)
 
 Policy is the local trust configuration for verifying c2sp\-tlog checkpoints and inclusion proofs. LogVerifier is required for a manually constructed policy. ParsePolicy accepts multiple log lines and selects only the log whose key name matches the bound checkpoint origin; LogVerifier initially exposes the first log. WitnessVerifiers and WitnessQuorum define which witness cosignatures are accepted and how many are required \(public streams require a quorum of at least 1\). CheckpointTime, when set, overrides the default witness\-timestamp rule. Now defaults to time.Now. MaxCheckpointAge, when positive, rejects checkpoints whose accepted timestamp is older; ClockSkew is the tolerated clock difference for witness timestamps. Prefer building a Policy with ParsePolicy from a tlog\-policy document; the zero Policy rejects all proofs.
 
@@ -1441,7 +1443,7 @@ func ParsePolicy(document []byte) (policyResult Policy, errResult error)
 ParsePolicy parses the official line\-oriented C2SP tlog\-policy format for a verification\-only client. Witness URLs are optional transport hints and are ignored. Definitions are ordered: groups and quorum may reference only preceding witnesses or groups. Policies permit at most 4096 directives and group\-member references, 32 nested groups, and 4096 expanded nodes per group. Log and witness roles must use distinct public keys.
 
 <a name="Policy.VerifyCheckpoint"></a>
-### func \(Policy\) [VerifyCheckpoint](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/proof.go#L126>)
+### func \(Policy\) [VerifyCheckpoint](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/proof.go#L127>)
 
 ```go
 func (p Policy) VerifyCheckpoint(ref Reference, rawCheckpoint []byte) (*VerifiedProof, error)
@@ -1450,7 +1452,7 @@ func (p Policy) VerifyCheckpoint(ref Reference, rawCheckpoint []byte) (*Verified
 VerifyCheckpoint verifies rawCheckpoint as a signed checkpoint of the log identified by ref: its log signature, witness quorum, and freshness under the policy, as VerifyProof does for a proof's checkpoint. The result has no Index. A log uses it to check its own checkpoints against the policy that verifiers apply.
 
 <a name="Policy.VerifyProof"></a>
-### func \(Policy\) [VerifyProof](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/proof.go#L90>)
+### func \(Policy\) [VerifyProof](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/proof.go#L91>)
 
 ```go
 func (p Policy) VerifyProof(ref Reference, entry, rawProof []byte) (*VerifiedProof, error)
@@ -1891,7 +1893,7 @@ func PinnedSpecificationVersions() SpecificationVersions
 PinnedSpecificationVersions returns the exact C2SP and DNSid envelope versions implemented by this package.
 
 <a name="StreamBundleSource"></a>
-## type [StreamBundleSource](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/bundle.go#L77-L87>)
+## type [StreamBundleSource](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/bundle.go#L78-L88>)
 
 StreamBundleSource adapts verified bundle evidence to Source and CompleteSource without trusting the producer's event parsing.
 
@@ -1902,7 +1904,7 @@ type StreamBundleSource struct {
 ```
 
 <a name="StreamBundleSource.ReadEvent"></a>
-### func \(\*StreamBundleSource\) [ReadEvent](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/bundle.go#L236>)
+### func \(\*StreamBundleSource\) [ReadEvent](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/bundle.go#L237>)
 
 ```go
 func (s *StreamBundleSource) ReadEvent(_ context.Context, ref dnsidlog.LogRef) (ProvenEntry, error)
@@ -1911,7 +1913,7 @@ func (s *StreamBundleSource) ReadEvent(_ context.Context, ref dnsidlog.LogRef) (
 ReadEvent implements Source over the bundle's entries. It returns an error if ref does not address this bundle's reference or names an index the bundle does not contain.
 
 <a name="StreamBundleSource.RebuildCompleteHistory"></a>
-### func \(\*StreamBundleSource\) [RebuildCompleteHistory](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/bundle.go#L268>)
+### func \(\*StreamBundleSource\) [RebuildCompleteHistory](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/bundle.go#L269>)
 
 ```go
 func (s *StreamBundleSource) RebuildCompleteHistory(_ context.Context, reference Reference, domain string) (CompleteHistoryResult, error)
@@ -1920,7 +1922,7 @@ func (s *StreamBundleSource) RebuildCompleteHistory(_ context.Context, reference
 RebuildCompleteHistory implements CompleteSource: a verified bundle's trusted\-index completeness assertion and entries share one checkpoint.
 
 <a name="StreamBundleSource.RebuildHistory"></a>
-### func \(\*StreamBundleSource\) [RebuildHistory](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/bundle.go#L255>)
+### func \(\*StreamBundleSource\) [RebuildHistory](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/bundle.go#L256>)
 
 ```go
 func (s *StreamBundleSource) RebuildHistory(_ context.Context, reference Reference, domain string) ([]ProvenEntry, error)
@@ -1929,7 +1931,7 @@ func (s *StreamBundleSource) RebuildHistory(_ context.Context, reference Referen
 RebuildHistory implements Source over the bundle's entries. It returns copies of every bundled entry, or an error if reference or domain does not match the bundle.
 
 <a name="StreamBundleTrust"></a>
-## type [StreamBundleTrust](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/bundle.go#L41-L56>)
+## type [StreamBundleTrust](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/bundle.go#L41-L57>)
 
 StreamBundleTrust contains verifier\-controlled inputs. PolicyDocument is hashed byte\-for\-byte and parsed as tlog\-policy; it is never taken from the bundle. BundleVerifier is retained for single\-key callers; BundleVerifiers allows independently configured keys to overlap during signer rotation.
 
@@ -2011,9 +2013,9 @@ type TrustedC2spCheckpoint struct {
 ```
 
 <a name="TrustedC2spCheckpointStore"></a>
-## type [TrustedC2spCheckpointStore](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/checkpoint_store.go#L104-L115>)
+## type [TrustedC2spCheckpointStore](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/checkpoint_store.go#L107-L118>)
 
-TrustedC2spCheckpointStore atomically advances trusted checkpoint state. Administrative re\-baselining must use an independently authorized, verified replacement and exact expected state, with verification stopped. See https://github.com/dnsid-ai/dnsid-go/blob/main/CHECKPOINT_RECOVERY.md. Verification never resets trust; custom stores may reject administrative downgrades. Stores must retain DiscoveryScope and include it in exact\-state comparisons. Discovery admission is atomic with the first checkpoint write and has a documented finite origin limit. Reopening must retain ownership and accounting.
+TrustedC2spCheckpointStore atomically advances trusted checkpoint state. Administrative re\-baselining must use an independently authorized, verified replacement and exact expected state, with verification stopped. See https://github.com/dnsid-ai/dnsid-go/blob/main/CHECKPOINT_RECOVERY.md. Verification never resets trust; custom stores may reject administrative downgrades. Stores must retain DiscoveryScope and include it in exact\-state comparisons. Discovery admission is atomic with the first checkpoint write and has a documented finite origin limit. Reopening must retain ownership and accounting. Discovery readers defer first publication until the complete operation and any configured manager acceptance checks pass. Multi\-origin publication may leave authorized checkpoints installed on later failure; never delete them to recover.
 
 ```go
 type TrustedC2spCheckpointStore interface {
@@ -2031,7 +2033,7 @@ type TrustedC2spCheckpointStore interface {
 ```
 
 <a name="VerificationRegistryConfig"></a>
-## type [VerificationRegistryConfig](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/verification_registry.go#L24-L88>)
+## type [VerificationRegistryConfig](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/verification_registry.go#L24-L91>)
 
 VerificationRegistryConfig configures NewVerificationRegistry. Exactly one of Discovery, TrustProfiles, PolicyDocument, and PolicyURL must be set. PolicyURL is a caller\-selected trust\-policy location; it is never inferred from an identity's untrusted lr value.
 
@@ -2039,7 +2041,9 @@ VerificationRegistryConfig configures NewVerificationRegistry. Exactly one of Di
 type VerificationRegistryConfig struct {
     // Discovery explicitly trusts the authenticated record's advertised HTTPS
     // log endpoint for current policy and bundle keys. It does not establish
-    // independent witness operation or grant counterparty acceptance.
+    // independent witness operation or grant counterparty acceptance. Verified
+    // unseen origins are admitted after all mandatory checks and any configured
+    // entity acceptance succeed; no entity allowlist is required.
     Discovery bool
     // TrustProfiles is a nonempty catalog of independently supplied profiles.
     // Each exact scope and log prefix retains its own policy and bundle keys.
@@ -2102,7 +2106,7 @@ type VerificationRegistryConfig struct {
 ```
 
 <a name="VerifiedProof"></a>
-## type [VerifiedProof](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/proof.go#L50-L59>)
+## type [VerifiedProof](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/proof.go#L51-L60>)
 
 VerifiedProof is the accepted result of checkpoint and inclusion\-proof verification: the proven entry index, the parsed checkpoint and its signed note, and the timestamps derived from accepted witness cosignatures \(CheckpointIntegrationTime adds the policy's clock skew to CheckpointWitnessTime\).
 
@@ -2120,7 +2124,7 @@ type VerifiedProof struct {
 ```
 
 <a name="VerifiedStreamBundle"></a>
-## type [VerifiedStreamBundle](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/bundle.go#L63-L73>)
+## type [VerifiedStreamBundle](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/bundle.go#L64-L74>)
 
 VerifiedStreamBundle is the result of VerifyStreamBundle: the verified lifecycle events and materialized snapshot for one stream, its logged state, the bundle's expiry and completeness bound, the accepted signer, and a Source over the bundle's proven entries for further Client operations. LoggedState is historical log state, not current protocol status.
 
@@ -2139,7 +2143,7 @@ type VerifiedStreamBundle struct {
 ```
 
 <a name="VerifyStreamBundle"></a>
-### func [VerifyStreamBundle](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/bundle.go#L294>)
+### func [VerifyStreamBundle](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/bundle.go#L295>)
 
 ```go
 func VerifyStreamBundle(ctx context.Context, data []byte, trust StreamBundleTrust) (*VerifiedStreamBundle, error)

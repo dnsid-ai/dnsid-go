@@ -1,10 +1,9 @@
 # Dynamic log trust for a verifier
 
-Run from the repository root with a published DNSid domain and an accountable
-entity's governance ID that your application accepts:
+Run from the repository root with a published DNSid domain:
 
 ```sh
-go run ./examples/dynamic-log-trust agent.example acme.example
+go run ./examples/dynamic-log-trust agent.example
 ```
 
 `Discovery: true` explicitly trusts the current HTTPS endpoint named by the
@@ -18,10 +17,12 @@ Set `RequireStreamBundle: true` if raw scanning is too expensive for your use.
 This trust choice does not prove that witnesses have independent operators.
 An attacker who controls the advertised HTTPS endpoint can replace its roots
 and misrepresent history completeness. Lifecycle signatures, checkpoint
-continuity, and identity/status checks still apply. `TrustedEntities` remains
-a separate acceptance rule; this example accepts only the supplied governance
-ID. Use independently supplied `TrustProfiles` or the managed factory if you
-need independently accepted log roots.
+continuity, and identity/status checks still apply. This example does not set
+`TrustedEntities`: discovery admits verified logs without an entity allowlist.
+If configured, `TrustedEntities` restricts entity acceptance; an empty list denies
+all. Neither log admission nor protocol verification authorizes application actions.
+Use independently supplied `TrustProfiles` or the managed factory if you need
+independently accepted log roots.
 
 The example sets 10-minute checkpoint-age and bundle-lifetime limits and uses
 the default DNSSEC policy. It keeps checkpoint state in memory. Inject a durable
@@ -29,9 +30,16 @@ the default DNSSEC policy. It keeps checkpoint state in memory. Inject a durable
 registry, and do not share its store with pinned or managed trust for the same
 origins. Stores must retain `DiscoveryScope` with each checkpoint and enforce a
 finite origin-admission limit across reopening. The memory store permits 4,096
-discovery origins; existing origins remain usable at capacity. Failed reads that
-install no checkpoint consume no slot. Constrain or rate-limit verification
-targets: valid histories from many origins can still fill finite storage. Raise
+discovery origins; existing origins remain usable at capacity. New origins,
+including migration predecessors, are staged until protocol, status, current-peer,
+freshness, and any configured entity acceptance checks pass. Denial or failure
+before publication consumes no slot and caches no provisional evidence. Direct
+reader verification also waits for the complete requested operation and migration
+chain before publishing. Profile retrieval or preloading alone does not admit logs.
+
+Without an allowlist, any counterparty that passes verification can consume
+capacity. Bound verification targets where feasible; rate limits alone do not
+prevent eventual exhaustion. Raise
 the store's limit or migrate retained state to recover capacity; do not discard
 checkpoints. Later uncached operations do not reuse discovered roots or readers.
 Older discovery stores without scope metadata need the explicit adapter migration
@@ -48,7 +56,9 @@ Load it with `config.LoadDeploymentFile` and `config.Construct`. There is no
 `DNSID_*` switch for discovery. Discovery cannot be combined with managed trust,
 profiles, a policy document/URL, or direct bundle keys. HTTP log prefixes fail
 in every scope. A missing or invalid profile never triggers another discovery
-URL or a fallback trust mode.
+URL or a fallback trust mode. Private-host transport allowances also permit
+counterparty-selected HTTPS paths and ports on matching hosts before entity
+acceptance; use narrow allowances.
 
 This implements the draft advertised-log amendment in
 [compliance PR #84](https://github.com/dnsid-ai/dnsid-sdk-compliance/pull/84),

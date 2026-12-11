@@ -53,6 +53,7 @@ type StreamBundleTrust struct {
 	MigrationVerifier      MigrationVerifier
 	MigrationLimits        MigrationVerificationLimits
 	discoveryScope         string
+	admission              *discoveryOperation
 }
 
 // VerifiedStreamBundle is the result of VerifyStreamBundle: the verified
@@ -415,6 +416,7 @@ func VerifyStreamBundle(ctx context.Context, data []byte, trust StreamBundleTrus
 	policy.MaxCheckpointAge = trust.MaxCheckpointAge
 	policy.ClockSkew = trust.ClockSkew
 	policy.discoveryScope = trust.discoveryScope
+	policy.admission = trust.admission
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}

@@ -48,7 +48,21 @@
 // new immutable profile snapshot, including migration predecessors. Root changes
 // never reset checkpoint continuity. The endpoint controls log, witness, and
 // bundle roots; this mode does not establish independent witness operation or
-// change TrustedEntities. See examples/dynamic-log-trust for verifier setup.
+// change TrustedEntities. Explicit discovery opt-in admits verified unseen logs
+// without an entity allowlist. If TrustedEntities is configured, it must accept
+// the verified entity; an empty list denies all. See examples/dynamic-log-trust.
+//
+// New-origin checkpoints, including migration predecessors, remain invocation-local
+// until the complete requested verification succeeds. IdentityManager also waits
+// for status, current-peer, freshness, and any configured acceptance checks before
+// publication or caching. Discovery acquisitions do not share provisional evidence
+// between invocations; ordinary verified-domain cache hits remain available.
+// Direct-reader verification approves its target and fully verified predecessors,
+// but profile retrieval or preloading alone does not. No successful result depends
+// on an uncommitted checkpoint. Authorized multi-origin publication is not a
+// transaction: retain and reconcile checkpoints installed before a later failure.
+// Private-host allowances include counterparty-selected paths and HTTPS ports
+// before acceptance; record authentication does not authorize internal access.
 //
 // The default checkpoint store is restart-ephemeral. Inject durable storage for
 // rollback protection across restarts. Never share checkpoint storage between
@@ -59,6 +73,10 @@
 // marker. The memory store admits at most 4096 discovery origins and continues
 // serving existing origins at capacity; failed reads install no ownership.
 // Custom stores must preserve the marker and enforce a finite admission limit.
+// Valid counterparties can exhaust capacity, including without an entity allowlist.
+// Bound verification targets where feasible; rate limits alone do not prevent
+// exhaustion. Recovery increases capacity or migrates all retained state under
+// fenced administration, never by automatic expiry, eviction, or trust reset.
 //
 // Every event is an entity- or operational-key-signed JCS-canonical JSON
 // envelope. Verification replays a domain's entries in log order, checks the

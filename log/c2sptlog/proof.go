@@ -36,6 +36,7 @@ type Policy struct {
 	MaxCheckpointAge  time.Duration
 	ClockSkew         time.Duration
 	discoveryScope    string
+	admission         *discoveryOperation
 	logVerifiers      []note.Verifier
 	quorumRule        *checkpointQuorumRule
 	trustedPublicKeys [][]byte

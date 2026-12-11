@@ -74,6 +74,14 @@ checkpoint write atomically consumes an origin slot. The memory store permits
 4,096 discovery origins; custom stores need a documented finite limit. Failed
 reads that install no checkpoint consume no slot.
 
+New discovery origins are now staged until the complete verification operation
+succeeds. The manager also requires status, current-peer, freshness, and any
+configured `TrustedEntities` acceptance checks before publication. The allowlist
+is optional; an empty list denies all. Provisional evidence is not cached or
+shared between invocations. Direct readers publish only after their requested
+verification and complete migration chain succeed; preloading alone is not
+approval. No new public admission interface or configuration is required.
+
 An older discovery store without scope metadata fails closed. Before reuse,
 perform an explicit, fenced adapter migration using independently retained
 selector configuration, preserving all checkpoint tuples. Do not infer scope
