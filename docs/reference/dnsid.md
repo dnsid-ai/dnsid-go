@@ -300,7 +300,7 @@ func (s *AgentStatus) Validate() error
 Validate checks the status document against the DNSid status profile: State must exactly match one of the six canonical lifecycle states, LastTransitionAt must be set, and a REVOKED status must carry a valid revocation reason. It returns a \*ValidationError describing the first violation, or nil.
 
 <a name="ArgumentError"></a>
-## type [Config](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L70-L74>)
+## type [Config](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L71-L75>)
 
 Config is the single core configuration entry point for an IdentityManager. Identity holds the local identity's publication settings and is nil for a verification\-only manager. Verification and Transport apply identically in both modes. Runtime dependencies \(key providers, resolvers, fetchers, caches, log registries\) are supplied through IdentityManagerOption values, not here.
 
@@ -313,7 +313,7 @@ type Config struct {
 ```
 
 <a name="Config.Validate"></a>
-### func \(Config\) [Validate](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L79>)
+### func \(Config\) [Validate](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L80>)
 
 ```go
 func (c Config) Validate() error
@@ -322,7 +322,7 @@ func (c Config) Validate() error
 Validate checks every section of the configuration without constructing a manager: Identity \(when set\), Verification, and Transport. It performs no network or file I/O.
 
 <a name="CreateAgentRequest"></a>
-## type [DNSResolver](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L327-L329>)
+## type [DNSResolver](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L331-L333>)
 
 DNSResolver fetches DNSid TXT records at an absolute name without a trailing dot. NXDOMAIN and NODATA return no records and no error, with the response DNSSEC state \(UNKNOWN if unavailable\). Wrapped \*net.DNSError values with IsNotFound are also normalized by VerifyDomain. Transport failures return an error; known DNSSEC validation failures must report DNSSECStateFailed.
 
@@ -335,7 +335,7 @@ type DNSResolver interface {
 ```
 
 <a name="DNSSECMode"></a>
-## type [DNSSECMode](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L40>)
+## type [DNSSECMode](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L41>)
 
 DNSSECMode describes the caller's DNSSEC verification policy.
 
@@ -354,7 +354,7 @@ const (
 ```
 
 <a name="DNSSECState"></a>
-## type [DNSSECState](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L52>)
+## type [DNSSECState](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L53>)
 
 DNSSECState reports the resolver's DNSSEC validation result.
 
@@ -374,7 +374,7 @@ const (
 ```
 
 <a name="EventListOptions"></a>
-## type [FetchOptions](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L411-L418>)
+## type [FetchOptions](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L415-L422>)
 
 FetchOptions constrains HTTPS JSON fetches.
 
@@ -390,7 +390,7 @@ type FetchOptions struct {
 ```
 
 <a name="HTTPRegistryClient"></a>
-## type [HTTPSFetcher](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L432-L434>)
+## type [HTTPSFetcher](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L436-L438>)
 
 HTTPSFetcher fetches JSON over safe HTTPS. Implementations must be safe for concurrent use and honor ctx and FetchOptions, including decoded response limits. For unexpected HTTP responses, return a VerificationError with VerificationCodeHTTPError and WithHTTPStatus; do not require a JSON error body. Report certificate, non\-HTTPS, and redirect\-host failures with VerificationCodeTLSError. Destination policy, URL credentials/fragments, and redirect\-count rejections use VerificationCodeFetchPolicyDenied. Report malformed/oversized documents with ParseError, ValidationError, or VerificationCodeRecordInvalid, and transport failures with their original cause. The manager classifies transport failures by endpoint and HTTP retryability: only HTTP 408, 429, and 500–599 are transient. Invocation cancellation and deadlines remain context errors; per\-request transport timeouts are transient.
 
@@ -448,7 +448,7 @@ func (c *IdentityCache) Put(vd *VerifiedDomain)
 Put stores a deep copy with its original absolute expiry. Zero\-TTL, unbounded, expired, and empty\-domain results are not stored. At most 1024 results are retained across namespaces. Put is safe for concurrent use.
 
 <a name="IdentityConfig"></a>
-## type [IdentityConfig](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L92-L103>)
+## type [IdentityConfig](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L93-L104>)
 
 IdentityConfig contains the local identity's DNSid publication settings.
 
@@ -468,7 +468,7 @@ type IdentityConfig struct {
 ```
 
 <a name="IdentityConfig.Validate"></a>
-### func \(IdentityConfig\) [Validate](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L106>)
+### func \(IdentityConfig\) [Validate](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L107>)
 
 ```go
 func (c IdentityConfig) Validate() error
@@ -477,7 +477,7 @@ func (c IdentityConfig) Validate() error
 Validate checks required identity configuration.
 
 <a name="IdentityManager"></a>
-## type [IdentityManager](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L570-L591>)
+## type [IdentityManager](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L574-L595>)
 
 IdentityManager is the primary DNSid SDK facade.
 
@@ -488,7 +488,7 @@ type IdentityManager struct {
 ```
 
 <a name="NewIdentityManager"></a>
-### func [NewIdentityManager](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L743>)
+### func [NewIdentityManager](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L757>)
 
 ```go
 func NewIdentityManager(cfg Config, kp KeyProvider, opts ...IdentityManagerOption) (*IdentityManager, error)
@@ -497,7 +497,7 @@ func NewIdentityManager(cfg Config, kp KeyProvider, opts ...IdentityManagerOptio
 NewIdentityManager constructs the DNSid SDK facade. A nil cfg.Identity with a nil KeyProvider yields a verification\-only manager. A non\-nil cfg.Identity requires a KeyProvider and enables acting as the configured local identity \(record creation, JWKS publication, lifecycle events\). Configuration is validated and snapshotted before any network work; it returns an \*ArgumentError for invalid configuration, a KeyProvider or entity KeyProvider without identity, identity without a KeyProvider, or Config.Transport settings whose only SDK\-managed consumers were all injected.
 
 <a name="NewVerifier"></a>
-### func [NewVerifier](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L812>)
+### func [NewVerifier](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L826>)
 
 ```go
 func NewVerifier(opts ...IdentityManagerOption) (*IdentityManager, error)
@@ -515,7 +515,7 @@ func (m *IdentityManager) AwaitRegistryManagedPublication(ctx context.Context, c
 AwaitRegistryManagedPublication waits for registry\-managed DNS publication, then verifies the record observed through DNS. Required log authorization, such as C2SP ISSUANCE consent, must be completed before or concurrently with this wait through the bound log package.
 
 <a name="IdentityManager.BuildUnsignedTXTRecord"></a>
-### func \(\*IdentityManager\) [BuildUnsignedTXTRecord](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L861>)
+### func \(\*IdentityManager\) [BuildUnsignedTXTRecord](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L875>)
 
 ```go
 func (m *IdentityManager) BuildUnsignedTXTRecord() (*TXTRecord, error)
@@ -533,7 +533,7 @@ func (m *IdentityManager) CanonicalizeLogEvent(event dnsidlog.LogEvent) ([]byte,
 CanonicalizeLogEvent returns the log\-method\-specific bytes covered by every lifecycle\-event signature. It requires a bound log reader, but not a write\-capable log or access to any private key.
 
 <a name="IdentityManager.CreateTXTRecord"></a>
-### func \(\*IdentityManager\) [CreateTXTRecord](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L891>)
+### func \(\*IdentityManager\) [CreateTXTRecord](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L905>)
 
 ```go
 func (m *IdentityManager) CreateTXTRecord() (*TXTRecord, error)
@@ -542,7 +542,7 @@ func (m *IdentityManager) CreateTXTRecord() (*TXTRecord, error)
 CreateTXTRecord builds and signs this identity's \_dnsid TXT record with the entity key.
 
 <a name="IdentityManager.Domain"></a>
-### func \(\*IdentityManager\) [Domain](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L699>)
+### func \(\*IdentityManager\) [Domain](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L713>)
 
 ```go
 func (m *IdentityManager) Domain() string
@@ -551,7 +551,7 @@ func (m *IdentityManager) Domain() string
 Domain returns this manager's local DNSid identity domain, or an empty string when the manager was constructed for verify\-only use.
 
 <a name="IdentityManager.EntityKeyURL"></a>
-### func \(\*IdentityManager\) [EntityKeyURL](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L728>)
+### func \(\*IdentityManager\) [EntityKeyURL](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L742>)
 
 ```go
 func (m *IdentityManager) EntityKeyURL() string
@@ -560,7 +560,7 @@ func (m *IdentityManager) EntityKeyURL() string
 EntityKeyURL returns the HTTPS URL where the draft 01 entity \(ek\) JWKS should be served. It returns an empty string when no entity KeyProvider is configured. Draft 01 defines no default path, so an unset EntityKeyURL returns an empty string.
 
 <a name="IdentityManager.EvictDomain"></a>
-### func \(\*IdentityManager\) [EvictDomain](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L1750>)
+### func \(\*IdentityManager\) [EvictDomain](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L1844>)
 
 ```go
 func (m *IdentityManager) EvictDomain(domain string)
@@ -578,7 +578,7 @@ func (m *IdentityManager) GenerateIssuanceEvent(ctx context.Context) (dnsidlog.L
 GenerateIssuanceEvent builds a draft 01 ISSUANCE event, signs it with the entity key, countersigns it with the operational key, and writes it locally.
 
 <a name="IdentityManager.GetEntityKeySet"></a>
-### func \(\*IdentityManager\) [GetEntityKeySet](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L832>)
+### func \(\*IdentityManager\) [GetEntityKeySet](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L846>)
 
 ```go
 func (m *IdentityManager) GetEntityKeySet() *JWKS
@@ -587,7 +587,7 @@ func (m *IdentityManager) GetEntityKeySet() *JWKS
 GetEntityKeySet returns the current active entity \(ek\) public signing key for publication. Draft 01 live endpoints expose exactly one current key. It returns nil when no entity KeyProvider is configured.
 
 <a name="IdentityManager.GetKeySet"></a>
-### func \(\*IdentityManager\) [GetKeySet](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L818>)
+### func \(\*IdentityManager\) [GetKeySet](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L832>)
 
 ```go
 func (m *IdentityManager) GetKeySet() *JWKS
@@ -596,7 +596,7 @@ func (m *IdentityManager) GetKeySet() *JWKS
 GetKeySet returns the current active operational \(ku\) public signing key for publication. Draft 01 live endpoints expose exactly one current key.
 
 <a name="IdentityManager.KeyProvider"></a>
-### func \(\*IdentityManager\) [KeyProvider](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L707>)
+### func \(\*IdentityManager\) [KeyProvider](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L721>)
 
 ```go
 func (m *IdentityManager) KeyProvider() KeyProvider
@@ -614,7 +614,7 @@ func (m *IdentityManager) LoadDomainLog(ctx context.Context, vd *VerifiedDomain)
 LoadDomainLog rebuilds the verified lifecycle event history for a verified domain through the log reader bound during verification. It returns a \*VerificationError with VerificationCodeLogError when vd carries no log reader or history reconstruction fails.
 
 <a name="IdentityManager.OperationalKeyURL"></a>
-### func \(\*IdentityManager\) [OperationalKeyURL](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L717>)
+### func \(\*IdentityManager\) [OperationalKeyURL](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L731>)
 
 ```go
 func (m *IdentityManager) OperationalKeyURL() string
@@ -632,13 +632,13 @@ func (m *IdentityManager) PublishClientControlledRecord(ctx context.Context, cli
 PublishClientControlledRecord signs registry\-prepared canonical TXT content when the client controls the accountable\-entity key.
 
 <a name="IdentityManager.RefreshDomain"></a>
-### func \(\*IdentityManager\) [RefreshDomain](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L1015>)
+### func \(\*IdentityManager\) [RefreshDomain](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L1030>)
 
 ```go
 func (m *IdentityManager) RefreshDomain(ctx context.Context, domain string, opts VerifyDomainOpts) (*VerifiedDomain, error)
 ```
 
-RefreshDomain performs complete verification with new identity evidence, bypassing the identity cache and revalidating HTTP resources. Concurrent refreshes share acquisition, but not per\-caller peer or acceptance checks. Failure never returns cached evidence. Observed non\-ACTIVE status invalidates cached and in\-flight evidence. DNS propagation can still delay rotation.
+RefreshDomain performs complete verification with new identity evidence, bypassing the identity cache and revalidating HTTP resources. Concurrent refreshes share acquisition, except for invocation\-local discovery evidence. Peer and acceptance checks remain per\-caller. Failure never returns cached evidence. Observed non\-ACTIVE status invalidates cached and in\-flight evidence. DNS propagation can still delay rotation.
 
 <a name="IdentityManager.RevokeViaRegistry"></a>
 ### func \(\*IdentityManager\) [RevokeViaRegistry](<https://github.com/dnsid-ai/dnsid-go/blob/main/log.go#L419>)
@@ -668,7 +668,7 @@ func (m *IdentityManager) SignLogEvent(event dnsidlog.LogEvent, role LogSignerRo
 SignLogEvent adds one lifecycle signature without writing the event. This supports split signing where the accountable entity and operational key are held by different SDK instances or machines.
 
 <a name="IdentityManager.VerifyDomain"></a>
-### func \(\*IdentityManager\) [VerifyDomain](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L1004>)
+### func \(\*IdentityManager\) [VerifyDomain](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L1018>)
 
 ```go
 func (m *IdentityManager) VerifyDomain(ctx context.Context, domain string) (*VerifiedDomain, error)
@@ -806,16 +806,16 @@ status: ACTIVE
 </details>
 
 <a name="IdentityManager.VerifyDomainWithOptions"></a>
-### func \(\*IdentityManager\) [VerifyDomainWithOptions](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L1036>)
+### func \(\*IdentityManager\) [VerifyDomainWithOptions](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L1052>)
 
 ```go
 func (m *IdentityManager) VerifyDomainWithOptions(ctx context.Context, domain string, opts VerifyDomainOpts) (*VerifiedDomain, error)
 ```
 
-VerifyDomainWithOptions performs core DNSid trust establishment with optional peer inputs, then enforces any configured VerificationConfig.TrustedEntities acceptance policy. Acceptance runs on every successful path, including cache hits; verified protocol evidence is cached before acceptance, and denials are never cached. A denial is reported as a permanent VerificationCodeCounterpartyNotAccepted error.
+VerifyDomainWithOptions performs core DNSid trust establishment with optional peer inputs, then enforces any configured VerificationConfig.TrustedEntities acceptance policy. Acceptance runs on every successful path, including cache hits; eligible protocol evidence is cached before acceptance, and denials are never cached. Evidence requiring new discovery origins remains invocation\-local until all checks and checkpoint publication succeed. A denial is a permanent VerificationCodeCounterpartyNotAccepted error.
 
 <a name="IdentityManager.VerifyLocalPublication"></a>
-### func \(\*IdentityManager\) [VerifyLocalPublication](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L1023>)
+### func \(\*IdentityManager\) [VerifyLocalPublication](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L1038>)
 
 ```go
 func (m *IdentityManager) VerifyLocalPublication(ctx context.Context) (*VerifiedDomain, error)
@@ -842,7 +842,7 @@ func (m *IdentityManager) WriteSignedEvent(ctx context.Context, event dnsidlog.L
 WriteSignedEvent writes an event without adding or replacing signatures. It rejects events missing signatures required by the shared lifecycle role model. Log bindings perform method\-specific cryptographic validation.
 
 <a name="IdentityManagerOption"></a>
-## type [IdentityManagerOption](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L619>)
+## type [IdentityManagerOption](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L633>)
 
 IdentityManagerOption configures IdentityManager.
 
@@ -851,7 +851,7 @@ type IdentityManagerOption func(*IdentityManager)
 ```
 
 <a name="WithDNSResolver"></a>
-### func [WithDNSResolver](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L631>)
+### func [WithDNSResolver](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L645>)
 
 ```go
 func WithDNSResolver(r DNSResolver) IdentityManagerOption
@@ -860,7 +860,7 @@ func WithDNSResolver(r DNSResolver) IdentityManagerOption
 WithDNSResolver overrides the built\-in resolver. Resolvers used with DNSSECModeValidated or DNSSECModeRequired must report definitive DNSSEC states rather than DNSSECStateUnknown.
 
 <a name="WithEntityKeyProvider"></a>
-### func [WithEntityKeyProvider](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L624>)
+### func [WithEntityKeyProvider](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L638>)
 
 ```go
 func WithEntityKeyProvider(kp KeyProvider) IdentityManagerOption
@@ -869,7 +869,7 @@ func WithEntityKeyProvider(kp KeyProvider) IdentityManagerOption
 WithEntityKeyProvider configures the accountable\-entity key used to sign identity records and lifecycle events. Verification\-only managers do not need an entity key provider.
 
 <a name="WithHTTPClient"></a>
-### func [WithHTTPClient](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L683>)
+### func [WithHTTPClient](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L697>)
 
 ```go
 func WithHTTPClient(client *http.Client) IdentityManagerOption
@@ -878,7 +878,7 @@ func WithHTTPClient(client *http.Client) IdentityManagerOption
 WithHTTPClient bases SDK\-managed HTTPS fetches on client, preserving its TLS and timeout configuration while wrapping its transport with the SDK's SSRF\-safe, DNS\-rebinding\-resistant dialer. The client is caller\-owned transport: Config.Transport does not apply to it.
 
 <a name="WithHTTPSFetcher"></a>
-### func [WithHTTPSFetcher](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L647>)
+### func [WithHTTPSFetcher](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L661>)
 
 ```go
 func WithHTTPSFetcher(f HTTPSFetcher) IdentityManagerOption
@@ -887,7 +887,7 @@ func WithHTTPSFetcher(f HTTPSFetcher) IdentityManagerOption
 WithHTTPSFetcher replaces the SDK\-managed HTTPS JSON fetcher. The supplied fetcher becomes responsible for the transport\-level protections the default provides \(HTTPS\-only URLs, host allow\-listing, SSRF\-safe dialing, and response size limits\) and must be safe for concurrent use. Config.Transport does not apply to an injected fetcher.
 
 <a name="WithIdentityCache"></a>
-### func [WithIdentityCache](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L661>)
+### func [WithIdentityCache](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L675>)
 
 ```go
 func WithIdentityCache(cache *IdentityCache) IdentityManagerOption
@@ -896,7 +896,7 @@ func WithIdentityCache(cache *IdentityCache) IdentityManagerOption
 WithIdentityCache shares a bounded storage backend, not verification results. Each manager uses a private namespace even when the backend is injected. The supplied cache is retained by the manager and must not be nil.
 
 <a name="WithLogRegistry"></a>
-### func [WithLogRegistry](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L675>)
+### func [WithLogRegistry](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L689>)
 
 ```go
 func WithLogRegistry(r *dnsidlog.LogRegistry) IdentityManagerOption
@@ -905,7 +905,7 @@ func WithLogRegistry(r *dnsidlog.LogRegistry) IdentityManagerOption
 WithLogRegistry supplies the registry that maps lifecycle\-log methods \(the scheme of a record's lr= reference\) to LogReader implementations. Without a registry, or for unregistered methods, lifecycle evidence checks fail with VerificationCodeLogError.
 
 <a name="IdentityRecordRequest"></a>
-## type [IdentityResolver](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L285-L287>)
+## type [IdentityResolver](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L289-L291>)
 
 IdentityResolver verifies DNSid identity for peer domains.
 
@@ -916,7 +916,7 @@ type IdentityResolver interface {
 ```
 
 <a name="JWK"></a>
-## type [RedirectPolicy](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L399>)
+## type [RedirectPolicy](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L403>)
 
 RedirectPolicy controls HTTPS redirect handling for SDK\-managed fetches.
 
@@ -935,7 +935,7 @@ const (
 ```
 
 <a name="RefreshingIdentityResolver"></a>
-## type [RefreshingIdentityResolver](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L291-L294>)
+## type [RefreshingIdentityResolver](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L295-L298>)
 
 RefreshingIdentityResolver acquires new identity evidence without a cached result or stale fallback. Each call enforces current\-peer and acceptance policy.
 
@@ -992,11 +992,11 @@ func SDKConformance() SDKConformanceMetadata
 SDKConformance returns an immutable snapshot of this release's protocol conformance metadata. Callers may mutate the returned maps and slice without changing future snapshots.
 
 <a name="SignatureRequest"></a>
-## type [TransportConfig](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L252-L256>)
+## type [TransportConfig](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L256-L260>)
 
 TransportConfig contains deployment controls for SDK\-managed DNS and HTTPS: a custom DNS server for TXT lookups and HTTPS name resolution, and an additional CA bundle for HTTPS trust. Settings apply only to the default implementations; injected resolvers and fetchers are never inspected or modified. Setting a DNS server routes lookups through the stdlib resolver, which performs no DNSSEC validation.
 
-SDK\-managed HTTPS refuses to dial loopback, private, link\-local, multicast, reserved, and other non\-routable addresses. PrivateAddressHosts is the only exemption: entries are hostnames \("agent.test", exact match\) or leading\-dot suffixes \(".test", matching "test" and every name beneath it on a DNS\-label boundary\). A matching destination may resolve to loopback or private\-use \(RFC 1918, RFC 4193\) addresses; link\-local, multicast, reserved, and mixed public\+private resolutions are still rejected, IP\-literal URLs are never exempted, and every redirect hop is matched independently. The list is empty by default and there is no built\-in exemption for .test or any other name; a local \`dnsid\` stack needs PrivateAddressHosts: \[\]string\{".test"\} \(or DNSID\_PRIVATE\_HOSTS=.test via config.LoadEnvironment\). Entries with an IP literal, port, scheme, path, or credentials are rejected at construction.
+SDK\-managed HTTPS refuses to dial loopback, private, link\-local, multicast, reserved, and other non\-routable addresses. PrivateAddressHosts is the only exemption: entries are hostnames \("agent.test", exact match\) or leading\-dot suffixes \(".test", matching "test" and every name beneath it on a DNS\-label boundary\). A matching destination may resolve to loopback or private\-use \(RFC 1918, RFC 4193\) addresses; link\-local, multicast, reserved, and mixed public\+private resolutions are still rejected, IP\-literal URLs are never exempted, and every redirect hop is matched independently. The list is empty by default and there is no built\-in exemption for .test or any other name; a local \`dnsid\` stack needs PrivateAddressHosts: \[\]string\{".test"\} \(or DNSID\_PRIVATE\_HOSTS=.test via config.LoadEnvironment\). Entries with an IP literal, port, scheme, path, or credentials are rejected at construction. Allowances include counterparty\-selected discovery paths and HTTPS ports on matching hosts before entity acceptance. Use narrow host allowances; record authentication does not authorize internal network access.
 
 ```go
 type TransportConfig struct {
@@ -1007,7 +1007,7 @@ type TransportConfig struct {
 ```
 
 <a name="TransportConfig.IsZero"></a>
-### func \(TransportConfig\) [IsZero](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L259>)
+### func \(TransportConfig\) [IsZero](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L263>)
 
 ```go
 func (c TransportConfig) IsZero() bool
@@ -1016,7 +1016,7 @@ func (c TransportConfig) IsZero() bool
 IsZero reports whether no transport setting is configured.
 
 <a name="TrustedEntity"></a>
-## type [TrustedEntity](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L169-L172>)
+## type [TrustedEntity](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L170-L173>)
 
 TrustedEntity is one counterparty allowlist entry. GovernanceID must match the verified record's gi= exactly after FQDN normalization. When EntityKeyThumbprints is non\-empty, the verified current record\-signing key's RFC 7638 SHA\-256 thumbprint must also equal one of the pins.
 
@@ -1028,7 +1028,7 @@ type TrustedEntity struct {
 ```
 
 <a name="UnsupportedRegistry"></a>
-## type [VerificationConfig](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L155-L163>)
+## type [VerificationConfig](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L156-L164>)
 
 VerificationConfig contains protocol verification policy and counterparty acceptance settings. The zero value is spec\-strict: status is re\-fetched on every invocation, DNSSECModeAuto applies, and no acceptance decision is made.
 
@@ -1254,7 +1254,7 @@ func (v *VerifiedDomain) VerifyLogEvidence(ctx context.Context, at time.Time) (e
 VerifyLogEvidence performs an operation\-time complete\-history and non\-revocation check through the log reader bound during domain verification. A zero at value uses the current time.
 
 <a name="VerifyDomainOpts"></a>
-## type [VerifyDomainOpts](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L297-L310>)
+## type [VerifyDomainOpts](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L301-L314>)
 
 VerifyDomainOpts contains optional inputs for core domain verification.
 

@@ -6,6 +6,7 @@ import (
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/base64"
+	"errors"
 	"fmt"
 
 	dnsid "github.com/dnsid-ai/dnsid-go"
@@ -314,6 +315,17 @@ func validateMigrationResult(event dnsidlog.LogEvent, migration MigrationVerific
 }
 
 func invalidMigration(message string, cause error) error {
+	// A predecessor outage or continuity failure is not a bad migration signature.
+	var v *dnsid.VerificationError
+	if errors.As(cause, &v) {
+		switch v.Code() {
+		case dnsid.VerificationCodeCheckpointStore, dnsid.VerificationCodeLogRollback, dnsid.VerificationCodeLogFork, dnsid.VerificationCodeLogInconsistent:
+			return cause
+		}
+	}
+	if resourceFailureTransient(cause, false) {
+		return logVerificationError(cause, true)
+	}
 	return dnsid.NewVerificationError(dnsid.VerificationCodeInvalidMigration, false, message, cause)
 }
 

@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
@@ -403,7 +404,7 @@ func TestNewVerificationRegistryDrivesIdentityManagerFromStandardResources(t *te
 	if err != nil {
 		t.Fatalf("PreparedEntryBytes: %v", err)
 	}
-	policyDocument, resources := standardResourceFixture(t, [][]byte{entry})
+	policyDocument, resources := standardResourceFixture(t, [][]byte{entry}, "tlog.example/log")
 	resourceFetcher := &testBoundedFetcher{fetch: func(_ context.Context, rawURL string, _ int64) ([]byte, error) {
 		parsed, err := url.Parse(rawURL)
 		if err != nil {
@@ -492,9 +493,9 @@ func verificationClient(t *testing.T, registry *dnsidlog.LogRegistry, lr string)
 	return client
 }
 
-func standardResourceFixture(t *testing.T, entries [][]byte) ([]byte, map[string][]byte) {
+func standardResourceFixture(t *testing.T, entries [][]byte, origin string) ([]byte, map[string][]byte) {
 	t.Helper()
-	signerKey, verifierKey, err := note.GenerateKey(rand.Reader, "tlog.example/log")
+	signerKey, verifierKey, err := note.GenerateKey(rand.Reader, origin)
 	if err != nil {
 		t.Fatalf("GenerateKey: %v", err)
 	}
@@ -506,11 +507,15 @@ func standardResourceFixture(t *testing.T, entries [][]byte) ([]byte, map[string
 	if err != nil {
 		t.Fatal(err)
 	}
+	witnessVerifier, err = formatnote.VKeyToCosignatureV1(witnessVerifier)
+	if err != nil {
+		t.Fatal(err)
+	}
 	witness, err := formatnote.NewSignerForCosignatureV1(witnessKey)
 	if err != nil {
 		t.Fatal(err)
 	}
-	checkpoint := formatlog.Checkpoint{Origin: "tlog.example/log", Size: uint64(len(entries)), Hash: merkleRoot(entries)}
+	checkpoint := formatlog.Checkpoint{Origin: origin, Size: uint64(len(entries)), Hash: merkleRoot(entries)}
 	signedCheckpoint, err := note.Sign(&note.Note{Text: string(checkpoint.Marshal())}, signer, witness)
 	if err != nil {
 		t.Fatalf("Sign checkpoint: %v", err)
@@ -523,7 +528,7 @@ func standardResourceFixture(t *testing.T, entries [][]byte) ([]byte, map[string
 		leaf := LeafHash(entry)
 		tile = append(tile, leaf[:]...)
 	}
-	width := itoa(len(entries))
+	width := strconv.Itoa(len(entries))
 	return []byte(fmt.Sprintf("log %s\nwitness primary %s\nquorum primary\n", verifierKey, witnessVerifier)), map[string][]byte{
 		"/log/checkpoint":                  signedCheckpoint,
 		"/log/tile/entries/000.p/" + width: bundle,

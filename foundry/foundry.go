@@ -151,7 +151,7 @@ func New(loaded config.Loaded, deps Dependencies) (*Client, error) {
 }
 
 func hasTrust(t config.LogTrust) bool {
-	return t.Managed || t.Profile != nil || t.PolicyDocument != nil || t.PolicyURL != ""
+	return t.Discovery || t.Managed || t.Profiles != nil || t.PolicyDocument != nil || t.PolicyURL != ""
 }
 
 // Create loads environment configuration and the separate DNSID_API_KEY secret.
@@ -509,12 +509,20 @@ func trustSnapshot(t config.LogTrust) (json.RawMessage, error) {
 	if !hasTrust(t) {
 		return nil, nil
 	}
+	profiles := t.Profiles
+	var profile *c2sptlog.TrustProfile
+	if len(profiles) == 1 {
+		// Preserve singleton trust snapshots in existing recovery documents.
+		profile, profiles = &profiles[0], nil
+	}
 	return json.Marshal(struct {
-		Managed        bool                   `json:"managed,omitempty"`
-		Profile        *c2sptlog.TrustProfile `json:"profile,omitempty"`
-		PolicyDocument string                 `json:"policyDocument,omitempty"`
-		PolicyURL      string                 `json:"policyUrl,omitempty"`
-	}{t.Managed, t.Profile, base64.RawURLEncoding.EncodeToString(t.PolicyDocument), t.PolicyURL})
+		Discovery      bool                    `json:"discovery,omitempty"`
+		Managed        bool                    `json:"managed,omitempty"`
+		Profile        *c2sptlog.TrustProfile  `json:"profile,omitempty"`
+		Profiles       []c2sptlog.TrustProfile `json:"profiles,omitempty"`
+		PolicyDocument string                  `json:"policyDocument,omitempty"`
+		PolicyURL      string                  `json:"policyUrl,omitempty"`
+	}{t.Discovery, t.Managed, profile, profiles, base64.RawURLEncoding.EncodeToString(t.PolicyDocument), t.PolicyURL})
 }
 
 func matchCurrentKey(doc *RecoveryDocument, current jwk.Key) error {

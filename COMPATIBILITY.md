@@ -48,6 +48,56 @@ expected to work. Cross a major version (e.g. `jwx/v3` → `v4`) only after it i
 Until the SDK reaches v1.0.0, breaking public API changes increment the minor version. Features
 increment the minor version and backward-compatible fixes increment the patch version.
 
+### C2SP trust catalogs and advertised-log trust
+
+Replace `VerificationRegistryConfig.TrustProfile` with `TrustProfiles` and
+`config.LogTrust.Profile` with `Profiles`, wrapping a single profile in a slice.
+Deployment JSON now uses `"profiles": [profile]`; the old `"profile"` member is
+rejected. `DNSID_LOG_TRUST_PROFILE_FILE` still reads one document. Managed trust
+accepts `AdditionalProfiles`, or `Managed: true` with `Profiles` through config.
+Duplicate selectors and checkpoint origins are constructor errors.
+
+Profiles may contain an empty bundle-key array. Policy parsing now requires
+`0x04` witness keys and accepts multiple log lines, but only the key named for
+the bound checkpoint origin satisfies its log signature. Public profiles reject
+`quorum none`. Convert ordinary Ed25519 witness keys to cosignature verifier keys
+before supplying a policy. Log and witness keys must have distinct public-key
+bytes, regardless of note encoding or name. Policies permit at most 4,096
+directives and group-member references, 32 nested groups, and 4,096 expanded
+nodes per group. Catalog and standalone-policy factories route migrations through
+the returned registry without acquiring fallback trust.
+
+Checkpoint stores must persist `TrustedC2spCheckpoint.DiscoveryScope` and include
+it in exact-state comparisons. Empty means independently configured trust;
+discovery requires its exact scope. Ownership is immutable, and the first
+checkpoint write atomically consumes an origin slot. The memory store permits
+4,096 discovery origins; custom stores need a documented finite limit. Failed
+reads that install no checkpoint consume no slot.
+
+New discovery origins are now staged until the complete verification operation
+succeeds. The manager also requires status, current-peer, freshness, and any
+configured `TrustedEntities` acceptance checks before publication. The allowlist
+is optional; an empty list denies all. Provisional evidence is not cached or
+shared between invocations. Direct readers publish only after their requested
+verification and complete migration chain succeed; preloading alone is not
+approval. No new public admission interface or configuration is required.
+
+An older discovery store without scope metadata fails closed. Before reuse,
+perform an explicit, fenced adapter migration using independently retained
+selector configuration, preserving all checkpoint tuples. Do not infer scope
+from a newly fetched profile, delete checkpoints, or create an empty replacement.
+Pinned stores with empty scope metadata retain their existing behavior.
+
+`Discovery: true` opts into the advertised HTTPS trust-profile model in
+[compliance PR #84](https://github.com/dnsid-ai/dnsid-sdk-compliance/pull/84),
+with catalogs from [PR #72](https://github.com/dnsid-ai/dnsid-sdk-compliance/pull/72).
+Discovery stays disabled unless selected; it never supplies fallback roots for
+pinned or managed registries. It changes trust bootstrap only. The advertised-log
+method amendment is still a draft requiring upstream agreement before release.
+See the [verifier example](examples/dynamic-log-trust/) for configuration and
+security limits. Existing record, entry, bundle, and checkpoint formats are
+unchanged. Foundry keeps the existing singleton recovery-snapshot format.
+
 ### Web Bot Auth draft -01
 
 The Web Bot Auth profile now targets

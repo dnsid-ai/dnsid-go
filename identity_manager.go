@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/dnsid-ai/dnsid-go/internal/httputil"
+	"github.com/dnsid-ai/dnsid-go/internal/logadmission"
 	"github.com/dnsid-ai/dnsid-go/internal/netguard"
 	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
 	"github.com/lestrrat-go/jwx/v3/jwk"
@@ -249,6 +250,9 @@ func (c VerificationConfig) snapshot() VerificationConfig {
 // other name; a local `dnsid` stack needs PrivateAddressHosts: []string{".test"}
 // (or DNSID_PRIVATE_HOSTS=.test via config.LoadEnvironment). Entries with an IP
 // literal, port, scheme, path, or credentials are rejected at construction.
+// Allowances include counterparty-selected discovery paths and HTTPS ports on
+// matching hosts before entity acceptance. Use narrow host allowances; record
+// authentication does not authorize internal network access.
 type TransportConfig struct {
 	DNSServer           string
 	CABundlePath        string
@@ -599,8 +603,18 @@ const (
 )
 
 type verificationWorkKey struct {
-	domain string
-	kind   verificationWork
+	domain    string
+	kind      verificationWork
+	admission *admissionInvocation
+}
+
+type admissionInvocationKey struct{}
+
+type admissionInvocation struct {
+	scope    *logadmission.Scope
+	isolated bool
+	key      verificationWorkKey
+	call     *inFlightVerification // Protected by inFlightMu.
 }
 
 type inFlightVerification struct {
@@ -1009,7 +1023,8 @@ var _ RefreshingIdentityResolver = (*IdentityManager)(nil)
 
 // RefreshDomain performs complete verification with new identity evidence,
 // bypassing the identity cache and revalidating HTTP resources. Concurrent
-// refreshes share acquisition, but not per-caller peer or acceptance checks.
+// refreshes share acquisition, except for invocation-local discovery evidence.
+// Peer and acceptance checks remain per-caller.
 // Failure never returns cached evidence. Observed non-ACTIVE status invalidates
 // cached and in-flight evidence. DNS propagation can still delay rotation.
 func (m *IdentityManager) RefreshDomain(ctx context.Context, domain string, opts VerifyDomainOpts) (*VerifiedDomain, error) {
@@ -1030,8 +1045,9 @@ func (m *IdentityManager) VerifyLocalPublication(ctx context.Context) (*Verified
 // VerifyDomainWithOptions performs core DNSid trust establishment with optional
 // peer inputs, then enforces any configured VerificationConfig.TrustedEntities
 // acceptance policy. Acceptance runs on every successful path, including cache
-// hits; verified protocol evidence is cached before acceptance, and denials are
-// never cached. A denial is reported as a permanent
+// hits; eligible protocol evidence is cached before acceptance, and denials are
+// never cached. Evidence requiring new discovery origins remains invocation-local
+// until all checks and checkpoint publication succeed. A denial is a permanent
 // VerificationCodeCounterpartyNotAccepted error.
 func (m *IdentityManager) VerifyDomainWithOptions(ctx context.Context, domain string, opts VerifyDomainOpts) (*VerifiedDomain, error) {
 	return m.verifyDomain(ctx, domain, opts, true, false)
@@ -1043,7 +1059,12 @@ func (m *IdentityManager) VerifyDomainWithOptions(ctx context.Context, domain st
 func (m *IdentityManager) verifyDomain(ctx context.Context, domain string, opts VerifyDomainOpts, acceptance, refresh bool) (result *VerifiedDomain, err error) {
 	ctx, cancel := VerificationContext(ctx)
 	defer cancel()
+	ctx, scope := logadmission.Begin(ctx)
+	defer scope.Close()
+	admission := &admissionInvocation{scope: scope}
+	ctx = context.WithValue(ctx, admissionInvocationKey{}, admission)
 	defer func() {
+		pending := scope.Pending()
 		if err == nil {
 			err = ctx.Err()
 		}
@@ -1053,6 +1074,18 @@ func (m *IdentityManager) verifyDomain(ctx context.Context, domain string, opts 
 		if err == nil {
 			err = m.requireFreshIdentityEvidence(result, result.cachedState == "fresh")
 		}
+		if err == nil && pending {
+			err = scope.Commit(ctx)
+			if err == nil {
+				err = m.requireFreshIdentityEvidence(result, result.cachedState == "fresh")
+			}
+		}
+		if err == nil {
+			err = ctx.Err()
+		}
+		if m != nil {
+			err = m.finishAdmission(ctx, admission, result, pending, err)
+		}
 		if err != nil {
 			result = nil
 		}
@@ -1060,6 +1093,7 @@ func (m *IdentityManager) verifyDomain(ctx context.Context, domain string, opts 
 	if m == nil {
 		return nil, NewArgumentError("dnsid: IdentityManager is required", nil)
 	}
+	admission.isolated = m.logRegistry != nil && logadmission.Isolated(m.logRegistry)
 	normalized, err := NormalizeFQDN(domain)
 	if err != nil {
 		return nil, NewArgumentError("dnsid: invalid domain", err)
@@ -1071,9 +1105,15 @@ func (m *IdentityManager) verifyDomain(ctx context.Context, domain string, opts 
 	} else if vd := m.cachedDomain(normalized); vd != nil {
 		return m.verifyCachedDomain(ctx, normalized, opts, vd, acceptance)
 	}
-	vd, err := m.coalesceVerification(ctx, normalized, kind, func(sharedCtx context.Context) (*VerifiedDomain, error) {
+	acquire := func(sharedCtx context.Context) (*VerifiedDomain, error) {
 		return m.verifyReusableDomain(sharedCtx, normalized)
-	})
+	}
+	vd, err := m.coalesceVerification(ctx, normalized, kind, acquire)
+	if errors.Is(err, logadmission.ErrIsolation) {
+		// A caller-composed registry may also return a discovery reader.
+		admission.isolated = true
+		vd, err = m.coalesceVerification(ctx, normalized, kind, acquire)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -1354,11 +1394,22 @@ func (m *IdentityManager) coalesceVerification(ctx context.Context, domain strin
 	if m.verifying == nil {
 		m.verifying = make(map[verificationWorkKey]*inFlightVerification)
 	}
-	calls, key := m.verifying, verificationWorkKey{domain, kind}
+	calls, key := m.verifying, verificationWorkKey{domain: domain, kind: kind}
+	admission, _ := ctx.Value(admissionInvocationKey{}).(*admissionInvocation)
+	if admission != nil && admission.isolated && kind != statusRefresh {
+		key.admission = admission
+	}
 	call := calls[key]
 	if call == nil {
 		sharedCtx, cancel := VerificationContext(context.WithoutCancel(ctx))
+		if key.admission == nil {
+			sharedCtx = logadmission.WithSharedAcquisition(sharedCtx)
+		}
 		call = &inFlightVerification{startedAt: time.Now(), done: make(chan struct{}), cancel: cancel}
+		if key.admission != nil {
+			call.cancel = func() { cancel(); admission.scope.Cancel() }
+			admission.key, admission.call = key, call
+		}
 		calls[key] = call
 		go func() {
 			result, err := work(sharedCtx)
@@ -1371,23 +1422,12 @@ func (m *IdentityManager) coalesceVerification(ctx context.Context, domain strin
 			if err == nil && call.invalidated != nil {
 				result, err = nil, call.invalidated
 			}
-			if err == nil && result != nil && !call.superseded && !result.acquiredAt.Before(call.acquisitionFloor) {
-				for otherKey, other := range calls {
-					if otherKey.domain == domain && result.acquiredAt.After(other.acquisitionFloor) {
-						other.acquisitionFloor = result.acquiredAt
-					}
-				}
-				if kind != statusRefresh {
-					for otherKey, other := range calls {
-						if otherKey.domain == domain && other.startedAt.Before(call.startedAt) {
-							other.superseded = true
-						}
-					}
-				}
-				m.cache.put(result, m)
+			pending := key.admission != nil && admission.scope.Pending()
+			if err == nil && !pending {
+				m.cacheVerificationResult(key, call, result)
 			}
 			call.result, call.err = result, err
-			if calls[key] == call {
+			if key.admission == nil && calls[key] == call {
 				delete(calls, key)
 			}
 			close(call.done)
@@ -1418,6 +1458,52 @@ func (m *IdentityManager) coalesceVerification(ctx context.Context, domain strin
 		m.inFlightMu.Unlock()
 		return nil, ctx.Err()
 	}
+}
+
+// cacheVerificationResult runs under inFlightMu to fence older acquisitions.
+func (m *IdentityManager) cacheVerificationResult(key verificationWorkKey, call *inFlightVerification, result *VerifiedDomain) {
+	if result == nil || call.superseded || result.acquiredAt.Before(call.acquisitionFloor) {
+		return
+	}
+	for otherKey, other := range m.verifying {
+		if otherKey.domain == key.domain && result.acquiredAt.After(other.acquisitionFloor) {
+			other.acquisitionFloor = result.acquiredAt
+		}
+	}
+	if key.kind != statusRefresh {
+		for otherKey, other := range m.verifying {
+			if otherKey.domain == key.domain && other.startedAt.Before(call.startedAt) {
+				other.superseded = true
+			}
+		}
+	}
+	m.cache.put(result, m)
+}
+
+func (m *IdentityManager) finishAdmission(ctx context.Context, admission *admissionInvocation, result *VerifiedDomain, pending bool, err error) error {
+	if admission.call == nil {
+		return err
+	}
+	m.inFlightMu.Lock()
+	defer m.inFlightMu.Unlock()
+	if call := admission.call; call != nil {
+		if err == nil {
+			err = ctx.Err()
+		}
+		if call.invalidated != nil && (err == nil || errors.Is(err, context.Canceled)) {
+			err = call.invalidated
+		}
+		if err == nil && pending {
+			err = m.requireFreshIdentityEvidence(result, result.cachedState == "fresh")
+			if err == nil {
+				m.cacheVerificationResult(admission.key, call, result)
+			}
+		}
+		if m.verifying[admission.key] == call {
+			delete(m.verifying, admission.key)
+		}
+	}
+	return err
 }
 
 // rejectIfEKKUCollide enforces the spec's Two-Key Separation rule: a verifier
@@ -1660,6 +1746,14 @@ func (m *IdentityManager) invalidateNonActiveDomain(domain string, err error) {
 	for key, call := range m.verifying {
 		if key.domain == domain {
 			call.superseded, call.invalidated = true, err
+			if key.admission != nil {
+				// Completed acquisitions must also stop pending publication.
+				select {
+				case <-call.done:
+					call.cancel()
+				default:
+				}
+			}
 			delete(m.verifying, key)
 		}
 	}

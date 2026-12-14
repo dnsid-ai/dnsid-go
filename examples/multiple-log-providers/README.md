@@ -13,16 +13,17 @@ go run ./examples/multiple-log-providers \
   agent-a.example agent-b.example
 ```
 
-`config.LogTrust` accepts one profile. The example calls
-`config.LogRegistryFromTrust` for each profile, then registers one dispatcher
-that selects a provider by the authenticated reference's exact scope and prefix.
-Unknown logs fail verification. `config.Construct` uses the combined registry
-supplied through `config.Dependencies.LogRegistry`.
+`config.LogTrust.Profiles` accepts both profiles. `config.Construct` builds one
+catalog with exact scope/prefix dispatch, a shared fetcher, and a shared
+checkpoint store. Unknown logs fail verification. Duplicate selectors and
+checkpoint origins fail at construction; profiles cannot replace each other.
+Set `settings.LogTrust.Managed = true` to add the managed catalog without
+replacing any managed selector or origin.
 
 Both providers are trusted at once; a domain uses the provider named in its
 `lr`. Verification does not require approval from both providers. Add ordinary
 SDK settings to `settings.Dnsid`; the same transport settings reach both log
-registries and the identity manager. The example does not load environment
+readers and the identity manager. The example does not load environment
 variables or select local signing keys.
 
 This example panics on errors, keeps checkpoints in memory, and does not configure
