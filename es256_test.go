@@ -139,15 +139,12 @@ func TestES256RawFromDER(t *testing.T) {
 func TestTXTRecordES256RoundTrip(t *testing.T) {
 	esKP := GenerateES256KeyProvider()
 	rec := testTXTRecord("es256.example.com")
-	sig, err := signRecordWithKeyProvider(rec, esKP)
-	if err != nil {
-		t.Fatalf("signRecordWithKeyProvider: %v", err)
+	chain := newTestEntityChain(t, esKP, rec.GovernanceID)
+	sig := chain.signTestRecord(t, rec, esKP)
+	if !strings.Contains(sig, ":") {
+		t.Fatalf("sg= %q, want <signature>:<thumbprint>", sig)
 	}
-	if strings.ContainsAny(sig, ":=") {
-		t.Fatalf("sg= %q, want bare unpadded base64url", sig)
-	}
-	set := jwkSet(t, esKP.JWK())
-	if err := verifyRecordSignatureWithJWKS(rec, set); err != nil {
+	if err := verifyRecordSignatureWithJWKS(rec, chain.set); err != nil {
 		t.Fatalf("verifyRecordSignatureWithJWKS: %v", err)
 	}
 }
@@ -155,9 +152,8 @@ func TestTXTRecordES256RoundTrip(t *testing.T) {
 func TestTXTRecordRejectsOwnerUse(t *testing.T) {
 	esKP := GenerateES256KeyProvider()
 	rec := testTXTRecord("owner-precedence.example.com")
-	if _, err := signRecordWithKeyProvider(rec, esKP); err != nil {
-		t.Fatal(err)
-	}
+	chain := newTestEntityChain(t, esKP, rec.GovernanceID)
+	chain.signTestRecord(t, rec, esKP)
 
 	edPub, _, _ := ed25519.GenerateKey(rand.Reader)
 	ownerJWK, err := jwk.Import(edPub)

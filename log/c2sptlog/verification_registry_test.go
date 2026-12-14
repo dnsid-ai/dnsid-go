@@ -371,7 +371,7 @@ func TestNewVerificationRegistryDrivesIdentityManagerFromStandardResources(t *te
 	publisher, err := dnsid.NewIdentityManager(dnsid.Config{Identity: &dnsid.IdentityConfig{
 		Domain: domain, GovernanceID: "example.com", LogRef: lr,
 		EntityKeyURL: ekURL, KeyURL: kuURL, StatusURL: suURL,
-	}}, operational, dnsid.WithEntityKeyProvider(entity))
+	}}, operational, dnsid.WithEntityKeyProvider(entity), dnsid.WithMasterKeyProvider(dnsid.GenerateEd25519KeyProvider()))
 	if err != nil {
 		t.Fatalf("NewIdentityManager publisher: %v", err)
 	}

@@ -573,6 +573,7 @@ type IdentityManager struct {
 	transport    TransportConfig
 	keys         KeyProvider
 	entityKeys   KeyProvider
+	masterKeys   KeyProvider
 	dns          DNSResolver
 	https        HTTPSFetcher
 	cache        *IdentityCache
@@ -583,7 +584,11 @@ type IdentityManager struct {
 	inFlightHook func(string, bool)
 	localLogMu   sync.Mutex
 	localLog     dnsidlog.Log
-	initErr      error
+	// entityChain is the publisher-side signing-key chain state, established
+	// lazily from the master and entity key providers.
+	entityChainMu sync.Mutex
+	entityChain   *entityKeyChainState
+	initErr       error
 	// dnsInjected/httpsInjected record caller-owned transport so TransportConfig
 	// applies only to the SDK-managed defaults.
 	dnsInjected   bool
@@ -618,11 +623,20 @@ type inFlightVerification struct {
 // IdentityManagerOption configures IdentityManager.
 type IdentityManagerOption func(*IdentityManager)
 
-// WithEntityKeyProvider configures the accountable-entity key used to sign
-// identity records and lifecycle events. Verification-only managers do not
-// need an entity key provider.
+// WithEntityKeyProvider configures the accountable-entity record-signing key
+// chain used to sign identity records and lifecycle events. Verification-only
+// managers do not need an entity key provider.
 func WithEntityKeyProvider(kp KeyProvider) IdentityManagerOption {
 	return func(m *IdentityManager) { m.entityKeys = kp }
+}
+
+// WithMasterKeyProvider configures the accountable-entity master key: the
+// offline key that certifies signing-key chain roots, signs ENTITY_KEY_RESET
+// events, and may sign REVOCATION events. Draft 01 publishing requires it,
+// together with the entity key provider. Verification-only managers do not
+// need a master key provider.
+func WithMasterKeyProvider(kp KeyProvider) IdentityManagerOption {
+	return func(m *IdentityManager) { m.masterKeys = kp }
 }
 
 // WithDNSResolver overrides the built-in resolver. Resolvers used with
@@ -765,6 +779,9 @@ func NewIdentityManager(cfg Config, kp KeyProvider, opts ...IdentityManagerOptio
 	if cfg.Identity == nil && m.entityKeys != nil {
 		return nil, NewArgumentError("dnsid: Config.Identity is required when an entity KeyProvider is supplied", nil)
 	}
+	if cfg.Identity == nil && m.masterKeys != nil {
+		return nil, NewArgumentError("dnsid: Config.Identity is required when a master KeyProvider is supplied", nil)
+	}
 	if err := m.applyTransportDefaults(); err != nil {
 		return nil, err
 	}
@@ -826,18 +843,22 @@ func (m *IdentityManager) GetKeySet() *JWKS {
 	return NewJWKS(set)
 }
 
-// GetEntityKeySet returns the current active entity (ek) public signing key for
-// publication. Draft 01 live endpoints expose exactly one current key. It returns
-// nil when no entity KeyProvider is configured.
+// GetEntityKeySet returns the entity (ek) JWK set for publication: the master
+// key, exactly one current record-signing key, and every superseded key of
+// the current signing-key chain, each marked with its dnsid_role and each
+// signing key carrying its certificate in dnsid_cert. It establishes the
+// signing-key chain on first use (the master key certifies the current active
+// entity key as the chain root) and returns nil when no entity or master
+// KeyProvider is configured or the chain cannot be established.
 func (m *IdentityManager) GetEntityKeySet() *JWKS {
-	if m == nil || m.entityKeys == nil {
+	if m == nil || m.entityKeys == nil || m.masterKeys == nil {
 		return nil
 	}
-	set := jwk.NewSet()
-	if key := m.entityKeys.JWK(); publicationJWKValid(key) {
-		_ = set.AddKey(key)
+	set, err := m.entityKeySetForPublication()
+	if err != nil {
+		return nil
 	}
-	return NewJWKS(set)
+	return set
 }
 
 func publicationJWKValid(key jwk.Key) bool {
@@ -865,7 +886,7 @@ func (m *IdentityManager) BuildUnsignedTXTRecord() (*TXTRecord, error) {
 	if m.identity.PublishProfile != "" && m.identity.PublishProfile != DefaultPublishProfile {
 		return nil, NewArgumentError(fmt.Sprintf("dnsid: unsupported publish profile %q", m.identity.PublishProfile), nil)
 	}
-	if err := validatePublicationConfig(m.identity, m.keys, m.entityKeys); err != nil {
+	if err := validatePublicationConfig(m.identity, m.keys, m.entityKeys, m.masterKeys); err != nil {
 		return nil, err
 	}
 
@@ -887,21 +908,29 @@ func (m *IdentityManager) BuildUnsignedTXTRecord() (*TXTRecord, error) {
 }
 
 // CreateTXTRecord builds and signs this identity's _dnsid TXT record with the
-// entity key.
+// current record-signing key of the entity's signing-key chain, establishing
+// the chain on first use.
 func (m *IdentityManager) CreateTXTRecord() (*TXTRecord, error) {
 	rec, err := m.BuildUnsignedTXTRecord()
 	if err != nil {
 		return nil, err
 	}
-	if _, err := signRecordWithKeyProvider(rec, m.entityKeys); err != nil {
+	chain, err := m.ensureEntityKeyChain()
+	if err != nil {
+		return nil, err
+	}
+	if _, err := signRecordWithKeyProvider(rec, m.entityKeys, chain.root().thumbprint); err != nil {
 		return nil, err
 	}
 	return rec, nil
 }
 
-func validatePublicationConfig(cfg IdentityConfig, operationalKeys, entityKeys KeyProvider) error {
+func validatePublicationConfig(cfg IdentityConfig, operationalKeys, entityKeys, masterKeys KeyProvider) error {
 	if entityKeys == nil {
 		return NewArgumentError("dnsid: draft 01 publishing requires an entity KeyProvider", nil)
+	}
+	if masterKeys == nil {
+		return NewArgumentError("dnsid: draft 01 publishing requires a master KeyProvider", nil)
 	}
 	if cfg.KeyURL == "" || cfg.EntityKeyURL == "" {
 		return NewArgumentError("dnsid: draft 01 publishing requires KeyURL and EntityKeyURL", nil)
@@ -932,7 +961,28 @@ func validatePublicationConfig(cfg IdentityConfig, operationalKeys, entityKeys K
 	if err := validateDraft01PublishingKey(entityKeys, "entity"); err != nil {
 		return err
 	}
-	return ensureDistinctActiveKeys(entityKeys, operationalKeys)
+	if err := validateDraft01PublishingKey(masterKeys, "master"); err != nil {
+		return err
+	}
+	if err := ensureDistinctActiveKeys(entityKeys, operationalKeys); err != nil {
+		return err
+	}
+	// Key Role Separation: the master key is pairwise distinct from the
+	// record-signing and operational keys.
+	masterThumb, err := (&JWK{key: masterKeys.JWK()}).Thumbprint()
+	if err != nil {
+		return NewArgumentError("dnsid: master key thumbprint", err)
+	}
+	for role, kp := range map[string]KeyProvider{"entity": entityKeys, "operational": operationalKeys} {
+		thumb, err := (&JWK{key: kp.JWK()}).Thumbprint()
+		if err != nil {
+			return NewArgumentError(fmt.Sprintf("dnsid: %s key thumbprint", role), err)
+		}
+		if thumb == masterThumb {
+			return NewArgumentError(fmt.Sprintf("dnsid: master key and %s key must be distinct (same thumbprint %q)", role, thumb), nil)
+		}
+	}
+	return nil
 }
 
 func validateDraft01PublishingKey(kp KeyProvider, role string) error {
@@ -1114,7 +1164,10 @@ func (m *IdentityManager) enforceCounterpartyAcceptance(vd *VerifiedDomain) erro
 			return nil
 		}
 		for _, pin := range e.EntityKeyThumbprints {
-			if pin == thumbprint && thumbprint != "" {
+			// A pin matches the record-signing key that verified sg, or the
+			// entity's master key: the master key is the stable pin across
+			// record-signing-key rotations.
+			if pin != "" && (pin == thumbprint || (vd.masterKeyThumbprint != "" && pin == vd.masterKeyThumbprint)) {
 				return nil
 			}
 		}
@@ -1179,18 +1232,19 @@ func (m *IdentityManager) verifyReusableDomain(ctx context.Context, normalized s
 	if err != nil {
 		return nil, jwksVerificationError(ctx, fmt.Sprintf("dnsid: fetching JWKS for %s", normalized), err)
 	}
-	if _, err := singleDraft01SigningKey(set); err != nil {
-		return nil, NewVerificationError(VerificationCodeRecordInvalid, false,
-			"dnsid: ek endpoint must serve exactly one current usable key", err)
-	}
-	signingKey, err := verifiedRecordSigningKey(rec, set)
+	sigResult, err := m.verifyRecordSignatureChain(ctx, rec, set, jwksCert)
 	if err != nil {
 		return nil, err
 	}
-	signingJWK := &JWK{key: signingKey}
-	signingKeyThumbprint, err := signingJWK.Thumbprint()
-	if err != nil {
-		return nil, NewVerificationError(VerificationCodeRecordInvalid, false, "dnsid: record signing key thumbprint failed", err)
+	// The signature may have verified against a cache-bypassing refetch.
+	set, jwksCert = sigResult.set, sigResult.tlsCert
+	signingJWK := &JWK{key: sigResult.signingKey}
+	signingKeyThumbprint := sigResult.signingKeyThumbprint
+	// Key Role Separation: every served ek key (master included) must be
+	// distinct from the ku operational key.
+	ekThumbprints := map[string]bool{signingKeyThumbprint: true}
+	if sigResult.served != nil {
+		ekThumbprints = sigResult.served.thumbprints()
 	}
 	type identityResult struct {
 		vd          *VerifiedDomain
@@ -1261,7 +1315,7 @@ func (m *IdentityManager) verifyReusableDomain(ctx context.Context, normalized s
 			result.err = NewVerificationError(VerificationCodeRecordInvalid, false, "dnsid: ku key thumbprint failed", err)
 			return
 		}
-		if err := rejectIfEKKUCollide(signingKeyThumbprint, operationalKeyThumbprint); err != nil {
+		if err := rejectIfEKKUCollide(ekThumbprints, operationalKeyThumbprint); err != nil {
 			result.err = err
 			return
 		}
@@ -1271,7 +1325,19 @@ func (m *IdentityManager) verifyReusableDomain(ctx context.Context, normalized s
 			result.err = readerErr
 			return
 		}
-		vd := &VerifiedDomain{domain: normalized, record: rec, keySet: NewJWKS(kuSet), recordSigningKeySet: NewJWKS(set), signingKey: signingJWK, signingKeyThumbprint: signingKeyThumbprint, dnssecState: dnssec, dnsTTL: rdatas[0].TTL, jwksTLSCertificate: runtimeCert, ekTLSCertificate: jwksCert, operationalKeyThumbprint: operationalKeyThumbprint, kuKey: kuOpKey}
+		vd := &VerifiedDomain{domain: normalized, record: rec, keySet: NewJWKS(kuSet), recordSigningKeySet: NewJWKS(set), signingKey: signingJWK, signingKeyThumbprint: signingKeyThumbprint, dnssecState: dnssec, dnsTTL: rdatas[0].TTL, jwksTLSCertificate: runtimeCert, ekTLSCertificate: jwksCert, operationalKeyThumbprint: operationalKeyThumbprint, kuKey: kuOpKey,
+			entityChainStatus:   sigResult.chainStatus,
+			chainRootThumbprint: sigResult.chainRootThumbprint,
+			entityResetReason:   sigResult.resetReason,
+			entityResetTime:     sigResult.resetTime,
+			entityKeyFromLog:    sigResult.fromLog}
+		if sigResult.served != nil {
+			vd.masterKey = sigResult.served.master.key
+			vd.masterKeyThumbprint = sigResult.served.master.thumbprint
+			if root := sigResult.served.byThumbprint[sigResult.chainRootThumbprint]; root != nil {
+				vd.chainRootKey = root.key
+			}
+		}
 		if err := m.enforceRecordPolicy(workCtx, reader, rec, normalized, signingKeyThumbprint, operationalKeyThumbprint, vd); err != nil {
 			result.err = err
 			return
@@ -1420,12 +1486,13 @@ func (m *IdentityManager) coalesceVerification(ctx context.Context, domain strin
 	}
 }
 
-// rejectIfEKKUCollide enforces the spec's Two-Key Separation rule: a verifier
-// MUST reject a record whose ek (record-signing) and ku (operational) keys share
-// the same RFC 7638 JWK Thumbprint. This holds unconditionally for every two-key
-// profile, even when the DNSid is self-accounted.
-func rejectIfEKKUCollide(ekThumbprint, kuThumbprint string) error {
-	if ekThumbprint == kuThumbprint {
+// rejectIfEKKUCollide enforces the spec's Key Role Separation rule: a verifier
+// MUST reject a record whose ku (operational) key shares an RFC 7638 JWK
+// Thumbprint with any key served at ek (the master key or any record-signing
+// key). This holds unconditionally for every two-key profile, even when the
+// DNSid is self-accounted.
+func rejectIfEKKUCollide(ekThumbprints map[string]bool, kuThumbprint string) error {
+	if ekThumbprints[kuThumbprint] {
 		return NewVerificationError(VerificationCodeRecordInvalid, false,
 			"dnsid: ek and ku keys must be distinct key material (RFC 7638 thumbprints match)", nil)
 	}
@@ -1526,6 +1593,8 @@ func (m *IdentityManager) enforceRecordPolicy(ctx context.Context, reader dnsidl
 		GovernanceID:   govID,
 		EntityKey:      vd.signingKey.key,
 		OperationalKey: vd.kuKey,
+		MasterKey:      vd.masterKey,
+		ChainRootKey:   vd.chainRootKey,
 	}
 	if verifier, ok := reader.(dnsidlog.LifecycleBindingVerifier); ok {
 		if _, err := verifier.VerifyLifecycleBinding(ctx, bindingInput, operationalKeyThumbprint); err != nil {
@@ -1538,6 +1607,17 @@ func (m *IdentityManager) enforceRecordPolicy(ctx context.Context, reader dnsidl
 		}
 		if err := reader.VerifyOperationalContinuity(ctx, domain, binding.InitialOperationalThumbprint, operationalKeyThumbprint); err != nil {
 			return logVerificationError(err)
+		}
+	}
+	// Whenever the lifecycle log is consulted and provides entity-key events,
+	// the chain-consistency and fork checks apply.
+	if provider, ok := reader.(dnsidlog.EntityKeyEventProvider); ok {
+		events, err := provider.EntityKeyEvents(ctx, govID)
+		if err != nil {
+			return logVerificationError(err)
+		}
+		if err := vd.checkServedChainConsistency(events, govID); err != nil {
+			return err
 		}
 	}
 	return nil

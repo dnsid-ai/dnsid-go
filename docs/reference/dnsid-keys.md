@@ -9,7 +9,7 @@ description: "KeyProvider implementations, key metadata, and log-event signing."
 
 Part of the root package `github.com/dnsid-ai/dnsid-go` — see [Core: IdentityManager](https://docs.dnsid.ai/reference/go/dnsid) for the package overview.
 
-## func [SignLogEventWithKey](<https://github.com/dnsid-ai/dnsid-go/blob/main/log.go#L85>)
+## func [SignLogEventWithKey](<https://github.com/dnsid-ai/dnsid-go/blob/main/log.go#L92>)
 
 ```go
 func SignLogEventWithKey(event dnsidlog.LogEvent, role LogSignerRole, kp KeyProvider, canonicalizer LogEventCanonicalizer) (dnsidlog.LogEvent, error)
@@ -18,6 +18,55 @@ func SignLogEventWithKey(event dnsidlog.LogEvent, role LogSignerRole, kp KeyProv
 SignLogEventWithKey adds one lifecycle signature using an explicitly supplied key provider and bound log canonicalizer. It is suitable for accountable entity services that do not possess the operational private key.
 
 <a name="Tags"></a>
+## type [EntityKeyReset](<https://github.com/dnsid-ai/dnsid-go/blob/main/entity_key_chain.go#L263-L280>)
+
+EntityKeyReset is a prepared signing\-key chain replacement: a pending new chain root, its master certificate, and the master\-signed ENTITY\_KEY\_RESET event. Record the event in the lifecycle log of every affected DNSid first, then commit with [IdentityManager.CommitEntityKeyReset](<https://docs.dnsid.ai/reference/go/dnsid#IdentityManager.CommitEntityKeyReset>) and republish the ek JWKS.
+
+```go
+type EntityKeyReset struct {
+    // NewKid is the pending new chain root's kid in the entity key provider.
+    NewKid string
+    // NewKey is the new chain root's public JWK.
+    NewKey jwk.Key
+    // NewThumbprint is the new chain root's RFC 7638 thumbprint.
+    NewThumbprint string
+    // MasterCertificate is the compact JWS issued by the master key over the
+    // new chain root.
+    MasterCertificate string
+    // Reason is the reset reason code: "superseded" or "keyCompromise".
+    Reason string
+    // Event is the ENTITY_KEY_RESET event, signed by the master key. Its
+    // timestamp equals the master certificate's iat.
+    Event dnsidlog.LogEvent
+    // contains filtered or unexported fields
+}
+```
+
+<a name="EntityKeyRotation"></a>
+## type [EntityKeyRotation](<https://github.com/dnsid-ai/dnsid-go/blob/main/entity_key_chain.go#L141-L157>)
+
+EntityKeyRotation is a prepared entity\-key rotation: a pending successor key, the succession certificate issued by the current key, and the signed ENTITY\_KEY\_ROTATION event. Record the event in the lifecycle log of every affected DNSid first, then commit with [IdentityManager.CommitEntityKeyRotation](<https://docs.dnsid.ai/reference/go/dnsid#IdentityManager.CommitEntityKeyRotation>) and republish the ek JWKS.
+
+```go
+type EntityKeyRotation struct {
+    // NewKid is the pending successor key's kid in the entity key provider.
+    NewKid string
+    // NewKey is the successor's public JWK.
+    NewKey jwk.Key
+    // NewThumbprint is the successor's RFC 7638 thumbprint.
+    NewThumbprint string
+    // SuccessionCertificate is the compact JWS issued by the current key over
+    // the successor.
+    SuccessionCertificate string
+    // Event is the ENTITY_KEY_ROTATION event, signed by the current
+    // (pre-rotation) record-signing key. Its timestamp equals the succession
+    // certificate's iat.
+    Event dnsidlog.LogEvent
+    // contains filtered or unexported fields
+}
+```
+
+<a name="EventListOptions"></a>
 ## type [KeyAge](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L37>)
 
 KeyAge is a DNSid key\-age policy value.
@@ -192,7 +241,7 @@ func (p *LocalKeyProvider) Supersede(kid string) error
 Supersede removes a retained key after a completed rotation. It returns an \*ArgumentError when kid does not name a retained key.
 
 <a name="LogEventCanonicalizer"></a>
-## type [LogEventCanonicalizer](<https://github.com/dnsid-ai/dnsid-go/blob/main/log.go#L41-L43>)
+## type [LogEventCanonicalizer](<https://github.com/dnsid-ai/dnsid-go/blob/main/log.go#L46-L48>)
 
 LogEventCanonicalizer produces the exact bytes covered by lifecycle\-event signatures for one bound log method and reference.
 
@@ -211,7 +260,7 @@ LogSignerRole identifies a DNSid lifecycle\-event signer. Signatures from all ro
 type LogSignerRole string
 ```
 
-<a name="LogSignerEntity"></a>The lifecycle\-event signer roles: the accountable entity signature, the operational countersignature on ISSUANCE, and the previous\- and new\-operational signatures on KEY\_ROTATION.
+<a name="LogSignerEntity"></a>The lifecycle\-event signer roles: the accountable entity signature, the operational countersignature on ISSUANCE, the previous\- and new\-operational signatures on KEY\_ROTATION, the previous record\-signing\-key signature on ENTITY\_KEY\_ROTATION, and the master\-key signature on ENTITY\_KEY\_RESET \(and, alternatively to the entity signature, on REVOCATION\).
 
 ```go
 const (
@@ -219,16 +268,18 @@ const (
     LogSignerOperationalCountersignature LogSignerRole = "operational_countersignature"
     LogSignerPreviousOperational         LogSignerRole = "previous_operational"
     LogSignerNewOperational              LogSignerRole = "new_operational"
+    LogSignerPreviousEntity              LogSignerRole = "previous_entity"
+    LogSignerMaster                      LogSignerRole = "master"
 )
 ```
 
 <a name="RequiredLogSignatures"></a>
-### func [RequiredLogSignatures](<https://github.com/dnsid-ai/dnsid-go/blob/main/log.go#L199>)
+### func [RequiredLogSignatures](<https://github.com/dnsid-ai/dnsid-go/blob/main/log.go#L231>)
 
 ```go
 func RequiredLogSignatures(event dnsidlog.LogEvent) ([]LogSignerRole, error)
 ```
 
-RequiredLogSignatures returns the base draft\-01 signer roles for event.
+RequiredLogSignatures returns the base draft\-01 signer roles for event. REVOCATION reports the entity role; a master\-key signature is accepted in its place \([IdentityManager.WriteSignedEvent](<https://docs.dnsid.ai/reference/go/dnsid#IdentityManager.WriteSignedEvent>)\).
 
 <a name="OperationsAgent"></a>

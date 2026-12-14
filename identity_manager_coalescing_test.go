@@ -176,7 +176,7 @@ func newCoalescingFixture(t *testing.T, domains []string, flags []PolicyFlag) *c
 			Domain: domain, GovernanceID: domain, LogRef: "testlog:agent",
 			StatusURL: "https://" + domain + "/status", KeyURL: "https://" + domain + "/ku.json",
 			EntityKeyURL: "https://" + domain + "/ek.json", PolicyFlags: flags,
-		}}, operational, WithEntityKeyProvider(entity))
+		}}, operational, WithEntityKeyProvider(entity), WithMasterKeyProvider(GenerateEd25519KeyProvider()))
 		if err != nil {
 			t.Fatalf("NewIdentityManager publisher: %v", err)
 		}
@@ -184,7 +184,7 @@ func newCoalescingFixture(t *testing.T, domains []string, flags []PolicyFlag) *c
 		if err != nil {
 			t.Fatalf("CreateTXTRecord: %v", err)
 		}
-		ek, err := json.Marshal(mustJWKSet(t, entity.JWK()))
+		ek, err := json.Marshal(publisher.GetEntityKeySet().Raw())
 		if err != nil {
 			t.Fatal(err)
 		}

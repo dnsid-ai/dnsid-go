@@ -129,7 +129,7 @@ func TestPublicationValidationRequiresBothRoleURLsAtBoundary(t *testing.T) {
 	manager, err := NewIdentityManager(Config{Identity: &IdentityConfig{
 		Domain: "agent.example.com", GovernanceID: "example.com", LogRef: "test:agent",
 		StatusURL: "https://agent.example.com/status.json", KeyURL: "https://agent.example.com/ku.json",
-	}}, GenerateES256KeyProvider(), WithEntityKeyProvider(GenerateES256KeyProvider()))
+	}}, GenerateES256KeyProvider(), WithEntityKeyProvider(GenerateES256KeyProvider()), WithMasterKeyProvider(GenerateEd25519KeyProvider()))
 	if err != nil {
 		t.Fatalf("NewIdentityManager: %v", err)
 	}
@@ -148,7 +148,7 @@ func TestIdentityConfigURLNamesPreserveTXTWireTags(t *testing.T) {
 		StatusURL:    "https://example.com/status.json",
 		KeyURL:       "https://example.com/ku.json",
 		EntityKeyURL: "https://example.com/ek.json",
-	}}, GenerateEd25519KeyProvider(), WithEntityKeyProvider(GenerateEd25519KeyProvider()))
+	}}, GenerateEd25519KeyProvider(), WithEntityKeyProvider(GenerateEd25519KeyProvider()), WithMasterKeyProvider(GenerateEd25519KeyProvider()))
 	if err != nil {
 		t.Fatalf("NewIdentityManager: %v", err)
 	}
@@ -189,7 +189,7 @@ func TestIdentityManager_CreateTXTRecordRejectsInvalidPublicationJWK(t *testing.
 		StatusURL:    "https://agent.example.com/status.json",
 		KeyURL:       "https://agent.example.com/ku.json",
 		EntityKeyURL: "https://example.com/ek.json",
-	}}, invalidPublicationKeyProvider{KeyProvider: base, key: badKey}, WithEntityKeyProvider(GenerateES256KeyProvider()))
+	}}, invalidPublicationKeyProvider{KeyProvider: base, key: badKey}, WithEntityKeyProvider(GenerateES256KeyProvider()), WithMasterKeyProvider(GenerateEd25519KeyProvider()))
 	if err != nil {
 		t.Fatalf("NewIdentityManager: %v", err)
 	}

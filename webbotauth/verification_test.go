@@ -86,7 +86,7 @@ func newWBAFixtureWithKey(t *testing.T, denied, mtls bool, domain string, kp dns
 	if mtls {
 		identity.PolicyFlags = []dnsid.PolicyFlag{dnsid.PolicyFlagMTLS}
 	}
-	issuer, err := dnsid.NewIdentityManager(dnsid.Config{Identity: identity}, kp, dnsid.WithEntityKeyProvider(ek))
+	issuer, err := dnsid.NewIdentityManager(dnsid.Config{Identity: identity}, kp, dnsid.WithEntityKeyProvider(ek), dnsid.WithMasterKeyProvider(dnsid.GenerateEd25519KeyProvider()))
 	if err != nil {
 		t.Fatal(err)
 	}

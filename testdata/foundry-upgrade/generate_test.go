@@ -1,4 +1,9 @@
-//go:build dnsid_foundry
+// This file only compiles inside the legacy SDK's foundry package (see the
+// comment on TestExportLegacyRegistryRecovery): it uses that package's
+// unexported test fixture, so the dnsid_legacy_export tag keeps it out of this
+// repository's builds.
+
+//go:build dnsid_foundry && dnsid_legacy_export
 
 package foundry
 
@@ -14,7 +19,7 @@ import (
 
 // Regenerates ../fixtures from the pre-registry SDK: copy this file into an
 // archive of 8e2402a as foundry/legacy_export_test.go and run
-// DNSID_LEGACY_FOUNDRY_DIR=<dir> go test -tags dnsid_foundry -run TestExportLegacyRegistryRecovery ./foundry.
+// DNSID_LEGACY_FOUNDRY_DIR=<dir> go test -tags "dnsid_foundry dnsid_legacy_export" -run TestExportLegacyRegistryRecovery ./foundry.
 func TestExportLegacyRegistryRecovery(t *testing.T) {
 	dir := os.Getenv("DNSID_LEGACY_FOUNDRY_DIR")
 	if dir == "" {

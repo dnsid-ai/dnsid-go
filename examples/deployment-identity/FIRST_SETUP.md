@@ -1,8 +1,9 @@
 # Explicit first setup (AWS and GCP)
 
 `PrepareFirstSetup` is a small injectable composition example. It takes an AWS
-client, identity configuration, and a **distinct, already available entity key
-provider**. It creates the operational key inside KMS, explicitly activates it
+client, identity configuration, a **distinct, already available entity key
+provider**, and the **distinct master key provider** that certifies the
+record-signing chain. It creates the operational key inside KMS, explicitly activates it
 locally, and supplies it to `NewIdentityManager`. It does not use a file keystore,
 provision an entity key, run automatically from `main`, or claim protocol issuance.
 Do not call it for an established identity or retry an indeterminate creation:

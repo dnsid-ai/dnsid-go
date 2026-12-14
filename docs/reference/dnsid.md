@@ -71,6 +71,57 @@ const (
 )
 ```
 
+<a name="CertificateTypeMaster"></a>The entity\-key certificate types of draft 01. Certificates are compact JWS objects served in the "dnsid\_cert" JWK member at the ek endpoint and recorded in entity\-key lifecycle events.
+
+```go
+const (
+    // CertificateTypeMaster is the "typ" of a master certificate: the
+    // accountable entity master key certifying a signing-key chain root.
+    CertificateTypeMaster = "dnsid-ek-master-cert"
+    // CertificateTypeSuccession is the "typ" of a succession certificate: a
+    // record-signing key certifying its successor.
+    CertificateTypeSuccession = "dnsid-ek-succession"
+)
+```
+
+<a name="DNSidRoleMaster"></a>DNSid JWK key roles carried in the "dnsid\_role" member of keys served at the ek endpoint.
+
+```go
+const (
+    // DNSidRoleMaster marks the accountable entity master key.
+    DNSidRoleMaster = "master"
+    // DNSidRoleCurrent marks the single current record-signing key.
+    DNSidRoleCurrent = "current"
+    // DNSidRoleSuperseded marks a superseded key of the current signing-key
+    // chain.
+    DNSidRoleSuperseded = "superseded"
+)
+```
+
+<a name="JWKParamDNSidRole"></a>DNSid JWK member names registered by draft 01.
+
+```go
+const (
+    // JWKParamDNSidRole is the JWK member carrying a served key's role.
+    JWKParamDNSidRole = "dnsid_role"
+    // JWKParamDNSidCert is the JWK member carrying a served signing key's
+    // certificate as a compact JWS: the master certificate for the chain
+    // root, the predecessor's succession certificate otherwise.
+    JWKParamDNSidCert = "dnsid_cert"
+)
+```
+
+<a name="EntityKeyStatusCurrent"></a>Typed chain\-status constants for callers that want the EntityKeyChainStatus type.
+
+```go
+const (
+    EntityKeyStatusCurrent    = dnsidlog.EntityKeyStatusCurrent
+    EntityKeyStatusSuperseded = dnsidlog.EntityKeyStatusSuperseded
+    EntityKeyStatusReplaced   = dnsidlog.EntityKeyStatusReplaced
+    EntityKeyStatusUnknown    = dnsidlog.EntityKeyStatusUnknown
+)
+```
+
 <a name="RegistryStatusReady"></a>Registry workflow statuses reported by the registry API, alongside the AgentState\* lifecycle states. READY ends a registration workflow successfully; the others are terminal failures.
 
 ```go
@@ -138,13 +189,14 @@ var (
 )
 ```
 
-<a name="ErrOwnerSignatureMalformed"></a>Sentinel causes for \_dnsid record\-signature verification failures, distinguishable with errors.Is: a malformed sg= value, an unusable entity JWKS, and a signature that no served key verifies. They intentionally share the same generic message so error text does not expose a verification oracle.
+<a name="ErrOwnerSignatureMalformed"></a>Sentinel causes for \_dnsid record\-signature verification failures, distinguishable with errors.Is: a malformed sg= value, an unusable entity JWKS, a signature that the located key does not verify, and a signing\-key chain that does not validate. They intentionally share the same generic message so error text does not expose a verification oracle.
 
 ```go
 var (
     ErrOwnerSignatureMalformed     = errors.New("dnsid: signature verification failed")
     ErrOwnerSignatureInvalidJWKS   = errors.New("dnsid: signature verification failed")
     ErrOwnerSignatureNoMatchingKey = errors.New("dnsid: signature verification failed")
+    ErrOwnerSignatureChainInvalid  = errors.New("dnsid: signature verification failed")
 )
 ```
 
@@ -373,7 +425,16 @@ const (
 )
 ```
 
-<a name="EventListOptions"></a>
+<a name="EntityKeyChainStatus"></a>
+## type [EntityKeyChainStatus](<https://github.com/dnsid-ai/dnsid-go/blob/main/entity_keys.go#L36>)
+
+EntityKeyChainStatus is the canonical signing\-key chain status, defined in the log package \(which this package imports\). Re\-exported here so callers can use dnsid.EntityKeyChainStatus without importing the log package directly.
+
+```go
+type EntityKeyChainStatus = dnsidlog.EntityKeyChainStatus
+```
+
+<a name="EntityKeyReset"></a>
 ## type [FetchOptions](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L411-L418>)
 
 FetchOptions constrains HTTPS JSON fetches.
@@ -401,7 +462,7 @@ type HTTPSFetcher interface {
 ```
 
 <a name="IdentityCache"></a>
-## type [IdentityCache](<https://github.com/dnsid-ai/dnsid-go/blob/main/cache.go#L528-L536>)
+## type [IdentityCache](<https://github.com/dnsid-ai/dnsid-go/blob/main/cache.go#L626-L634>)
 
 IdentityCache caches domains in manager\-private verification namespaces. Direct Get/Put/Evict calls use the standalone namespace; managers sharing this backend never consume each other's results. Capacity eviction is global.
 
@@ -412,7 +473,7 @@ type IdentityCache struct {
 ```
 
 <a name="NewIdentityCache"></a>
-### func [NewIdentityCache](<https://github.com/dnsid-ai/dnsid-go/blob/main/cache.go#L540>)
+### func [NewIdentityCache](<https://github.com/dnsid-ai/dnsid-go/blob/main/cache.go#L638>)
 
 ```go
 func NewIdentityCache(_ time.Duration) *IdentityCache
@@ -421,7 +482,7 @@ func NewIdentityCache(_ time.Duration) *IdentityCache
 NewIdentityCache constructs a bounded, empty cache. The legacy defaultTTL parameter is ignored: only the original absolute evidence expiry is used.
 
 <a name="IdentityCache.Evict"></a>
-### func \(\*IdentityCache\) [Evict](<https://github.com/dnsid-ai/dnsid-go/blob/main/cache.go#L644>)
+### func \(\*IdentityCache\) [Evict](<https://github.com/dnsid-ai/dnsid-go/blob/main/cache.go#L742>)
 
 ```go
 func (c *IdentityCache) Evict(domain string)
@@ -430,7 +491,7 @@ func (c *IdentityCache) Evict(domain string)
 Evict removes the entry for domain, if present. The domain must already be in normalized form \(see NormalizeFQDN\); IdentityManager.EvictDomain normalizes for you. Evict is safe for concurrent use and is a no\-op on a nil receiver.
 
 <a name="IdentityCache.Get"></a>
-### func \(\*IdentityCache\) [Get](<https://github.com/dnsid-ai/dnsid-go/blob/main/cache.go#L548>)
+### func \(\*IdentityCache\) [Get](<https://github.com/dnsid-ai/dnsid-go/blob/main/cache.go#L646>)
 
 ```go
 func (c *IdentityCache) Get(domain string) *VerifiedDomain
@@ -439,7 +500,7 @@ func (c *IdentityCache) Get(domain string) *VerifiedDomain
 Get returns a shallow snapshot of the cached entry for domain with CachedState "cached", or nil when the domain is absent or the entry has expired. Expired entries are evicted on access. Get is safe for concurrent use and returns nil on a nil receiver.
 
 <a name="IdentityCache.Put"></a>
-### func \(\*IdentityCache\) [Put](<https://github.com/dnsid-ai/dnsid-go/blob/main/cache.go#L595>)
+### func \(\*IdentityCache\) [Put](<https://github.com/dnsid-ai/dnsid-go/blob/main/cache.go#L693>)
 
 ```go
 func (c *IdentityCache) Put(vd *VerifiedDomain)
@@ -477,7 +538,7 @@ func (c IdentityConfig) Validate() error
 Validate checks required identity configuration.
 
 <a name="IdentityManager"></a>
-## type [IdentityManager](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L570-L591>)
+## type [IdentityManager](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L570-L596>)
 
 IdentityManager is the primary DNSid SDK facade.
 
@@ -488,7 +549,7 @@ type IdentityManager struct {
 ```
 
 <a name="NewIdentityManager"></a>
-### func [NewIdentityManager](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L743>)
+### func [NewIdentityManager](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L757>)
 
 ```go
 func NewIdentityManager(cfg Config, kp KeyProvider, opts ...IdentityManagerOption) (*IdentityManager, error)
@@ -497,7 +558,7 @@ func NewIdentityManager(cfg Config, kp KeyProvider, opts ...IdentityManagerOptio
 NewIdentityManager constructs the DNSid SDK facade. A nil cfg.Identity with a nil KeyProvider yields a verification\-only manager. A non\-nil cfg.Identity requires a KeyProvider and enables acting as the configured local identity \(record creation, JWKS publication, lifecycle events\). Configuration is validated and snapshotted before any network work; it returns an \*ArgumentError for invalid configuration, a KeyProvider or entity KeyProvider without identity, identity without a KeyProvider, or Config.Transport settings whose only SDK\-managed consumers were all injected.
 
 <a name="NewVerifier"></a>
-### func [NewVerifier](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L812>)
+### func [NewVerifier](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L829>)
 
 ```go
 func NewVerifier(opts ...IdentityManagerOption) (*IdentityManager, error)
@@ -506,7 +567,7 @@ func NewVerifier(opts ...IdentityManagerOption) (*IdentityManager, error)
 NewVerifier constructs an IdentityManager for verification without local identity configuration or key material. It is shorthand for NewIdentityManager with a zero Config and nil KeyProvider; pass a Config with nil Identity to NewIdentityManager to set verification or transport settings.
 
 <a name="IdentityManager.AwaitRegistryManagedPublication"></a>
-### func \(\*IdentityManager\) [AwaitRegistryManagedPublication](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L1775>)
+### func \(\*IdentityManager\) [AwaitRegistryManagedPublication](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L1791>)
 
 ```go
 func (m *IdentityManager) AwaitRegistryManagedPublication(ctx context.Context, client RegistryRegistrationReader, opts *WaitForStatusOptions) (*PublishedRecord, error)
@@ -515,7 +576,7 @@ func (m *IdentityManager) AwaitRegistryManagedPublication(ctx context.Context, c
 AwaitRegistryManagedPublication waits for registry\-managed DNS publication, then verifies the record observed through DNS. Required log authorization, such as C2SP ISSUANCE consent, must be completed before or concurrently with this wait through the bound log package.
 
 <a name="IdentityManager.BuildUnsignedTXTRecord"></a>
-### func \(\*IdentityManager\) [BuildUnsignedTXTRecord](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L861>)
+### func \(\*IdentityManager\) [BuildUnsignedTXTRecord](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L882>)
 
 ```go
 func (m *IdentityManager) BuildUnsignedTXTRecord() (*TXTRecord, error)
@@ -524,7 +585,7 @@ func (m *IdentityManager) BuildUnsignedTXTRecord() (*TXTRecord, error)
 BuildUnsignedTXTRecord builds and validates this identity's unsigned \_dnsid TXT record. The returned record is ready for its entity\-key signature.
 
 <a name="IdentityManager.CanonicalizeLogEvent"></a>
-### func \(\*IdentityManager\) [CanonicalizeLogEvent](<https://github.com/dnsid-ai/dnsid-go/blob/main/log.go#L48>)
+### func \(\*IdentityManager\) [CanonicalizeLogEvent](<https://github.com/dnsid-ai/dnsid-go/blob/main/log.go#L53>)
 
 ```go
 func (m *IdentityManager) CanonicalizeLogEvent(event dnsidlog.LogEvent) ([]byte, error)
@@ -532,17 +593,35 @@ func (m *IdentityManager) CanonicalizeLogEvent(event dnsidlog.LogEvent) ([]byte,
 
 CanonicalizeLogEvent returns the log\-method\-specific bytes covered by every lifecycle\-event signature. It requires a bound log reader, but not a write\-capable log or access to any private key.
 
+<a name="IdentityManager.CommitEntityKeyReset"></a>
+### func \(\*IdentityManager\) [CommitEntityKeyReset](<https://github.com/dnsid-ai/dnsid-go/blob/main/entity_key_chain.go#L364>)
+
+```go
+func (m *IdentityManager) CommitEntityKeyReset(reset *EntityKeyReset) error
+```
+
+CommitEntityKeyReset activates a prepared reset's new chain root and replaces the signing\-key chain. Call it only after the reset's ENTITY\_KEY\_RESET event is recorded in the lifecycle log of every affected DNSid; then republish the ek JWKS, which serves only the master key and the new chain root. Replaced keys are released from the provider.
+
+<a name="IdentityManager.CommitEntityKeyRotation"></a>
+### func \(\*IdentityManager\) [CommitEntityKeyRotation](<https://github.com/dnsid-ai/dnsid-go/blob/main/entity_key_chain.go#L225>)
+
+```go
+func (m *IdentityManager) CommitEntityKeyRotation(rotation *EntityKeyRotation) error
+```
+
+CommitEntityKeyRotation activates a prepared rotation's successor key and appends it to the signing\-key chain. Call it only after the rotation's ENTITY\_KEY\_ROTATION event is recorded in the lifecycle log of every affected DNSid; then republish the ek JWKS, which now serves the previous key as superseded. The superseded key's private material is released from the provider \(the spec recommends destroying it\).
+
 <a name="IdentityManager.CreateTXTRecord"></a>
-### func \(\*IdentityManager\) [CreateTXTRecord](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L891>)
+### func \(\*IdentityManager\) [CreateTXTRecord](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L913>)
 
 ```go
 func (m *IdentityManager) CreateTXTRecord() (*TXTRecord, error)
 ```
 
-CreateTXTRecord builds and signs this identity's \_dnsid TXT record with the entity key.
+CreateTXTRecord builds and signs this identity's \_dnsid TXT record with the current record\-signing key of the entity's signing\-key chain, establishing the chain on first use.
 
 <a name="IdentityManager.Domain"></a>
-### func \(\*IdentityManager\) [Domain](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L699>)
+### func \(\*IdentityManager\) [Domain](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L713>)
 
 ```go
 func (m *IdentityManager) Domain() string
@@ -551,7 +630,7 @@ func (m *IdentityManager) Domain() string
 Domain returns this manager's local DNSid identity domain, or an empty string when the manager was constructed for verify\-only use.
 
 <a name="IdentityManager.EntityKeyURL"></a>
-### func \(\*IdentityManager\) [EntityKeyURL](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L728>)
+### func \(\*IdentityManager\) [EntityKeyURL](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L742>)
 
 ```go
 func (m *IdentityManager) EntityKeyURL() string
@@ -559,8 +638,17 @@ func (m *IdentityManager) EntityKeyURL() string
 
 EntityKeyURL returns the HTTPS URL where the draft 01 entity \(ek\) JWKS should be served. It returns an empty string when no entity KeyProvider is configured. Draft 01 defines no default path, so an unset EntityKeyURL returns an empty string.
 
+<a name="IdentityManager.EstablishEntityKeyChain"></a>
+### func \(\*IdentityManager\) [EstablishEntityKeyChain](<https://github.com/dnsid-ai/dnsid-go/blob/main/entity_key_chain.go#L53>)
+
+```go
+func (m *IdentityManager) EstablishEntityKeyChain() error
+```
+
+EstablishEntityKeyChain establishes the signing\-key chain for this identity's entity key provider: the master key certifies the current active entity key as the chain root. It fails if a chain is already established. The chain root's master certificate is recorded by the ISSUANCE event \(whose timestamp equals the certificate's iat\), so establish the chain before generating ISSUANCE.
+
 <a name="IdentityManager.EvictDomain"></a>
-### func \(\*IdentityManager\) [EvictDomain](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L1750>)
+### func \(\*IdentityManager\) [EvictDomain](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L1830>)
 
 ```go
 func (m *IdentityManager) EvictDomain(domain string)
@@ -569,7 +657,7 @@ func (m *IdentityManager) EvictDomain(domain string)
 EvictDomain removes a domain's entry from the verified\-domain cache so the next VerifyDomain call performs a full re\-verification. Domains that fail normalization are ignored.
 
 <a name="IdentityManager.GenerateIssuanceEvent"></a>
-### func \(\*IdentityManager\) [GenerateIssuanceEvent](<https://github.com/dnsid-ai/dnsid-go/blob/main/log.go#L265>)
+### func \(\*IdentityManager\) [GenerateIssuanceEvent](<https://github.com/dnsid-ai/dnsid-go/blob/main/log.go#L325>)
 
 ```go
 func (m *IdentityManager) GenerateIssuanceEvent(ctx context.Context) (dnsidlog.LogRef, error)
@@ -578,16 +666,16 @@ func (m *IdentityManager) GenerateIssuanceEvent(ctx context.Context) (dnsidlog.L
 GenerateIssuanceEvent builds a draft 01 ISSUANCE event, signs it with the entity key, countersigns it with the operational key, and writes it locally.
 
 <a name="IdentityManager.GetEntityKeySet"></a>
-### func \(\*IdentityManager\) [GetEntityKeySet](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L832>)
+### func \(\*IdentityManager\) [GetEntityKeySet](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L853>)
 
 ```go
 func (m *IdentityManager) GetEntityKeySet() *JWKS
 ```
 
-GetEntityKeySet returns the current active entity \(ek\) public signing key for publication. Draft 01 live endpoints expose exactly one current key. It returns nil when no entity KeyProvider is configured.
+GetEntityKeySet returns the entity \(ek\) JWK set for publication: the master key, exactly one current record\-signing key, and every superseded key of the current signing\-key chain, each marked with its dnsid\_role and each signing key carrying its certificate in dnsid\_cert. It establishes the signing\-key chain on first use \(the master key certifies the current active entity key as the chain root\) and returns nil when no entity or master KeyProvider is configured or the chain cannot be established.
 
 <a name="IdentityManager.GetKeySet"></a>
-### func \(\*IdentityManager\) [GetKeySet](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L818>)
+### func \(\*IdentityManager\) [GetKeySet](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L835>)
 
 ```go
 func (m *IdentityManager) GetKeySet() *JWKS
@@ -596,7 +684,7 @@ func (m *IdentityManager) GetKeySet() *JWKS
 GetKeySet returns the current active operational \(ku\) public signing key for publication. Draft 01 live endpoints expose exactly one current key.
 
 <a name="IdentityManager.KeyProvider"></a>
-### func \(\*IdentityManager\) [KeyProvider](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L707>)
+### func \(\*IdentityManager\) [KeyProvider](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L721>)
 
 ```go
 func (m *IdentityManager) KeyProvider() KeyProvider
@@ -605,7 +693,7 @@ func (m *IdentityManager) KeyProvider() KeyProvider
 KeyProvider returns this manager's local signing key provider, or nil for verify\-only managers.
 
 <a name="IdentityManager.LoadDomainLog"></a>
-### func \(\*IdentityManager\) [LoadDomainLog](<https://github.com/dnsid-ai/dnsid-go/blob/main/log.go#L477>)
+### func \(\*IdentityManager\) [LoadDomainLog](<https://github.com/dnsid-ai/dnsid-go/blob/main/log.go#L556>)
 
 ```go
 func (m *IdentityManager) LoadDomainLog(ctx context.Context, vd *VerifiedDomain) (*dnsidlog.DomainLog, error)
@@ -614,7 +702,7 @@ func (m *IdentityManager) LoadDomainLog(ctx context.Context, vd *VerifiedDomain)
 LoadDomainLog rebuilds the verified lifecycle event history for a verified domain through the log reader bound during verification. It returns a \*VerificationError with VerificationCodeLogError when vd carries no log reader or history reconstruction fails.
 
 <a name="IdentityManager.OperationalKeyURL"></a>
-### func \(\*IdentityManager\) [OperationalKeyURL](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L717>)
+### func \(\*IdentityManager\) [OperationalKeyURL](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L731>)
 
 ```go
 func (m *IdentityManager) OperationalKeyURL() string
@@ -632,7 +720,7 @@ func (m *IdentityManager) PublishClientControlledRecord(ctx context.Context, cli
 PublishClientControlledRecord signs registry\-prepared canonical TXT content when the client controls the accountable\-entity key.
 
 <a name="IdentityManager.RefreshDomain"></a>
-### func \(\*IdentityManager\) [RefreshDomain](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L1015>)
+### func \(\*IdentityManager\) [RefreshDomain](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L1065>)
 
 ```go
 func (m *IdentityManager) RefreshDomain(ctx context.Context, domain string, opts VerifyDomainOpts) (*VerifiedDomain, error)
@@ -640,8 +728,17 @@ func (m *IdentityManager) RefreshDomain(ctx context.Context, domain string, opts
 
 RefreshDomain performs complete verification with new identity evidence, bypassing the identity cache and revalidating HTTP resources. Concurrent refreshes share acquisition, but not per\-caller peer or acceptance checks. Failure never returns cached evidence. Observed non\-ACTIVE status invalidates cached and in\-flight evidence. DNS propagation can still delay rotation.
 
+<a name="IdentityManager.ResetEntityKeyChain"></a>
+### func \(\*IdentityManager\) [ResetEntityKeyChain](<https://github.com/dnsid-ai/dnsid-go/blob/main/entity_key_chain.go#L291>)
+
+```go
+func (m *IdentityManager) ResetEntityKeyChain(reason string) (*EntityKeyReset, error)
+```
+
+ResetEntityKeyChain prepares a master\-authorized replacement of the entire signing\-key chain: it generates a pending new chain root in the entity key provider, issues its master certificate, and builds and signs the ENTITY\_KEY\_RESET event. reason must be one of \[dnsidlog.EntityKeyResetReasonSuperseded\] or \[dnsidlog.EntityKeyResetReasonKeyCompromise\]. Nothing is activated and no endpoint content changes; the caller records the event \(it must appear in the lifecycle log before the ek JWKS changes\) and then calls [IdentityManager.CommitEntityKeyReset](<#IdentityManager.CommitEntityKeyReset>).
+
 <a name="IdentityManager.RevokeViaRegistry"></a>
-### func \(\*IdentityManager\) [RevokeViaRegistry](<https://github.com/dnsid-ai/dnsid-go/blob/main/log.go#L419>)
+### func \(\*IdentityManager\) [RevokeViaRegistry](<https://github.com/dnsid-ai/dnsid-go/blob/main/log.go#L498>)
 
 ```go
 func (m *IdentityManager) RevokeViaRegistry(ctx context.Context, client RegistryRevoker, agentID string, reason RegistryRevocationReason) (*LifecycleResponse, error)
@@ -649,8 +746,17 @@ func (m *IdentityManager) RevokeViaRegistry(ctx context.Context, client Registry
 
 RevokeViaRegistry asks the registry to revoke the immutable managed identity at the local domain and evicts the local verified\-domain cache. The registry owns lifecycle persistence and the transparency\-log append; this method never appends a second local event.
 
+<a name="IdentityManager.RotateEntityKey"></a>
+### func \(\*IdentityManager\) [RotateEntityKey](<https://github.com/dnsid-ai/dnsid-go/blob/main/entity_key_chain.go#L166>)
+
+```go
+func (m *IdentityManager) RotateEntityKey() (*EntityKeyRotation, error)
+```
+
+RotateEntityKey prepares a record\-signing key rotation: it generates a pending successor key in the entity key provider, issues the succession certificate under the current key, and builds and signs the ENTITY\_KEY\_ROTATION event. Nothing is activated and no endpoint content changes; the caller records the event \(it must appear in the lifecycle log before the ek JWKS changes\) and then calls [IdentityManager.CommitEntityKeyRotation](<#IdentityManager.CommitEntityKeyRotation>).
+
 <a name="IdentityManager.SignAndWriteEvent"></a>
-### func \(\*IdentityManager\) [SignAndWriteEvent](<https://github.com/dnsid-ai/dnsid-go/blob/main/log.go#L374>)
+### func \(\*IdentityManager\) [SignAndWriteEvent](<https://github.com/dnsid-ai/dnsid-go/blob/main/log.go#L453>)
 
 ```go
 func (m *IdentityManager) SignAndWriteEvent(ctx context.Context, event dnsidlog.LogEvent) (dnsidlog.LogRef, error)
@@ -659,7 +765,7 @@ func (m *IdentityManager) SignAndWriteEvent(ctx context.Context, event dnsidlog.
 SignAndWriteEvent adds every signature the event's type requires that is not already present — using the entity key for entity signatures and the operational key otherwise — and writes the event to the local log. Roles whose key provider is not configured are skipped, in which case WriteSignedEvent rejects the still\-unsigned event. A zero Timestamp is set to the current time truncated to seconds.
 
 <a name="IdentityManager.SignLogEvent"></a>
-### func \(\*IdentityManager\) [SignLogEvent](<https://github.com/dnsid-ai/dnsid-go/blob/main/log.go#L62>)
+### func \(\*IdentityManager\) [SignLogEvent](<https://github.com/dnsid-ai/dnsid-go/blob/main/log.go#L67>)
 
 ```go
 func (m *IdentityManager) SignLogEvent(event dnsidlog.LogEvent, role LogSignerRole) (dnsidlog.LogEvent, error)
@@ -668,7 +774,7 @@ func (m *IdentityManager) SignLogEvent(event dnsidlog.LogEvent, role LogSignerRo
 SignLogEvent adds one lifecycle signature without writing the event. This supports split signing where the accountable entity and operational key are held by different SDK instances or machines.
 
 <a name="IdentityManager.VerifyDomain"></a>
-### func \(\*IdentityManager\) [VerifyDomain](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L1004>)
+### func \(\*IdentityManager\) [VerifyDomain](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L1054>)
 
 ```go
 func (m *IdentityManager) VerifyDomain(ctx context.Context, domain string) (*VerifiedDomain, error)
@@ -737,9 +843,11 @@ func (exampleLogReader) VerifyOperationalContinuity(context.Context, string, str
 // infrastructure only the fakes change — construct the manager with a
 // DNSSEC-aware resolver and omit WithHTTPSFetcher.
 func main() {
-	// The agent being verified. Its entity key signs the _dnsid record; its
+	// The agent being verified. Its entity key signs the _dnsid record as the
+	// current key of a signing-key chain certified by the master key; its
 	// operational key is the runtime key the agent signs with.
 	entityKey := dnsid.GenerateES256KeyProvider()
+	masterKey := dnsid.GenerateEd25519KeyProvider()
 	operationalKey := dnsid.GenerateEd25519KeyProvider()
 	publisher, err := dnsid.NewIdentityManager(dnsid.Config{Identity: &dnsid.IdentityConfig{
 		Domain:       "agent.example",
@@ -748,7 +856,7 @@ func main() {
 		StatusURL:    "https://agent.example/dnsid-status.json",
 		KeyURL:       "https://agent.example/jwks.json",
 		EntityKeyURL: "https://agent.example/entity-jwks.json",
-	}}, operationalKey, dnsid.WithEntityKeyProvider(entityKey))
+	}}, operationalKey, dnsid.WithEntityKeyProvider(entityKey), dnsid.WithMasterKeyProvider(masterKey))
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -806,7 +914,7 @@ status: ACTIVE
 </details>
 
 <a name="IdentityManager.VerifyDomainWithOptions"></a>
-### func \(\*IdentityManager\) [VerifyDomainWithOptions](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L1036>)
+### func \(\*IdentityManager\) [VerifyDomainWithOptions](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L1086>)
 
 ```go
 func (m *IdentityManager) VerifyDomainWithOptions(ctx context.Context, domain string, opts VerifyDomainOpts) (*VerifiedDomain, error)
@@ -815,7 +923,7 @@ func (m *IdentityManager) VerifyDomainWithOptions(ctx context.Context, domain st
 VerifyDomainWithOptions performs core DNSid trust establishment with optional peer inputs, then enforces any configured VerificationConfig.TrustedEntities acceptance policy. Acceptance runs on every successful path, including cache hits; verified protocol evidence is cached before acceptance, and denials are never cached. A denial is reported as a permanent VerificationCodeCounterpartyNotAccepted error.
 
 <a name="IdentityManager.VerifyLocalPublication"></a>
-### func \(\*IdentityManager\) [VerifyLocalPublication](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L1023>)
+### func \(\*IdentityManager\) [VerifyLocalPublication](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L1073>)
 
 ```go
 func (m *IdentityManager) VerifyLocalPublication(ctx context.Context) (*VerifiedDomain, error)
@@ -824,7 +932,7 @@ func (m *IdentityManager) VerifyLocalPublication(ctx context.Context) (*Verified
 VerifyLocalPublication fully verifies new evidence for this manager's own identity, as RefreshDomain does, without application\-peer or counterparty acceptance checks. Use it to confirm the manager's own publication, for example before activating a rotated operational key.
 
 <a name="IdentityManager.VerifyLogEvidence"></a>
-### func \(\*IdentityManager\) [VerifyLogEvidence](<https://github.com/dnsid-ai/dnsid-go/blob/main/log.go#L469>)
+### func \(\*IdentityManager\) [VerifyLogEvidence](<https://github.com/dnsid-ai/dnsid-go/blob/main/log.go#L548>)
 
 ```go
 func (m *IdentityManager) VerifyLogEvidence(ctx context.Context, vd *VerifiedDomain, at time.Time) (dnsidlog.LoggedStateEvidence, error)
@@ -833,7 +941,7 @@ func (m *IdentityManager) VerifyLogEvidence(ctx context.Context, vd *VerifiedDom
 VerifyLogEvidence performs an operation\-time complete\-history and non\-revocation check for vd. A zero at value uses the current time.
 
 <a name="IdentityManager.WriteSignedEvent"></a>
-### func \(\*IdentityManager\) [WriteSignedEvent](<https://github.com/dnsid-ai/dnsid-go/blob/main/log.go#L230>)
+### func \(\*IdentityManager\) [WriteSignedEvent](<https://github.com/dnsid-ai/dnsid-go/blob/main/log.go#L270>)
 
 ```go
 func (m *IdentityManager) WriteSignedEvent(ctx context.Context, event dnsidlog.LogEvent) (dnsidlog.LogRef, error)
@@ -842,7 +950,7 @@ func (m *IdentityManager) WriteSignedEvent(ctx context.Context, event dnsidlog.L
 WriteSignedEvent writes an event without adding or replacing signatures. It rejects events missing signatures required by the shared lifecycle role model. Log bindings perform method\-specific cryptographic validation.
 
 <a name="IdentityManagerOption"></a>
-## type [IdentityManagerOption](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L619>)
+## type [IdentityManagerOption](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L624>)
 
 IdentityManagerOption configures IdentityManager.
 
@@ -851,7 +959,7 @@ type IdentityManagerOption func(*IdentityManager)
 ```
 
 <a name="WithDNSResolver"></a>
-### func [WithDNSResolver](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L631>)
+### func [WithDNSResolver](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L645>)
 
 ```go
 func WithDNSResolver(r DNSResolver) IdentityManagerOption
@@ -860,16 +968,16 @@ func WithDNSResolver(r DNSResolver) IdentityManagerOption
 WithDNSResolver overrides the built\-in resolver. Resolvers used with DNSSECModeValidated or DNSSECModeRequired must report definitive DNSSEC states rather than DNSSECStateUnknown.
 
 <a name="WithEntityKeyProvider"></a>
-### func [WithEntityKeyProvider](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L624>)
+### func [WithEntityKeyProvider](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L629>)
 
 ```go
 func WithEntityKeyProvider(kp KeyProvider) IdentityManagerOption
 ```
 
-WithEntityKeyProvider configures the accountable\-entity key used to sign identity records and lifecycle events. Verification\-only managers do not need an entity key provider.
+WithEntityKeyProvider configures the accountable\-entity record\-signing key chain used to sign identity records and lifecycle events. Verification\-only managers do not need an entity key provider.
 
 <a name="WithHTTPClient"></a>
-### func [WithHTTPClient](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L683>)
+### func [WithHTTPClient](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L697>)
 
 ```go
 func WithHTTPClient(client *http.Client) IdentityManagerOption
@@ -878,7 +986,7 @@ func WithHTTPClient(client *http.Client) IdentityManagerOption
 WithHTTPClient bases SDK\-managed HTTPS fetches on client, preserving its TLS and timeout configuration while wrapping its transport with the SDK's SSRF\-safe, DNS\-rebinding\-resistant dialer. The client is caller\-owned transport: Config.Transport does not apply to it.
 
 <a name="WithHTTPSFetcher"></a>
-### func [WithHTTPSFetcher](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L647>)
+### func [WithHTTPSFetcher](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L661>)
 
 ```go
 func WithHTTPSFetcher(f HTTPSFetcher) IdentityManagerOption
@@ -887,7 +995,7 @@ func WithHTTPSFetcher(f HTTPSFetcher) IdentityManagerOption
 WithHTTPSFetcher replaces the SDK\-managed HTTPS JSON fetcher. The supplied fetcher becomes responsible for the transport\-level protections the default provides \(HTTPS\-only URLs, host allow\-listing, SSRF\-safe dialing, and response size limits\) and must be safe for concurrent use. Config.Transport does not apply to an injected fetcher.
 
 <a name="WithIdentityCache"></a>
-### func [WithIdentityCache](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L661>)
+### func [WithIdentityCache](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L675>)
 
 ```go
 func WithIdentityCache(cache *IdentityCache) IdentityManagerOption
@@ -896,13 +1004,22 @@ func WithIdentityCache(cache *IdentityCache) IdentityManagerOption
 WithIdentityCache shares a bounded storage backend, not verification results. Each manager uses a private namespace even when the backend is injected. The supplied cache is retained by the manager and must not be nil.
 
 <a name="WithLogRegistry"></a>
-### func [WithLogRegistry](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L675>)
+### func [WithLogRegistry](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L689>)
 
 ```go
 func WithLogRegistry(r *dnsidlog.LogRegistry) IdentityManagerOption
 ```
 
 WithLogRegistry supplies the registry that maps lifecycle\-log methods \(the scheme of a record's lr= reference\) to LogReader implementations. Without a registry, or for unregistered methods, lifecycle evidence checks fail with VerificationCodeLogError.
+
+<a name="WithMasterKeyProvider"></a>
+### func [WithMasterKeyProvider](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L638>)
+
+```go
+func WithMasterKeyProvider(kp KeyProvider) IdentityManagerOption
+```
+
+WithMasterKeyProvider configures the accountable\-entity master key: the offline key that certifies signing\-key chain roots, signs ENTITY\_KEY\_RESET events, and may sign REVOCATION events. Draft 01 publishing requires it, together with the entity key provider. Verification\-only managers do not need a master key provider.
 
 <a name="IdentityRecordRequest"></a>
 ## type [IdentityResolver](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L285-L287>)
@@ -1045,7 +1162,7 @@ type VerificationConfig struct {
 ```
 
 <a name="VerificationError"></a>
-## type [VerifiedDomain](<https://github.com/dnsid-ai/dnsid-go/blob/main/cache.go#L81-L113>)
+## type [VerifiedDomain](<https://github.com/dnsid-ai/dnsid-go/blob/main/cache.go#L81-L134>)
 
 VerifiedDomain is the result of successful DNSid domain verification.
 
@@ -1065,13 +1182,22 @@ func VerifyIdentity(ctx context.Context, resolver IdentityResolver, domain strin
 VerifyIdentity resolves an application signer with trusted current\-peer evidence. Resolvers without the options API cannot authenticate an mtls identity.
 
 <a name="VerifiedDomain.CachedState"></a>
-### func \(\*VerifiedDomain\) [CachedState](<https://github.com/dnsid-ai/dnsid-go/blob/main/cache.go#L282>)
+### func \(\*VerifiedDomain\) [CachedState](<https://github.com/dnsid-ai/dnsid-go/blob/main/cache.go#L372>)
 
 ```go
 func (v *VerifiedDomain) CachedState() string
 ```
 
 CachedState reports how this result was produced: "fresh" for a full verification, "cached" for a cache hit, and "refreshed" for a cache hit whose status was re\-fetched. It returns an empty string on a nil receiver.
+
+<a name="VerifiedDomain.ChainRootThumbprint"></a>
+### func \(\*VerifiedDomain\) [ChainRootThumbprint](<https://github.com/dnsid-ai/dnsid-go/blob/main/cache.go#L290>)
+
+```go
+func (v *VerifiedDomain) ChainRootThumbprint() string
+```
+
+ChainRootThumbprint returns the RFC 7638 thumbprint of the validated signing\-key chain root the record signature is bound to, or an empty string on a nil receiver.
 
 <a name="VerifiedDomain.CheckFreshness"></a>
 ### func \(\*VerifiedDomain\) [CheckFreshness](<https://github.com/dnsid-ai/dnsid-go/blob/main/verification_context.go#L58>)
@@ -1083,7 +1209,7 @@ func (v *VerifiedDomain) CheckFreshness(acquiredAfter time.Time) error
 CheckFreshness checks DNS, key\-age, and identity TLS evidence at the current time. acquiredAfter is the start of this invocation's identity resolution: zero\-TTL evidence is usable only if freshly verified within that invocation. It does not repeat acceptance, current\-peer, or operational\-key checks.
 
 <a name="VerifiedDomain.DNSSECState"></a>
-### func \(\*VerifiedDomain\) [DNSSECState](<https://github.com/dnsid-ai/dnsid-go/blob/main/cache.go#L172>)
+### func \(\*VerifiedDomain\) [DNSSECState](<https://github.com/dnsid-ai/dnsid-go/blob/main/cache.go#L193>)
 
 ```go
 func (v *VerifiedDomain) DNSSECState() DNSSECState
@@ -1092,7 +1218,7 @@ func (v *VerifiedDomain) DNSSECState() DNSSECState
 DNSSECState returns the resolver's DNSSEC validation result for the \_dnsid lookup. It returns DNSSECStateUnknown on a nil receiver.
 
 <a name="VerifiedDomain.DNSTTL"></a>
-### func \(\*VerifiedDomain\) [DNSTTL](<https://github.com/dnsid-ai/dnsid-go/blob/main/cache.go#L200>)
+### func \(\*VerifiedDomain\) [DNSTTL](<https://github.com/dnsid-ai/dnsid-go/blob/main/cache.go#L221>)
 
 ```go
 func (v *VerifiedDomain) DNSTTL() time.Duration
@@ -1101,7 +1227,7 @@ func (v *VerifiedDomain) DNSTTL() time.Duration
 DNSTTL returns the TTL of the \_dnsid TXT record as reported by the resolver, or 0 on a nil receiver.
 
 <a name="VerifiedDomain.Domain"></a>
-### func \(\*VerifiedDomain\) [Domain](<https://github.com/dnsid-ai/dnsid-go/blob/main/cache.go#L117>)
+### func \(\*VerifiedDomain\) [Domain](<https://github.com/dnsid-ai/dnsid-go/blob/main/cache.go#L138>)
 
 ```go
 func (v *VerifiedDomain) Domain() string
@@ -1109,8 +1235,44 @@ func (v *VerifiedDomain) Domain() string
 
 Domain returns the verified identity domain in normalized FQDN form. It returns an empty string on a nil receiver.
 
+<a name="VerifiedDomain.EntityKeyChainStatus"></a>
+### func \(\*VerifiedDomain\) [EntityKeyChainStatus](<https://github.com/dnsid-ai/dnsid-go/blob/main/cache.go#L280>)
+
+```go
+func (v *VerifiedDomain) EntityKeyChainStatus() EntityKeyChainStatus
+```
+
+EntityKeyChainStatus classifies the record's sg signing key within the accountable entity's signing\-key chain: EntityKeyStatusCurrent for the current key, EntityKeyStatusSuperseded for a verified\-stale record signed by a key the entity has rotated away from, and EntityKeyStatusReplaced for a record signed under a chain replaced by an ENTITY\_KEY\_RESET \(see EntityKeyResetReason\). It returns EntityKeyStatusUnknown on a nil receiver.
+
+<a name="VerifiedDomain.EntityKeyResetReason"></a>
+### func \(\*VerifiedDomain\) [EntityKeyResetReason](<https://github.com/dnsid-ai/dnsid-go/blob/main/cache.go#L319>)
+
+```go
+func (v *VerifiedDomain) EntityKeyResetReason() string
+```
+
+EntityKeyResetReason returns the reason code of the ENTITY\_KEY\_RESET that replaced the signing key's chain, for records whose EntityKeyChainStatus is EntityKeyStatusReplaced; otherwise, and on a nil receiver, an empty string.
+
+<a name="VerifiedDomain.EntityKeyResetTime"></a>
+### func \(\*VerifiedDomain\) [EntityKeyResetTime](<https://github.com/dnsid-ai/dnsid-go/blob/main/cache.go#L329>)
+
+```go
+func (v *VerifiedDomain) EntityKeyResetTime() time.Time
+```
+
+EntityKeyResetTime returns the timestamp of the ENTITY\_KEY\_RESET that replaced the signing key's chain, for records whose EntityKeyChainStatus is EntityKeyStatusReplaced; otherwise, and on a nil receiver, the zero time.
+
+<a name="VerifiedDomain.EntityKeyResolvedFromLog"></a>
+### func \(\*VerifiedDomain\) [EntityKeyResolvedFromLog](<https://github.com/dnsid-ai/dnsid-go/blob/main/cache.go#L339>)
+
+```go
+func (v *VerifiedDomain) EntityKeyResolvedFromLog() bool
+```
+
+EntityKeyResolvedFromLog reports whether the record's signing key was resolved from the lifecycle log \(historical verification\) rather than the live ek endpoint.
+
 <a name="VerifiedDomain.Expiry"></a>
-### func \(\*VerifiedDomain\) [Expiry](<https://github.com/dnsid-ai/dnsid-go/blob/main/cache.go#L272>)
+### func \(\*VerifiedDomain\) [Expiry](<https://github.com/dnsid-ai/dnsid-go/blob/main/cache.go#L362>)
 
 ```go
 func (v *VerifiedDomain) Expiry() time.Time
@@ -1119,7 +1281,7 @@ func (v *VerifiedDomain) Expiry() time.Time
 Expiry returns the cache\-reuse deadline: the minimum of the DNS TTL, the ka= key\-age deadline, and identity TLS certificate expiries. Fresh zero\-TTL evidence may still be used by its acquiring operation; use CheckFreshness to check operation validity. The zero time means no bound or a nil receiver.
 
 <a name="VerifiedDomain.JWKSCertificate"></a>
-### func \(\*VerifiedDomain\) [JWKSCertificate](<https://github.com/dnsid-ai/dnsid-go/blob/main/cache.go#L209>)
+### func \(\*VerifiedDomain\) [JWKSCertificate](<https://github.com/dnsid-ai/dnsid-go/blob/main/cache.go#L230>)
 
 ```go
 func (v *VerifiedDomain) JWKSCertificate() *tls.Certificate
@@ -1128,7 +1290,7 @@ func (v *VerifiedDomain) JWKSCertificate() *tls.Certificate
 JWKSCertificate returns a copy of the TLS certificate presented by the runtime \(ku\) JWKS endpoint, or nil when unavailable.
 
 <a name="VerifiedDomain.JWKSLeafCertificate"></a>
-### func \(\*VerifiedDomain\) [JWKSLeafCertificate](<https://github.com/dnsid-ai/dnsid-go/blob/main/cache.go#L218>)
+### func \(\*VerifiedDomain\) [JWKSLeafCertificate](<https://github.com/dnsid-ai/dnsid-go/blob/main/cache.go#L239>)
 
 ```go
 func (v *VerifiedDomain) JWKSLeafCertificate() *x509.Certificate
@@ -1137,7 +1299,7 @@ func (v *VerifiedDomain) JWKSLeafCertificate() *x509.Certificate
 JWKSLeafCertificate returns a copy of the leaf certificate presented by the runtime \(ku\) JWKS endpoint, or nil when unavailable.
 
 <a name="VerifiedDomain.KeyBoundAt"></a>
-### func \(\*VerifiedDomain\) [KeyBoundAt](<https://github.com/dnsid-ai/dnsid-go/blob/main/cache.go#L246>)
+### func \(\*VerifiedDomain\) [KeyBoundAt](<https://github.com/dnsid-ai/dnsid-go/blob/main/cache.go#L267>)
 
 ```go
 func (v *VerifiedDomain) KeyBoundAt() time.Time
@@ -1146,7 +1308,7 @@ func (v *VerifiedDomain) KeyBoundAt() time.Time
 KeyBoundAt returns when the operational key was introduced according to the lifecycle log. It is set only when the record carries a ka= key\-age policy; otherwise, and on a nil receiver, it returns the zero time.
 
 <a name="VerifiedDomain.KeySet"></a>
-### func \(\*VerifiedDomain\) [KeySet](<https://github.com/dnsid-ai/dnsid-go/blob/main/cache.go#L135>)
+### func \(\*VerifiedDomain\) [KeySet](<https://github.com/dnsid-ai/dnsid-go/blob/main/cache.go#L156>)
 
 ```go
 func (v *VerifiedDomain) KeySet() *JWKS
@@ -1155,7 +1317,7 @@ func (v *VerifiedDomain) KeySet() *JWKS
 KeySet returns a deep copy of the agent runtime \(ku\) JWKS — the key set the agent signs with at runtime — or nil on a nil receiver.
 
 <a name="VerifiedDomain.LastStatusCheckAt"></a>
-### func \(\*VerifiedDomain\) [LastStatusCheckAt](<https://github.com/dnsid-ai/dnsid-go/blob/main/cache.go#L191>)
+### func \(\*VerifiedDomain\) [LastStatusCheckAt](<https://github.com/dnsid-ai/dnsid-go/blob/main/cache.go#L212>)
 
 ```go
 func (v *VerifiedDomain) LastStatusCheckAt() time.Time
@@ -1164,7 +1326,7 @@ func (v *VerifiedDomain) LastStatusCheckAt() time.Time
 LastStatusCheckAt returns when the agent status was last fetched, which may be later than VerifiedAt for entries refreshed from the cache. It returns the zero time on a nil receiver.
 
 <a name="VerifiedDomain.LogReader"></a>
-### func \(\*VerifiedDomain\) [LogReader](<https://github.com/dnsid-ai/dnsid-go/blob/main/cache.go#L261>)
+### func \(\*VerifiedDomain\) [LogReader](<https://github.com/dnsid-ai/dnsid-go/blob/main/cache.go#L351>)
 
 ```go
 func (v *VerifiedDomain) LogReader() dnsidlog.LogReader
@@ -1172,8 +1334,26 @@ func (v *VerifiedDomain) LogReader() dnsidlog.LogReader
 
 LogReader returns the lifecycle log reader bound to the record's lr= reference during verification, or nil on a nil receiver.
 
+<a name="VerifiedDomain.MasterKey"></a>
+### func \(\*VerifiedDomain\) [MasterKey](<https://github.com/dnsid-ai/dnsid-go/blob/main/cache.go#L300>)
+
+```go
+func (v *VerifiedDomain) MasterKey() *JWK
+```
+
+MasterKey returns a deep copy of the accountable\-entity master key served at the ek endpoint, or nil when the signing key was resolved from the lifecycle log or on a nil receiver.
+
+<a name="VerifiedDomain.MasterKeyThumbprint"></a>
+### func \(\*VerifiedDomain\) [MasterKeyThumbprint](<https://github.com/dnsid-ai/dnsid-go/blob/main/cache.go#L309>)
+
+```go
+func (v *VerifiedDomain) MasterKeyThumbprint() string
+```
+
+MasterKeyThumbprint returns the RFC 7638 thumbprint of the served master key, or an empty string when unavailable or on a nil receiver.
+
 <a name="VerifiedDomain.Record"></a>
-### func \(\*VerifiedDomain\) [Record](<https://github.com/dnsid-ai/dnsid-go/blob/main/cache.go#L126>)
+### func \(\*VerifiedDomain\) [Record](<https://github.com/dnsid-ai/dnsid-go/blob/main/cache.go#L147>)
 
 ```go
 func (v *VerifiedDomain) Record() *TXTRecord
@@ -1182,7 +1362,7 @@ func (v *VerifiedDomain) Record() *TXTRecord
 Record returns a deep copy of the verified \_dnsid TXT record, or nil on a nil receiver. Mutating the returned record does not affect the cached entry.
 
 <a name="VerifiedDomain.RecordSigningKeySet"></a>
-### func \(\*VerifiedDomain\) [RecordSigningKeySet](<https://github.com/dnsid-ai/dnsid-go/blob/main/cache.go#L144>)
+### func \(\*VerifiedDomain\) [RecordSigningKeySet](<https://github.com/dnsid-ai/dnsid-go/blob/main/cache.go#L165>)
 
 ```go
 func (v *VerifiedDomain) RecordSigningKeySet() *JWKS
@@ -1191,7 +1371,7 @@ func (v *VerifiedDomain) RecordSigningKeySet() *JWKS
 RecordSigningKeySet returns a deep copy of the accountable\-entity \(ek\) JWKS that verified the record signature, or nil on a nil receiver.
 
 <a name="VerifiedDomain.RequiresLogCheck"></a>
-### func \(\*VerifiedDomain\) [RequiresLogCheck](<https://github.com/dnsid-ai/dnsid-go/blob/main/cache.go#L255>)
+### func \(\*VerifiedDomain\) [RequiresLogCheck](<https://github.com/dnsid-ai/dnsid-go/blob/main/cache.go#L345>)
 
 ```go
 func (v *VerifiedDomain) RequiresLogCheck() bool
@@ -1200,7 +1380,7 @@ func (v *VerifiedDomain) RequiresLogCheck() bool
 RequiresLogCheck reports whether the verified record carries the logchk policy signal. Applications decide which operations require fresh evidence.
 
 <a name="VerifiedDomain.SigningKey"></a>
-### func \(\*VerifiedDomain\) [SigningKey](<https://github.com/dnsid-ai/dnsid-go/blob/main/cache.go#L153>)
+### func \(\*VerifiedDomain\) [SigningKey](<https://github.com/dnsid-ai/dnsid-go/blob/main/cache.go#L174>)
 
 ```go
 func (v *VerifiedDomain) SigningKey() *JWK
@@ -1209,7 +1389,7 @@ func (v *VerifiedDomain) SigningKey() *JWK
 SigningKey returns a deep copy of the entity key that produced the record's sg= signature, or nil on a nil receiver.
 
 <a name="VerifiedDomain.Status"></a>
-### func \(\*VerifiedDomain\) [Status](<https://github.com/dnsid-ai/dnsid-go/blob/main/cache.go#L163>)
+### func \(\*VerifiedDomain\) [Status](<https://github.com/dnsid-ai/dnsid-go/blob/main/cache.go#L184>)
 
 ```go
 func (v *VerifiedDomain) Status() *AgentStatus
@@ -1218,7 +1398,7 @@ func (v *VerifiedDomain) Status() *AgentStatus
 Status returns a copy of the agent status document fetched from the su= endpoint, or nil on a nil receiver. Verification only succeeds for ACTIVE agents, so the returned status always reports State "ACTIVE".
 
 <a name="VerifiedDomain.StatusCertificate"></a>
-### func \(\*VerifiedDomain\) [StatusCertificate](<https://github.com/dnsid-ai/dnsid-go/blob/main/cache.go#L227>)
+### func \(\*VerifiedDomain\) [StatusCertificate](<https://github.com/dnsid-ai/dnsid-go/blob/main/cache.go#L248>)
 
 ```go
 func (v *VerifiedDomain) StatusCertificate() *tls.Certificate
@@ -1227,7 +1407,7 @@ func (v *VerifiedDomain) StatusCertificate() *tls.Certificate
 StatusCertificate returns a copy of the TLS certificate presented by the status \(su\) endpoint, or nil when unavailable.
 
 <a name="VerifiedDomain.StatusLeafCertificate"></a>
-### func \(\*VerifiedDomain\) [StatusLeafCertificate](<https://github.com/dnsid-ai/dnsid-go/blob/main/cache.go#L236>)
+### func \(\*VerifiedDomain\) [StatusLeafCertificate](<https://github.com/dnsid-ai/dnsid-go/blob/main/cache.go#L257>)
 
 ```go
 func (v *VerifiedDomain) StatusLeafCertificate() *x509.Certificate
@@ -1236,7 +1416,7 @@ func (v *VerifiedDomain) StatusLeafCertificate() *x509.Certificate
 StatusLeafCertificate returns a copy of the leaf certificate presented by the status \(su\) endpoint, or nil when unavailable.
 
 <a name="VerifiedDomain.VerifiedAt"></a>
-### func \(\*VerifiedDomain\) [VerifiedAt](<https://github.com/dnsid-ai/dnsid-go/blob/main/cache.go#L181>)
+### func \(\*VerifiedDomain\) [VerifiedAt](<https://github.com/dnsid-ai/dnsid-go/blob/main/cache.go#L202>)
 
 ```go
 func (v *VerifiedDomain) VerifiedAt() time.Time
@@ -1245,7 +1425,7 @@ func (v *VerifiedDomain) VerifiedAt() time.Time
 VerifiedAt returns when full verification completed. It returns the zero time on a nil receiver.
 
 <a name="VerifiedDomain.VerifyLogEvidence"></a>
-### func \(\*VerifiedDomain\) [VerifyLogEvidence](<https://github.com/dnsid-ai/dnsid-go/blob/main/log.go#L443>)
+### func \(\*VerifiedDomain\) [VerifyLogEvidence](<https://github.com/dnsid-ai/dnsid-go/blob/main/log.go#L522>)
 
 ```go
 func (v *VerifiedDomain) VerifyLogEvidence(ctx context.Context, at time.Time) (evidence dnsidlog.LoggedStateEvidence, err error)

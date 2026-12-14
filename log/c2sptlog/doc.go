@@ -4,6 +4,18 @@
 // tlog-witness, and tlog-policy specifications (see PinnedSpecificationVersions
 // for the exact pinned versions).
 //
+// Status: this method implements the core event set of the previous base
+// DNSid revision and does not yet conform to the current base revision: it
+// does not carry the entity-key events (ENTITY_KEY_ROTATION,
+// ENTITY_KEY_RESET), the master-signed REVOCATION path, or the extended
+// ISSUANCE fields (the accountable entity master public key material and the
+// chain-root master certificate). Its event envelope is frozen; writing an
+// entity-key event is rejected, extended ISSUANCE fields are not serialized,
+// and sg verification under record-signing keys absent from the live ek
+// endpoint fails closed because chain status cannot be established through
+// this method. A revision of this method covering them is planned (see
+// SDKConformance KnownDeviations).
+//
 // The log method is "c2sp-tlog". An identity record references a stream with
 // an lr value of the form c2sp-tlog:<scope>:<log-prefix>#<stream-id>
 // (Reference); individual entries are addressed by appending @<index>. Client

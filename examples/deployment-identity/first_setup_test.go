@@ -235,16 +235,63 @@ func setupSet(t *testing.T, set *dnsid.JWKS, pub ed25519.PublicKey) {
 	}
 }
 
+// setupEntitySet asserts the published ek JWKS is the draft 01 chained set: a
+// master-role key and a current-role key whose material is the caller-supplied
+// entity public key, with no private members.
+func setupEntitySet(t *testing.T, set *dnsid.JWKS, entityPub ed25519.PublicKey) {
+	t.Helper()
+	if set == nil {
+		t.Fatal("missing entity JWKS")
+	}
+	raw, err := json.Marshal(set.Raw())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var parsed struct {
+		Keys []map[string]any `json:"keys"`
+	}
+	if err = json.Unmarshal(raw, &parsed); err != nil {
+		t.Fatal(err)
+	}
+	if len(parsed.Keys) != 2 {
+		t.Fatalf("chained ek JWKS must expose master and current keys: %s", raw)
+	}
+	roles := map[string]map[string]any{}
+	for _, k := range parsed.Keys {
+		if _, ok := k["d"]; ok {
+			t.Fatal("manager exposed private key")
+		}
+		role, _ := k["dnsid_role"].(string)
+		roles[role] = k
+	}
+	if _, ok := roles["master"]; !ok {
+		t.Fatalf("ek JWKS is missing the master-role key: %s", raw)
+	}
+	current, ok := roles["current"]
+	if !ok {
+		t.Fatalf("ek JWKS is missing the current-role key: %s", raw)
+	}
+	if current["x"] != base64.RawURLEncoding.EncodeToString(entityPub) || current["kty"] != "OKP" || current["crv"] != "Ed25519" {
+		t.Fatalf("current record-signing key is not the caller-supplied entity key: %s", raw)
+	}
+	if cert, _ := current["dnsid_cert"].(string); cert == "" {
+		t.Fatalf("current record-signing key is missing its master certificate: %s", raw)
+	}
+}
+
 // Mode: real-capable (native KMS fake); random/files/call counts fake-only.
-// Given caller-owned distinct entity custody, When first setup invokes the actual
-// helper, Then manager JWKS is the remotely created operational key, entity JWKS
-// remains caller supplied, and saved immutable state reopens without recreation.
+// Given caller-owned distinct entity and master custody, When first setup
+// invokes the actual helper, Then manager JWKS is the remotely created
+// operational key, the ek JWKS is the chained master+current set rooted at the
+// caller-supplied entity key, and saved immutable state reopens without
+// recreation.
 func TestPrepareFirstSetup_ConsumerSuccess(t *testing.T) {
 	entity := newSetupEntity(t, false)
+	master := dnsid.GenerateEd25519KeyProvider()
 	f := newFirstService(t)
 	_, pub := firstFixture(t)
 	setupGuard(t)
-	manager, state, err := PrepareFirstSetup(context.Background(), f, setupConfig(), entity)
+	manager, state, err := PrepareFirstSetup(context.Background(), f, setupConfig(), entity, master)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -252,7 +299,7 @@ func TestPrepareFirstSetup_ConsumerSuccess(t *testing.T) {
 		t.Fatalf("not explicitly activated immutable state: %+v", state)
 	}
 	setupSet(t, manager.GetKeySet(), pub)
-	setupSet(t, manager.GetEntityKeySet(), entity.private.Public().(ed25519.PublicKey))
+	setupEntitySet(t, manager.GetEntityKeySet(), entity.private.Public().(ed25519.PublicKey))
 	cfg := firstConfig()
 	cfg.State = state
 	reopened, err := awskms.Load(context.Background(), f, cfg)
@@ -277,16 +324,19 @@ func TestPrepareFirstSetup_ConsumerSuccess(t *testing.T) {
 // When actual helper fails, Then no fallback manager, duplicate create, deletion,
 // setup files, entity mutation, or fabricated issuance is produced.
 func TestPrepareFirstSetup_ConsumerFailures(t *testing.T) {
-	for _, name := range []string{"missing-entity", "create-denied", "public-denied", "invalid-config-after-create", "same-custody-after-create"} {
+	for _, name := range []string{"missing-entity", "missing-master", "create-denied", "public-denied", "invalid-config-after-create", "same-custody-after-create"} {
 		t.Run(name, func(t *testing.T) {
 			entity := newSetupEntity(t, name == "same-custody-after-create")
 			f := newFirstService(t)
 			cfg := setupConfig()
 			var custody dnsid.KeyProvider = entity
+			var master dnsid.KeyProvider = dnsid.GenerateEd25519KeyProvider()
 			denied := errors.New("native denied")
 			switch name {
 			case "missing-entity":
 				custody = nil
+			case "missing-master":
+				master = nil
 			case "create-denied":
 				f.createErr = denied
 			case "public-denied":
@@ -295,7 +345,7 @@ func TestPrepareFirstSetup_ConsumerFailures(t *testing.T) {
 				cfg.Identity.Domain = ""
 			}
 			setupGuard(t)
-			manager, state, err := PrepareFirstSetup(context.Background(), f, cfg, custody)
+			manager, state, err := PrepareFirstSetup(context.Background(), f, cfg, custody, master)
 			if err == nil {
 				t.Fatal("invalid setup accepted")
 			}
@@ -303,7 +353,7 @@ func TestPrepareFirstSetup_ConsumerFailures(t *testing.T) {
 				t.Fatal("failed setup returned usable fallback manager")
 			}
 			wantCreates := 1
-			if name == "missing-entity" {
+			if name == "missing-entity" || name == "missing-master" {
 				wantCreates = 0
 			}
 			if f.creates != wantCreates || f.deletes != 0 || f.signs != 0 || entity.signs != 0 {

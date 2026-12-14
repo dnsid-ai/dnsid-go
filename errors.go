@@ -1,6 +1,9 @@
 package dnsid
 
-import "github.com/dnsid-ai/dnsid-go/internal/sdkerrors"
+import (
+	"github.com/dnsid-ai/dnsid-go/internal/sdkerrors"
+	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
+)
 
 // VerificationCode is a machine-readable classifier for *VerificationError.
 // Codes group failures by cause so callers can branch on type without
@@ -45,6 +48,13 @@ const (
 	VerificationCodeLogFork           VerificationCode = "LOG_FORK"
 	VerificationCodeLogInconsistent   VerificationCode = "LOG_INCONSISTENT"
 	VerificationCodeCheckpointStore   VerificationCode = "CHECKPOINT_STORE_ERROR"
+	// VerificationCodeEntityKeyFork reports two recorded entity-key events
+	// extending the same predecessor record-signing key.
+	VerificationCodeEntityKeyFork VerificationCode = dnsidlog.VerificationCodeEntityKeyFork
+	// VerificationCodeEntityKeyInconsistent reports recorded entity-key events
+	// that do not replay to a single linear signing-key chain, or an ek
+	// endpoint inconsistent with the recorded events.
+	VerificationCodeEntityKeyInconsistent VerificationCode = dnsidlog.VerificationCodeEntityKeyInconsistent
 )
 
 // Application-profile codes retained for JOSE, HTTP-signature, and OIDC

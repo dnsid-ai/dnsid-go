@@ -29,11 +29,25 @@ func dnsid1Publisher(t *testing.T, alg JoseAlg, domain string) (*IdentityManager
 		StatusURL:    "https://" + domain + "/status",
 		KeyURL:       "https://" + domain + "/ku.json",
 		EntityKeyURL: "https://keys.example.com/ek.json",
-	}}, operational, WithEntityKeyProvider(entity))
+	}}, operational, WithEntityKeyProvider(entity), WithMasterKeyProvider(GenerateEd25519KeyProvider()))
 	if err != nil {
 		t.Fatalf("NewIdentityManager: %v", err)
 	}
 	return m, entity, operational
+}
+
+// publishedEntityKeySet marshals the publisher's served ek JWK set.
+func publishedEntityKeySet(t *testing.T, publisher *IdentityManager) json.RawMessage {
+	t.Helper()
+	set := publisher.GetEntityKeySet()
+	if set == nil {
+		t.Fatal("GetEntityKeySet returned nil")
+	}
+	data, err := json.Marshal(set.Raw())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
 }
 
 func TestDraft01CreateTXTRecord(t *testing.T) {
@@ -54,8 +68,15 @@ func TestDraft01CreateTXTRecord(t *testing.T) {
 			if record.Version != DefaultPublishProfile {
 				t.Fatalf("Version = %q, want %q", record.Version, DefaultPublishProfile)
 			}
-			if strings.ContainsAny(record.Signature, ":=") {
-				t.Fatalf("draft 01 signature is not bare unpadded base64url: %q", record.Signature)
+			entityThumb, err := (&JWK{key: entity.JWK()}).Thumbprint()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.HasSuffix(record.Signature, ":"+entityThumb) {
+				t.Fatalf("draft 01 sg %q does not end with the signing-key thumbprint", record.Signature)
+			}
+			if strings.Contains(record.Signature, "=") {
+				t.Fatalf("draft 01 sg %q is not unpadded base64url", record.Signature)
 			}
 			if !strings.HasSuffix(record.Canonical(), ";v="+DefaultPublishProfile) {
 				t.Fatalf("Canonical() = %q, want exact v sorted last", record.Canonical())
@@ -63,10 +84,7 @@ func TestDraft01CreateTXTRecord(t *testing.T) {
 			if !strings.HasPrefix(record.Serialize(), "v="+DefaultPublishProfile+";") {
 				t.Fatalf("Serialize() = %q, want exact v first", record.Serialize())
 			}
-			set := jwk.NewSet()
-			if err := set.AddKey(entity.JWK()); err != nil {
-				t.Fatal(err)
-			}
+			set := publisher.GetEntityKeySet().Raw()
 			if err := verifyRecordSignatureWithJWKS(record, set); err != nil {
 				t.Fatalf("verifyRecordSignatureWithJWKS: %v", err)
 			}
@@ -74,6 +92,18 @@ func TestDraft01CreateTXTRecord(t *testing.T) {
 			prefixed.Signature = alg.String() + ":" + record.Signature
 			if err := verifyRecordSignatureWithJWKS(&prefixed, set); err == nil {
 				t.Fatal("algorithm-prefixed DNSid1 signature was accepted")
+			}
+			// A missing thumbprint component is rejected.
+			single := *record
+			single.Signature = strings.SplitN(record.Signature, ":", 2)[0]
+			if err := verifyRecordSignatureWithJWKS(&single, set); err == nil {
+				t.Fatal("single-component sg value was accepted")
+			}
+			// Unrecognized trailing components are ignored.
+			trailing := *record
+			trailing.Signature = record.Signature + ":future-extension"
+			if err := verifyRecordSignatureWithJWKS(&trailing, set); err != nil {
+				t.Fatalf("sg value with trailing component was rejected: %v", err)
 			}
 
 			keyJSON, err := json.Marshal(entity.JWK())
@@ -204,16 +234,13 @@ func TestDNSid1AllowsEntityKeyHostBelowGovernanceID(t *testing.T) {
 }
 
 func TestDNSid1VerifyDomainExposesOperationLogCheck(t *testing.T) {
-	publisher, entity, operational := dnsid1Publisher(t, JoseAlgES256, "agent.example.com")
+	publisher, _, operational := dnsid1Publisher(t, JoseAlgES256, "agent.example.com")
 	publisher.identity.PolicyFlags = []PolicyFlag{PolicyFlagLogCheck}
 	record, err := publisher.CreateTXTRecord()
 	if err != nil {
 		t.Fatalf("CreateTXTRecord: %v", err)
 	}
-	ekJSON, err := json.Marshal(NewJWKS(mustJWKSet(t, entity.JWK())).Raw())
-	if err != nil {
-		t.Fatal(err)
-	}
+	ekJSON := publishedEntityKeySet(t, publisher)
 	kuJSON, err := json.Marshal(NewJWKS(mustJWKSet(t, operational.JWK())).Raw())
 	if err != nil {
 		t.Fatal(err)
@@ -260,10 +287,7 @@ func TestDNSid1VerifyDomain2LD(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateTXTRecord: %v", err)
 	}
-	ekJSON, err := json.Marshal(NewJWKS(mustJWKSet(t, entity.JWK())).Raw())
-	if err != nil {
-		t.Fatal(err)
-	}
+	ekJSON := publishedEntityKeySet(t, publisher)
 	kuJSON, err := json.Marshal(NewJWKS(mustJWKSet(t, operational.JWK())).Raw())
 	if err != nil {
 		t.Fatal(err)
@@ -322,14 +346,25 @@ func TestDNSid1VerifyDomain2LD(t *testing.T) {
 	if got != want {
 		t.Fatalf("runtime key thumbprint = %q, want ku %q", got, want)
 	}
+	// The served ek set holds the master key and the current record-signing
+	// key; the record's signature verified under the current key.
 	recordSigningKeys := verified.RecordSigningKeySet().SigningKeys()
-	if len(recordSigningKeys) != 1 {
-		t.Fatalf("record-signing key count = %d, want 1", len(recordSigningKeys))
+	if len(recordSigningKeys) != 2 {
+		t.Fatalf("served ek key count = %d, want master + current", len(recordSigningKeys))
 	}
 	want, _ = (&JWK{key: entity.JWK()}).Thumbprint()
-	got, _ = recordSigningKeys[0].Thumbprint()
+	got, _ = verified.SigningKey().Thumbprint()
 	if got != want {
 		t.Fatalf("record-signing key thumbprint = %q, want ek %q", got, want)
+	}
+	if verified.EntityKeyChainStatus() != EntityKeyStatusCurrent {
+		t.Fatalf("EntityKeyChainStatus = %q, want current", verified.EntityKeyChainStatus())
+	}
+	if verified.ChainRootThumbprint() != want {
+		t.Fatalf("ChainRootThumbprint = %q, want chain root %q", verified.ChainRootThumbprint(), want)
+	}
+	if verified.MasterKeyThumbprint() == "" || verified.MasterKey() == nil {
+		t.Fatal("verified domain is missing the served master key")
 	}
 }
 

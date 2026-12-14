@@ -2,7 +2,9 @@ package dnsid
 
 import (
 	"crypto/ed25519"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"strings"
@@ -12,21 +14,113 @@ import (
 
 // Sentinel causes for _dnsid record-signature verification failures,
 // distinguishable with errors.Is: a malformed sg= value, an unusable entity
-// JWKS, and a signature that no served key verifies. They intentionally share
-// the same generic message so error text does not expose a verification
-// oracle.
+// JWKS, a signature that the located key does not verify, and a signing-key
+// chain that does not validate. They intentionally share the same generic
+// message so error text does not expose a verification oracle.
 var (
 	ErrOwnerSignatureMalformed     = errors.New("dnsid: signature verification failed")
 	ErrOwnerSignatureInvalidJWKS   = errors.New("dnsid: signature verification failed")
 	ErrOwnerSignatureNoMatchingKey = errors.New("dnsid: signature verification failed")
+	ErrOwnerSignatureChainInvalid  = errors.New("dnsid: signature verification failed")
 )
 
+// errSigningKeyNotServed reports that the sg signing-key thumbprint matched
+// no served record-signing key. It is internal orchestration state: the
+// verifier reacts by refetching the JWKS bypassing caches and then by
+// resolving the key from the lifecycle log, and only the exhausted fallback
+// surfaces a (generic) verification error.
+var errSigningKeyNotServed = errors.New("dnsid: record-signing key not served")
+
+// recordSignatureSuffix is the fixed part of the signed-record-input context
+// label: the label is the record's v tag value, ":", then this suffix.
+const recordSignatureSuffix = "record-sig"
+
 type parsedRecordSignature struct {
-	alg       JoseAlg
-	signature []byte
+	signature  []byte
+	thumbprint string
 }
 
-func encodeRecordSignatureForProfile(version string, alg JoseAlg, sig []byte) (string, error) {
+// parseRecordSignatureValue splits an sg= value into its two required
+// colon-separated components: the base64url (unpadded) record signature and
+// the signing-key thumbprint. Unrecognized components after the first two
+// are ignored for forward compatibility.
+func parseRecordSignatureValue(value string) (*parsedRecordSignature, error) {
+	if value == "" {
+		return nil, fmt.Errorf("dnsid: empty sg value")
+	}
+	components := strings.Split(value, ":")
+	if len(components) < 2 {
+		return nil, fmt.Errorf("dnsid: sg value must carry a signature and a signing-key thumbprint")
+	}
+	sigComponent, thumbprint := components[0], components[1]
+	if sigComponent == "" || thumbprint == "" {
+		return nil, fmt.Errorf("dnsid: sg value has an empty component")
+	}
+	if strings.ContainsAny(sigComponent, "=+/") {
+		return nil, fmt.Errorf("dnsid: sg signature is not unpadded base64url")
+	}
+	sig, err := base64.RawURLEncoding.Strict().DecodeString(sigComponent)
+	if err != nil {
+		return nil, fmt.Errorf("dnsid: sg signature: %w", err)
+	}
+	if err := validateThumbprintSyntax(thumbprint); err != nil {
+		return nil, err
+	}
+	return &parsedRecordSignature{signature: sig, thumbprint: thumbprint}, nil
+}
+
+// validateThumbprintSyntax checks that a value is a base64url-encoded SHA-256
+// JWK thumbprint (RFC 7638): the unpadded encoding of 32 octets.
+func validateThumbprintSyntax(thumbprint string) error {
+	if strings.ContainsAny(thumbprint, "=+/") {
+		return fmt.Errorf("dnsid: thumbprint is not unpadded base64url")
+	}
+	decoded, err := base64.RawURLEncoding.Strict().DecodeString(thumbprint)
+	if err != nil {
+		return fmt.Errorf("dnsid: thumbprint: %w", err)
+	}
+	if len(decoded) != sha256.Size {
+		return fmt.Errorf("dnsid: thumbprint is not a SHA-256 JWK thumbprint")
+	}
+	return nil
+}
+
+// recordSignatureContextLabel returns the signed-record-input context label
+// for a record version: the v tag value, ":", then "record-sig". The label is
+// bound to the record version and changes exactly when the v value changes.
+func recordSignatureContextLabel(version string) string {
+	return version + ":" + recordSignatureSuffix
+}
+
+// signedRecordInput builds the draft 01 signed record input: the context
+// label, the canonical record string, and the chain-root thumbprint, each
+// preceded by its length in octets as a 16-bit unsigned integer in network
+// byte order.
+func signedRecordInput(version string, canonical []byte, chainRootThumbprint string) ([]byte, error) {
+	if chainRootThumbprint == "" {
+		return nil, fmt.Errorf("dnsid: missing chain-root thumbprint")
+	}
+	label := recordSignatureContextLabel(version)
+	components := [][]byte{[]byte(label), canonical, []byte(chainRootThumbprint)}
+	size := 0
+	for _, component := range components {
+		if len(component) > 0xFFFF {
+			return nil, fmt.Errorf("dnsid: signed record input component exceeds 65535 octets")
+		}
+		size += 2 + len(component)
+	}
+	input := make([]byte, 0, size)
+	for _, component := range components {
+		input = binary.BigEndian.AppendUint16(input, uint16(len(component)))
+		input = append(input, component...)
+	}
+	return input, nil
+}
+
+// encodeRecordSignatureForProfile encodes an sg= value for the record's wire
+// profile: the base64url (unpadded) signature, ":", then the signing key's
+// RFC 7638 thumbprint.
+func encodeRecordSignatureForProfile(version string, alg JoseAlg, sig []byte, signingKeyThumbprint string) (string, error) {
 	profile, ok := profileForVersion(version)
 	if !ok {
 		return "", fmt.Errorf("dnsid: unsupported signature profile %q", version)
@@ -36,66 +130,106 @@ func encodeRecordSignatureForProfile(version string, alg JoseAlg, sig []byte) (s
 		if !alg.Valid() {
 			return "", fmt.Errorf("dnsid: unsupported JOSE alg %q", alg)
 		}
-		return base64.RawURLEncoding.EncodeToString(sig), nil
+		if err := validateThumbprintSyntax(signingKeyThumbprint); err != nil {
+			return "", err
+		}
+		return base64.RawURLEncoding.EncodeToString(sig) + ":" + signingKeyThumbprint, nil
 	default:
 		return "", fmt.Errorf("dnsid: unsupported signature format for profile %q", version)
 	}
 }
 
+// verifyRecordSignatureWithJWKS verifies a record's sg value against a served
+// entity key set with no lifecycle-log fallback: the signing key and every
+// certificate of its chain must be served in the set.
 func verifyRecordSignatureWithJWKS(r *TXTRecord, set jwk.Set) error {
-	_, err := verifiedRecordSigningKey(r, set)
+	_, _, err := verifiedRecordSigningKey(r, set, nil)
 	return err
 }
 
-func verifiedRecordSigningKey(r *TXTRecord, set jwk.Set) (jwk.Key, error) {
+// verifiedRecordSigningKey runs the served-key part of draft 01 sg
+// verification: it parses the sg value, locates the signing key by thumbprint
+// in the served entity key set, validates the key's certificate chain to the
+// served master key, and verifies the signature over the signed record input
+// bound to the validated chain root. It returns the signing key and the
+// validated chain root.
+//
+// A located-key miss is reported as [errSigningKeyNotServed] (wrapped in the
+// generic verification error) so the caller can refetch the JWKS bypassing
+// caches and then fall back to the lifecycle log.
+func verifiedRecordSigningKey(r *TXTRecord, set jwk.Set, resolve entityKeyCertResolver) (*servedEntityKey, *servedEntityKey, error) {
 	if r == nil || r.Signature == "" {
-		return nil, ownerSignatureError(ErrOwnerSignatureMalformed)
+		return nil, nil, ownerSignatureError(ErrOwnerSignatureMalformed)
 	}
 	if err := validateJWKSet(set); err != nil {
-		return nil, ownerSignatureError(ErrOwnerSignatureInvalidJWKS)
+		return nil, nil, ownerSignatureError(ErrOwnerSignatureInvalidJWKS)
 	}
 	profile, ok := profileForVersion(r.Version)
-	if !ok {
-		return nil, ownerSignatureError(ErrOwnerSignatureMalformed)
+	if !ok || profile.signatureFormat != signatureFormatDraft01 {
+		return nil, nil, ownerSignatureError(ErrOwnerSignatureMalformed)
 	}
-	switch profile.signatureFormat {
-	case signatureFormatDraft01:
-		return verifiedDraft01RecordSigningKey(r, set)
-	default:
-		return nil, ownerSignatureError(ErrOwnerSignatureMalformed)
+	served, err := parseServedEntityKeys(set)
+	if err != nil {
+		return nil, nil, ownerSignatureError(ErrOwnerSignatureInvalidJWKS)
 	}
+	parsed, err := parseRecordSignatureValue(r.Signature)
+	if err != nil {
+		return nil, nil, ownerSignatureError(ErrOwnerSignatureMalformed)
+	}
+	located := served.locate(parsed.thumbprint)
+	if located == nil {
+		return nil, nil, ownerSignatureError(errSigningKeyNotServed)
+	}
+	root, err := served.validateChainPath(located, r.GovernanceID, resolve)
+	if err != nil {
+		return nil, nil, ownerSignatureError(ErrOwnerSignatureChainInvalid)
+	}
+	if err := verifyParsedRecordSignature(r, parsed, located.key, root.thumbprint); err != nil {
+		return nil, nil, err
+	}
+	return located, root, nil
 }
 
-func verifiedDraft01RecordSigningKey(r *TXTRecord, set jwk.Set) (jwk.Key, error) {
-	key, err := singleDraft01SigningKey(set)
-	if err != nil {
-		return nil, ownerSignatureError(ErrOwnerSignatureInvalidJWKS)
+// verifyParsedRecordSignature verifies a parsed sg signature over the signed
+// record input bound to chainRootThumbprint, under key.
+func verifyParsedRecordSignature(r *TXTRecord, parsed *parsedRecordSignature, key jwk.Key, chainRootThumbprint string) error {
+	alg, ok := jwkAlg(key)
+	if !ok {
+		return ownerSignatureError(ErrOwnerSignatureInvalidJWKS)
 	}
-	alg, _ := jwkAlg(key)
-	if strings.ContainsAny(r.Signature, ":=") {
-		return nil, ownerSignatureError(ErrOwnerSignatureMalformed)
-	}
-	sig, err := base64.RawURLEncoding.DecodeString(r.Signature)
-	if err != nil {
-		return nil, ownerSignatureError(ErrOwnerSignatureMalformed)
-	}
-	parsed := &parsedRecordSignature{alg: alg, signature: sig}
 	switch alg {
 	case JoseAlgEdDSA:
-		if len(sig) != ed25519.SignatureSize {
-			return nil, ownerSignatureError(ErrOwnerSignatureMalformed)
+		if len(parsed.signature) != ed25519.SignatureSize {
+			return ownerSignatureError(ErrOwnerSignatureMalformed)
 		}
 	case JoseAlgES256:
-		if !validES256Signature(sig) {
-			return nil, ownerSignatureError(ErrOwnerSignatureMalformed)
+		if !validES256Signature(parsed.signature) {
+			return ownerSignatureError(ErrOwnerSignatureMalformed)
 		}
 	default:
-		return nil, ownerSignatureError(ErrOwnerSignatureInvalidJWKS)
+		return ownerSignatureError(ErrOwnerSignatureInvalidJWKS)
 	}
-	if !verifyRecordSignatureWithKey(r, parsed, key) {
-		return nil, ownerSignatureError(ErrOwnerSignatureNoMatchingKey)
+	input, err := signedRecordInput(r.Version, r.CanonicalContent(), chainRootThumbprint)
+	if err != nil {
+		return ownerSignatureError(ErrOwnerSignatureMalformed)
 	}
-	return key, nil
+	if !verifySignatureOverInput(alg, key, input, parsed.signature) {
+		return ownerSignatureError(ErrOwnerSignatureNoMatchingKey)
+	}
+	return nil
+}
+
+func verifySignatureOverInput(alg JoseAlg, key jwk.Key, input, sig []byte) bool {
+	switch alg {
+	case JoseAlgEdDSA:
+		pub, err := exportEd25519PublicKey(key)
+		return err == nil && verifyEd25519(pub, input, sig)
+	case JoseAlgES256:
+		pub, err := exportES256PublicKey(key)
+		return err == nil && verifyES256(pub, input, sig)
+	default:
+		return false
+	}
 }
 
 func ownerSignatureError(reason error) error {
@@ -159,17 +293,4 @@ func singleDraft01SigningKey(set jwk.Set) (jwk.Key, error) {
 		return nil, fmt.Errorf("draft 01 signing key alg %q is inconsistent with key type", alg)
 	}
 	return key, nil
-}
-
-func verifyRecordSignatureWithKey(r *TXTRecord, parsed *parsedRecordSignature, key jwk.Key) bool {
-	switch parsed.alg {
-	case JoseAlgEdDSA:
-		pub, err := exportEd25519PublicKey(key)
-		return err == nil && verifyEd25519(pub, r.CanonicalContent(), parsed.signature)
-	case JoseAlgES256:
-		pub, err := exportES256PublicKey(key)
-		return err == nil && verifyES256(pub, r.CanonicalContent(), parsed.signature)
-	default:
-		return false
-	}
 }

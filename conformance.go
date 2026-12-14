@@ -26,6 +26,23 @@ func SDKConformance() SDKConformanceMetadata {
 		LogBindings: map[string]string{
 			"c2sp-tlog": c2spTLogBinding,
 		},
-		KnownDeviations: []string{},
+		KnownDeviations: []string{
+			// The c2sp-tlog log method implements the core event set of the
+			// previous base DNSid revision (its envelope is frozen): it cannot
+			// record or serve ENTITY_KEY_ROTATION or ENTITY_KEY_RESET events,
+			// the master-signed REVOCATION path, or the extended ISSUANCE
+			// fields (master public key material and the chain-root master
+			// certificate).
+			"c2sp-tlog: entity-key events (ENTITY_KEY_ROTATION, ENTITY_KEY_RESET), master-signed REVOCATION, and extended ISSUANCE master-key fields are not carried; a method revision covering them is planned",
+			// Without recorded entity-key events, the bilateral binding
+			// (interactive verification step 5) compares the ISSUANCE-recorded
+			// entity key against the validated signing-key chain root instead
+			// of the base specification's master-key comparison.
+			"c2sp-tlog: bilateral binding compares the ISSUANCE-recorded entity key to the validated chain root; the master-key comparison applies only when events record master key material",
+			// Record-signing keys that are no longer served at ek cannot have
+			// their chain status established through c2sp-tlog, so sg
+			// verification of such records fails closed.
+			"c2sp-tlog: log-resolved record-signing keys are unsupported; sg verification under keys absent from the live ek endpoint fails closed",
+		},
 	}
 }

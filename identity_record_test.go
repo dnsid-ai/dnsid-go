@@ -21,7 +21,11 @@ func TestSignRecordWithKeyProviderPreservesSigningError(t *testing.T) {
 		EntityKeyURI: "https://example.com/ek", KeyURI: "https://agent.example.com/ku",
 		LogRef: "test:agent", StatusURI: "https://agent.example.com/status",
 	}
-	_, err := signRecordWithKeyProvider(record, kp)
+	thumb, thumbErr := (&JWK{key: kp.JWK()}).Thumbprint()
+	if thumbErr != nil {
+		t.Fatalf("thumbprint: %v", thumbErr)
+	}
+	_, err := signRecordWithKeyProvider(record, kp, thumb)
 	var argumentErr *ArgumentError
 	if !errors.Is(err, cause) || errors.As(err, &argumentErr) {
 		t.Fatalf("signing error = %T %v, want preserved non-argument cause", err, err)
@@ -53,9 +57,8 @@ func TestDraft01VersionSelectors(t *testing.T) {
 				LogRef:       "test:agent",
 				StatusURI:    "https://agent.example.com/status",
 			}
-			if _, err := signRecordWithKeyProvider(record, key); err != nil {
-				t.Fatalf("signRecordWithKeyProvider: %v", err)
-			}
+			chain := newTestEntityChain(t, key, record.GovernanceID)
+			chain.signTestRecord(t, record, key)
 			if !strings.HasSuffix(record.Canonical(), ";v="+version) {
 				t.Fatalf("Canonical() = %q, want exact selector %q", record.Canonical(), version)
 			}
@@ -66,7 +69,7 @@ func TestDraft01VersionSelectors(t *testing.T) {
 			if parsed.Version != version {
 				t.Fatalf("Version = %q, want exact selector %q", parsed.Version, version)
 			}
-			if err := verifyRecordSignatureWithJWKS(parsed, mustJWKSet(t, key.JWK())); err != nil {
+			if err := verifyRecordSignatureWithJWKS(parsed, chain.set); err != nil {
 				t.Fatalf("verifyRecordSignatureWithJWKS: %v", err)
 			}
 		})

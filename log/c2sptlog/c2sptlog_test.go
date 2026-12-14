@@ -1203,7 +1203,7 @@ func TestIdentityManagerGeneratesPublicIssuanceThroughPreparedValidation(t *test
 		GovernanceID: "example.com",
 		LogRef:       "c2sp-tlog:public:https://tlog.example.com/dnsid#identity-01",
 		StatusURL:    "https://agent.example/status.json",
-	}}, operational, dnsid.WithEntityKeyProvider(entity), dnsid.WithLogRegistry(registry))
+	}}, operational, dnsid.WithEntityKeyProvider(entity), dnsid.WithMasterKeyProvider(dnsid.GenerateEd25519KeyProvider()), dnsid.WithLogRegistry(registry))
 	if err != nil {
 		t.Fatalf("NewIdentityManager: %v", err)
 	}

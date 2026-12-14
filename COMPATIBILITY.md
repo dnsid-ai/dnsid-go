@@ -48,6 +48,26 @@ expected to work. Cross a major version (e.g. `jwx/v3` → `v4`) only after it i
 Until the SDK reaches v1.0.0, breaking public API changes increment the minor version. Features
 increment the minor version and backward-compatible fixes increment the patch version.
 
+### Entity key rotation (master-rooted signing chain)
+
+The SDK implements the base specification's entity-key rotation revision (spec PR #36). This is a
+breaking API and wire-format change with no old-format fallback: records signed under the previous
+rules do not verify under these rules, and vice versa. Upgrade publishers and verifiers together,
+then re-sign and republish records and the `ek` JWKS.
+
+- Publishing requires a master key: pass `dnsid.WithMasterKeyProvider` (config.json
+  `master_key_path` / `config.Dependencies.MasterKeyProvider`) alongside the entity key provider.
+- `sg=` carries two colon-separated components (signature and signing-key thumbprint), computed
+  over a signed record input that binds the signing-key chain root; both `dnsid-draft-01` and
+  `DNSid1` selectors use the new format.
+- The `ek` JWKS serves the master key plus the signing-key chain with `dnsid_role`/`dnsid_cert`
+  members; `GetEntityKeySet` produces it. The exactly-one-key rule still applies to `ku` only.
+- New lifecycle event types `ENTITY_KEY_ROTATION` and `ENTITY_KEY_RESET`; ISSUANCE additionally
+  records the master key and the chain root's master certificate.
+- The `c2sp-tlog` log method is a frozen earlier revision: it cannot carry the new event types or
+  the extended ISSUANCE fields (see `SDKConformance().KnownDeviations`); records signed by keys no
+  longer served at `ek` fail closed through it.
+
 ### Web Bot Auth draft -01
 
 The Web Bot Auth profile now targets
