@@ -31,14 +31,16 @@ func TestLogTrust_DiscoveryAndProfileCatalogDeployment(t *testing.T) {
 		})
 	}
 	for name, trust := range map[string]map[string]any{
-		"false discovery":         {"discovery": false},
-		"discovery with managed":  {"discovery": true, "managed": true},
-		"discovery with profiles": {"discovery": true, "profiles": []c2sptlog.TrustProfile{profile}},
-		"discovery with URL":      {"discovery": true, "policyUrl": "https://policy.example"},
-		"empty profiles":          {"profiles": []c2sptlog.TrustProfile{}},
-		"empty managed additions": {"managed": true, "profiles": []c2sptlog.TrustProfile{}},
-		"duplicate profiles":      {"profiles": []c2sptlog.TrustProfile{profile, profile}},
-		"old profile member":      {"profile": profile},
+		"false discovery":          {"discovery": false},
+		"discovery with managed":   {"discovery": true, "managed": true},
+		"discovery with profiles":  {"discovery": true, "profiles": []c2sptlog.TrustProfile{profile}},
+		"discovery with URL":       {"discovery": true, "policyUrl": "https://policy.example"},
+		"discovery with empty URL": {"discovery": true, "policyUrl": ""},
+		"managed with blank URL":   {"managed": true, "policyUrl": " "},
+		"empty profiles":           {"profiles": []c2sptlog.TrustProfile{}},
+		"empty managed additions":  {"managed": true, "profiles": []c2sptlog.TrustProfile{}},
+		"duplicate profiles":       {"profiles": []c2sptlog.TrustProfile{profile, profile}},
+		"old profile member":       {"profile": profile},
 	} {
 		t.Run(name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "deployment.json")

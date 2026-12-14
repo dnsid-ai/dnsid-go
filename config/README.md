@@ -25,18 +25,37 @@ checkpoint origins. `profiles` must be a nonempty array of complete version 1
 trust-profile documents. Each profile has its own witness quorum and bundle
 keys; an empty bundle-key array selects the bounded scanner.
 
+Discovery trusts the advertised HTTPS endpoint to select current log, witness,
+and bundle-signing keys. It does not establish independent witness operation.
+Use a managed or pinned catalog if you need independent roots.
+
+To accept only a specified counterparty while allowing its choice of log:
+
+```json
+{
+  "dnsid": {
+    "verification": { "trustedEntities": [{ "governanceId": "partner.example" }] }
+  },
+  "logTrust": { "discovery": true }
+}
+```
+
+To allow any counterparty that passes mandatory verification:
+
 ```json
 { "logTrust": { "discovery": true } }
 ```
 
-Discovery trusts the authenticated record's advertised HTTPS endpoint for
-current log, witness, and bundle roots. Construction performs no discovery I/O.
-It does not establish independent witness operation. Explicit discovery opt-in
-admits unseen logs after mandatory verification and any configured `trustedEntities`
-acceptance succeed. That allowlist is optional; `[]` denies all. New checkpoints,
-including migration predecessors, remain provisional until these checks pass and
-are not cached before publication. Private-host transport allowances permit
-counterparty-selected HTTPS paths and ports on matching hosts before acceptance.
+Omitting `trustedEntities` removes the entity restriction. An empty list rejects
+all counterparties. Each accepted counterparty can consume finite checkpoint
+capacity by introducing new logs. In both configurations, private-host allowances
+permit requests to counterparty-selected paths and ports on matching hosts
+before entity acceptance.
+
+Construction performs no discovery I/O. A blank `policyUrl` in a deployment
+file is invalid. Omit it when selecting discovery. New checkpoints, including
+migration predecessors, remain provisional until verification and any configured
+acceptance succeed.
 See the [dynamic verifier example](../examples/dynamic-log-trust/) for the trust
 limits. Explicit `false` values are rejected in deployment files. There is no
 environment switch for discovery or managed trust.

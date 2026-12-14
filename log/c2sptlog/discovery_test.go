@@ -41,6 +41,11 @@ type discoveryFixture struct {
 
 func newDiscoveryFixture(t *testing.T, bundles bool) *discoveryFixture {
 	t.Helper()
+	return newDiscoveryFixtureWithKeys(t, bundles, dnsid.GenerateEd25519KeyProvider(), dnsid.GenerateES256KeyProvider())
+}
+
+func newDiscoveryFixtureWithKeys(t *testing.T, bundles bool, entity, operational dnsid.KeyProvider) *discoveryFixture {
+	t.Helper()
 	f := &discoveryFixture{resources: make(map[string][]byte), status: http.StatusOK}
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
@@ -70,7 +75,6 @@ func newDiscoveryFixture(t *testing.T, bundles bool) *discoveryFixture {
 		t.Fatal(err)
 	}
 	f.transport = dnsid.TransportConfig{DNSServer: loopbackDNSServer(t), CABundlePath: caPath, PrivateAddressHosts: []string{"example.com"}}
-	entity, operational := dnsid.GenerateEd25519KeyProvider(), dnsid.GenerateES256KeyProvider()
 	f.entity = entity
 	var err error
 	f.publisher, err = dnsid.NewIdentityManager(dnsid.Config{Identity: &dnsid.IdentityConfig{
@@ -365,8 +369,12 @@ func TestDiscovery_SafeHTTPSFailuresAndRequiredBundleKeys(t *testing.T) {
 
 func TestDiscovery_MigrationDiscoversExactPredecessorOnce(t *testing.T) {
 	previous := newDiscoveryFixture(t, false)
-	destination := newDiscoveryFixture(t, false)
-	registry, err := NewVerificationRegistry(context.Background(), VerificationRegistryConfig{Discovery: true, Transport: previous.transport, MaxBundleLifetime: 10 * time.Minute, CheckpointMaxAge: 10 * time.Minute})
+	destination := newDiscoveryFixtureWithKeys(t, false, previous.entity, previous.publisher.KeyProvider())
+	config := VerificationRegistryConfig{
+		Discovery: true, Transport: previous.transport,
+		MaxBundleLifetime: 10 * time.Minute, CheckpointMaxAge: 10 * time.Minute,
+	}
+	registry, err := NewVerificationRegistry(context.Background(), config)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -392,7 +400,23 @@ func TestDiscovery_MigrationDiscoversExactPredecessorOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	destination.rekey(t, false, [][]byte{entry})
+
+	// The direct read above already admitted the predecessor in its own store.
+	store := NewMemoryTrustedC2spCheckpointStore()
+	config.TrustedCheckpointStore = store
+	registry, err = NewVerificationRegistry(context.Background(), config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	denied := destination.verifier(t, registry, destination.record, true)
+	if _, err := denied.VerifyDomain(context.Background(), "agent.example.com"); !errors.Is(err, dnsid.ErrCounterpartyNotAccepted) {
+		t.Fatalf("expected counterparty denial after migration verification, got %v", err)
+	}
+	if store.discoveredOrigins != 0 || len(store.checkpoints) != 0 {
+		t.Fatal("denied migration retained discovery origins or checkpoints")
+	}
 	before, _ := previous.requestCount()
+	beforeDestination, _ := destination.requestCount()
 	reader, _ := registry.NewReader(destination.lr)
 	history, err := reader.RebuildHistory(context.Background(), "agent.example.com")
 	if err != nil || len(history) != 2 || history[1].Type != dnsidlog.LogEventMigration {
@@ -401,8 +425,11 @@ func TestDiscovery_MigrationDiscoversExactPredecessorOnce(t *testing.T) {
 	if profiles, _ := previous.requestCount(); profiles != before+1 {
 		t.Fatalf("predecessor fetched %d profile snapshots", profiles-before)
 	}
-	if profiles, _ := destination.requestCount(); profiles != 1 {
-		t.Fatalf("destination fetched %d profile snapshots", profiles)
+	if profiles, _ := destination.requestCount(); profiles != beforeDestination+1 {
+		t.Fatalf("destination fetched %d profile snapshots", profiles-beforeDestination)
+	}
+	if store.discoveredOrigins != 2 || len(store.checkpoints) != 2 {
+		t.Fatal("approved migration did not admit both origins")
 	}
 }
 
