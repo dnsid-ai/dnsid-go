@@ -118,7 +118,10 @@ also read publication authority with an organization credential. Retain the
 returned immutable ID, publication configuration, and OIDC issuer. Recover
 failed attempts from `RegistrationError` with the same request and key; a failure
 does not establish that no agent exists. Publication configuration is not trust
-policy. Managed Live remains the separate HTTP 202 operation.
+policy. Managed Live accepts HTTP 201/202 and validates HTTP 200 named
+convergence. Registration challenge fields, `ChallengeRequest`, and
+`SubmitChallenge` were removed. The operational signature on ISSUANCE proves
+key possession.
 
 ### Verification fetch errors
 
@@ -182,7 +185,7 @@ no longer apply to registry management calls.
 V2 creation has no keyed replay and rejects unsupported selectors and metadata.
 It sends no `Managed`; every v2 registration is registry-managed.
 Its immutable ID is `stream_id`; revoke, retire, and cancel send the saved ID
-as a query condition. Unregister, Foundry/Live/proof, and client signature
+as a query condition. Unregister, Foundry/Live, and client signature
 publication are unavailable. No OIDC issuer is inferred. V2 submission reads
 status first and searches verified saved-stream history only when the status
 cannot locate the saved bytes. V2 requires a lowercase SHA-256 `entry_hash`

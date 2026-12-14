@@ -18,9 +18,13 @@ case "v2":
 }
 ```
 
-`issuanceKey` is empty for v2. Preparation, validation, countersigning, submission,
-and proof verification then use the same SDK calls for both APIs. The SDK owns
-the wire-format and submission-reconciliation differences described below.
+The example validates and countersigns the exact bytes in `agent.IssuanceEntry`.
+On v1 it uses the returned `IssuanceIdempotencyKey` when present and calls
+`PrepareIssuance` if creation omitted the entry. Never use the creation key for
+submission. On v2, creation includes the entry and submission uses no key.
+Submit during `PROVISIONING`; DNS publication follows submission.
+Hosted v1 Live instead waits for authenticated `VERIFIED` and recovers the
+accepted entry at `READY`.
 
 ## Run v2
 
@@ -89,7 +93,7 @@ with a different API, registry URL, or registration ID. Changing `-api` does
 not transfer an identity to another server.
 
 V2 does not support client-controlled signature publication
-(`PublishClientControlledRecord` or `SubmitSignature`), unregister, Live/proof,
+(`PublishClientControlledRecord` or `SubmitSignature`), unregister, Live,
 onboarding, remote domain verification, or Foundry provisioning. It supplies
 no OIDC issuer. Existing applications that use those features need more than
 an API flag change. Listing fields and pagination also differ; use the SDK's

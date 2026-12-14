@@ -73,5 +73,7 @@ func (c *HTTPRegistryClient) RegisterAgent(ctx context.Context, input *AgentRegi
 	}
 	registration.PublicationConfig = creation.PublicationConfig
 	registration.OIDCIssuerURL = creation.OIDCIssuerURL
+	registration.IssuanceEntry = creation.IssuanceEntry
+	registration.IssuanceIdempotencyKey = creation.IssuanceIdempotencyKey
 	return registration, nil
 }

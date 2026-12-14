@@ -78,10 +78,6 @@ func (c *fakeRegistryClient) GetAgentEvents(_ context.Context, _ string, _ *Even
 	return &EventListResponse{Events: []AgentEvent{}}, nil
 }
 
-func (c *fakeRegistryClient) SubmitChallenge(_ context.Context, _ string, _ *ChallengeRequest) error {
-	return nil
-}
-
 func (c *fakeRegistryClient) RevokeAgent(_ context.Context, _ string, req *RevokeAgentRequest) (*LifecycleResponse, error) {
 	c.revokes++
 	c.revokeRequest = req
@@ -656,28 +652,6 @@ func TestHTTPRegistryClient_GetAgentEvents(t *testing.T) {
 	}
 }
 
-func TestHTTPRegistryClient_SubmitChallenge(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost || r.URL.Path != "/api/v1/agent/agent.example.com/challenge" {
-			t.Errorf("unexpected: %s %s", r.Method, r.URL.Path)
-		}
-		var req ChallengeRequest
-		json.NewDecoder(r.Body).Decode(&req)
-		if req.Nonce == "" || req.Signature == "" {
-			t.Error("missing nonce/signature")
-		}
-		// Server returns 202 Accepted with no body.
-		w.WriteHeader(http.StatusAccepted)
-	}))
-	defer srv.Close()
-
-	client := &HTTPRegistryClient{baseURL: srv.URL, client: srv.Client(), token: "tok", allowInsecure: true}
-	err := client.SubmitChallenge(context.Background(), "agent.example.com", &ChallengeRequest{Nonce: "abc", Signature: "sig123"})
-	if err != nil {
-		t.Fatalf("SubmitChallenge: %v", err)
-	}
-}
-
 func TestHTTPRegistryClient_CreateLiveAgent(t *testing.T) {
 	publicKey := GenerateEd25519KeyProvider().JWK()
 	calls := 0
@@ -700,8 +674,9 @@ func TestHTTPRegistryClient_CreateLiveAgent(t *testing.T) {
 		if _, ok := body["domain"]; ok {
 			t.Errorf("Live request includes domain: %+v", body)
 		}
+		w.Header().Set("Idempotency-Key", requestID)
 		if requestID == "live-wrong-status" {
-			w.WriteHeader(http.StatusCreated)
+			w.WriteHeader(http.StatusPartialContent)
 		} else {
 			w.WriteHeader(http.StatusAccepted)
 		}
@@ -723,11 +698,11 @@ func TestHTTPRegistryClient_CreateLiveAgent(t *testing.T) {
 	if resp.RequestID != "live-1" || resp.AgentID != "agent-1" || resp.Domain != "live.example.com" {
 		t.Fatalf("Live response = %+v", resp)
 	}
-	if _, err := client.CreateLiveAgent(context.Background(), &LiveAgentRegistrationInput{PublicKey: publicKey}, ""); err == nil || calls != 1 {
-		t.Fatalf("missing idempotency key: calls=%d err=%v", calls, err)
+	if _, err := client.CreateLiveAgent(context.Background(), &LiveAgentRegistrationInput{PublicKey: publicKey}, " "); err == nil || calls != 1 {
+		t.Fatalf("invalid idempotency key: calls=%d err=%v", calls, err)
 	}
 	if _, err := client.CreateLiveAgent(context.Background(), &LiveAgentRegistrationInput{PublicKey: publicKey}, "live-wrong-status"); err == nil || calls != 2 {
-		t.Fatalf("CreateLiveAgent accepted HTTP 201: calls=%d err=%v", calls, err)
+		t.Fatalf("CreateLiveAgent accepted HTTP 206: calls=%d err=%v", calls, err)
 	}
 	replay, err := client.CreateLiveAgent(context.Background(), &LiveAgentRegistrationInput{PublicKey: publicKey}, "live-replay")
 	if err != nil || replay.Status != "provider_deferred" || replay.Domain != "" {
@@ -751,6 +726,7 @@ func TestHTTPRegistryClient_RejectsInvalidLiveResponseFields(t *testing.T) {
 	publicKey := GenerateEd25519KeyProvider().JWK()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requestID := r.Header.Get("Idempotency-Key")
+		w.Header().Set("Idempotency-Key", requestID)
 		body := map[string]any{
 			"request_id": requestID,
 			"agent_id":   "agent-1",
@@ -758,8 +734,10 @@ func TestHTTPRegistryClient_RejectsInvalidLiveResponseFields(t *testing.T) {
 			"domain":     "agent.example.com",
 		}
 		switch {
-		case strings.HasSuffix(requestID, "-missing-request-id"):
-			delete(body, "request_id")
+		case strings.HasSuffix(requestID, "-missing-echo"):
+			w.Header().Del("Idempotency-Key")
+		case strings.HasSuffix(requestID, "-wrong-echo"):
+			w.Header().Set("Idempotency-Key", "other")
 		case strings.HasSuffix(requestID, "-missing-agent-id"):
 			delete(body, "agent_id")
 		case strings.HasSuffix(requestID, "-missing-status"):
@@ -783,7 +761,7 @@ func TestHTTPRegistryClient_RejectsInvalidLiveResponseFields(t *testing.T) {
 		}},
 	}
 	for _, operation := range operations {
-		for _, response := range []string{"missing-request-id", "missing-agent-id", "missing-status", "mismatched-request-id"} {
+		for _, response := range []string{"missing-echo", "wrong-echo", "missing-agent-id", "missing-status", "mismatched-request-id"} {
 			t.Run(operation.name+"/"+response, func(t *testing.T) {
 				if err := operation.call(operation.name + "-" + response); err == nil {
 					t.Fatal("invalid Live response accepted")

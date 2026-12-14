@@ -85,6 +85,16 @@ func TestRegistryAPIV2_UnsupportedCallsDoNotSendRequests(t *testing.T) {
 	}
 }
 
+func TestRegistryAPIV2_CreationRequiresPreparedEntry(t *testing.T) {
+	data, err := json.Marshal(registryV2TestAgent())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := (registryV2{}).created(data); err == nil || got == nil || got.ID == "" {
+		t.Fatalf("missing preparation should fail with recovery facts: %+v, %v", got, err)
+	}
+}
+
 func TestRegistryAPIV2_AnonymousRegistrationRecovery(t *testing.T) {
 	calls := 0
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -97,13 +107,16 @@ func TestRegistryAPIV2_AnonymousRegistrationRecovery(t *testing.T) {
 			return
 		}
 		w.WriteHeader(http.StatusOK)
-		json.NewEncoder(w).Encode(registryV2TestAgent())
+		json.NewEncoder(w).Encode(struct {
+			v2Agent
+			Entry []byte `json:"issuance_entry"`
+		}{registryV2TestAgent(), []byte("exact bytes")})
 	}))
 	defer srv.Close()
 	c, _ := NewRegistryClientWithOptions(srv.URL, WithRegistryAPI(RegistryAPIV2))
 	_, err := c.RegisterAgent(context.Background(), &AgentRegistrationInput{Domain: "AGENT.Example.Test.", Name: " Agent ", PublicKeyJWK: map[string]string{"kty": "OKP"}}, "")
 	var recovery *RegistrationError
-	if !errors.As(err, &recovery) || calls != 2 || recovery.Creation.ID != "agent.example.test" || recovery.RegistryAPI != RegistryAPIV2 || recovery.RegistryURL != srv.URL {
+	if !errors.As(err, &recovery) || calls != 2 || string(recovery.Creation.IssuanceEntry) != "exact bytes" || recovery.Creation.IssuanceIdempotencyKey != "" || recovery.Creation.ID != "agent.example.test" || recovery.RegistryAPI != RegistryAPIV2 || recovery.RegistryURL != srv.URL {
 		t.Fatalf("recovery=%+v calls=%d err=%v", recovery, calls, err)
 	}
 	var request struct {

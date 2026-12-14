@@ -42,36 +42,21 @@ func TestProofGuard(t *testing.T) {
 	defer server.Close()
 	guard := &proofGuard{base: server.Client().Transport}
 	client := &http.Client{Transport: guard}
-	for _, path := range []string{"/api/v1/agent/example.test/proof", "/api/v1/agent/example.test/proof/reissue"} {
+	for _, path := range []string{"/api/v1/agent/example.test/proof", "/api/v1/agent/example.test/proof/reissue", "/api/v1/agent/example.test/challenge"} {
 		if response, err := client.Post(server.URL+path, "application/json", nil); err == nil {
 			response.Body.Close()
 			t.Fatalf("deprecated request was allowed: %s", path)
 		}
 	}
-	if calls != 0 || guard.rejected != 2 {
+	if calls != 0 || guard.rejected != 3 {
 		t.Fatalf("forwarded=%d rejected=%d", calls, guard.rejected)
 	}
-	if err := guard.check(0); err == nil {
+	if err := guard.check(); err == nil {
 		t.Fatal("a swallowed proof error must still fail the run")
-	}
-	response, err := client.Post(server.URL+"/api/v1/agent/example.test/challenge", "application/json", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer response.Body.Close()
-	if calls != 1 || guard.challenges != 1 || response.StatusCode != http.StatusAccepted {
-		t.Fatalf("ordinary challenge was not forwarded: calls=%d challenges=%d status=%d", calls, guard.challenges, response.StatusCode)
-	}
-	clean := &proofGuard{base: server.Client().Transport, challenges: 1}
-	if err := clean.check(1); err != nil {
-		t.Fatal(err)
-	}
-	if err := clean.check(0); err == nil {
-		t.Fatal("ordinary challenge calls must fail the Live-only expectation")
 	}
 }
 
-func TestChallengeOmitsUnsupportedTier(t *testing.T) {
+func TestSandboxOmitsUnsupportedTier(t *testing.T) {
 	requests := make(chan map[string]any, 1)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body map[string]any
@@ -86,7 +71,7 @@ func TestChallengeOmitsUnsupportedTier(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := challenge(t.Context(), client, t.TempDir(), "smoke"); err == nil {
+	if err := sandbox(t.Context(), client, t.TempDir(), "smoke"); err == nil {
 		t.Fatal("fixture rejection must stop registration")
 	}
 	body := <-requests

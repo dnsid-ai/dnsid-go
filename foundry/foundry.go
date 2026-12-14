@@ -354,29 +354,22 @@ func (c *Client) Create(ctx context.Context, name string) (identity *FoundryIden
 	if doc.IdentityID == "" || doc.Domain == "" {
 		input := &dnsid.LiveAgentRegistrationInput{Name: doc.CreationInput.Name, PublicKey: doc.CreationInput.PublicKey, Environment: doc.CreationInput.Environment, CapabilitiesURL: doc.CreationInput.CapabilitiesURL}
 		response, callErr := c.deps.RegistryClient.CreateLiveAgent(ctx, input, doc.RequestID)
-		if response != nil {
-			if response.RequestID != doc.RequestID || response.AgentID == "" || response.Status == "" {
-				return nil, failure(Integrity, doc, fmt.Errorf("invalid Live creation facts"))
-			}
-			if doc.IdentityID != "" && doc.IdentityID != response.AgentID {
-				return nil, failure(Integrity, doc, fmt.Errorf("replay changed identity ID"))
-			}
-			doc.IdentityID = response.AgentID
-			doc.RegistryStatus = response.Status
-			if callErr == nil {
-				if err := recordIdentity(doc, response); err != nil {
-					return nil, err
-				}
-			}
-			if err := lease.Save(ctx, doc); err != nil {
-				return nil, c.wrap(doc, errors.Join(callErr, err))
-			}
-		}
 		if callErr != nil {
 			return nil, c.wrap(doc, callErr)
 		}
-		if response == nil {
-			return nil, failure(Integrity, doc, fmt.Errorf("empty Live response"))
+		if response == nil || (response.RequestID != "" && response.RequestID != doc.RequestID) || response.AgentID == "" || response.Status == "" {
+			return nil, failure(Integrity, doc, fmt.Errorf("invalid Live creation facts"))
+		}
+		if doc.IdentityID != "" && doc.IdentityID != response.AgentID {
+			return nil, failure(Integrity, doc, fmt.Errorf("replay changed identity ID"))
+		}
+		if err := recordIdentity(doc, response); err != nil {
+			return nil, err
+		}
+		doc.IdentityID = response.AgentID
+		doc.RegistryStatus = response.Status
+		if err := lease.Save(ctx, doc); err != nil {
+			return nil, c.wrap(doc, err)
 		}
 		if err := registryOutcome(doc); err != nil {
 			return nil, err

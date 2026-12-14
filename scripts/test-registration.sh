@@ -24,6 +24,6 @@ else
   echo "FAIL Live create; skipping resume to avoid creating a replacement." >&2
   result=1
 fi
-# Exercise compatibility even if Live creation/readiness failed.
-"$build_dir/registration-smoke" challenge "$@" || result=1
+# Exercise sandbox registration even if Live creation/readiness failed.
+"$build_dir/registration-smoke" sandbox "$@" || result=1
 exit "$result"
