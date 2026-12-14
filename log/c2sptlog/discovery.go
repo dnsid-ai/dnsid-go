@@ -65,7 +65,10 @@ func (r *discoveryReader) client(ctx context.Context) (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	op := operation.(*discoveryOperation)
+	op, ok := operation.(*discoveryOperation)
+	if !ok || op == nil {
+		return nil, checkpointStoreError("invalid discovery admission operation", nil)
+	}
 	if r.snapshot != nil && r.snapshot.policy.admission == op && r.scope != nil && r.scope.Err() == nil {
 		return r.snapshot, nil
 	}

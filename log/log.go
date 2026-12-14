@@ -240,13 +240,13 @@ type LifecycleBindingVerifier interface {
 }
 
 // Share isolation metadata across SDK packages without a public registry option.
-type admissionRegistry = logadmission.Registry
+type admissionRegistry = logadmission.Registry //nolint:unused // Keeps the embedded registry private.
 
 // LogRegistry maps log method names to bound LogReader factories.
 type LogRegistry struct {
-	admissionRegistry
-	mu        sync.RWMutex
-	factories map[string]func(lr string) LogReader
+	admissionRegistry //nolint:unused // Promotes the private method required by logadmission.Isolated and RequireIsolation.
+	mu                sync.RWMutex
+	factories         map[string]func(lr string) LogReader
 }
 
 // NewLogRegistry returns an empty registry with no methods registered.
