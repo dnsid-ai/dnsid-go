@@ -102,16 +102,18 @@ func signedRecordInput(version string, canonical []byte, chainRootThumbprint str
 	}
 	label := recordSignatureContextLabel(version)
 	components := [][]byte{[]byte(label), canonical, []byte(chainRootThumbprint)}
+	var component_lengths [3]uint16
 	size := 0
-	for _, component := range components {
+	for i, component := range components {
 		if len(component) > 0xFFFF {
 			return nil, fmt.Errorf("dnsid: signed record input component exceeds 65535 octets")
 		}
-		size += 2 + len(component)
+		component_lengths[i] = uint16(len(component))
+		size += 2 + int(component_lengths[i])
 	}
 	input := make([]byte, 0, size)
-	for _, component := range components {
-		input = binary.BigEndian.AppendUint16(input, uint16(len(component)))
+	for i, component := range components {
+		input = binary.BigEndian.AppendUint16(input, component_lengths[i])
 		input = append(input, component...)
 	}
 	return input, nil
