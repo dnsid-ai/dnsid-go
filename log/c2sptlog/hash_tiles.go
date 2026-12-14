@@ -14,7 +14,10 @@ import (
 
 // A scan is retained only for the verification invocation that obtained it.
 type scanEvidenceKey struct{}
-type scanEvidence struct{ scan *completeScan }
+type scanEvidence struct {
+	scan   *completeScan
+	bundle *StreamBundleSource
+}
 
 func withScanEvidence(ctx context.Context) context.Context {
 	if _, ok := ctx.Value(scanEvidenceKey{}).(*scanEvidence); ok {

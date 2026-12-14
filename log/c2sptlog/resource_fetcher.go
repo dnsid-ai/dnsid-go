@@ -230,12 +230,31 @@ func fetchBounded(fetcher BoundedResourceFetcher, ctx context.Context, rawURL st
 	if fetcher == nil {
 		return nil, &ResourceFetchError{Kind: ResourceFetchUnavailable, URL: rawURL, Cause: errors.New("resource fetcher is required")}
 	}
+	budget, _ := ctx.Value(migrationBudgetKey{}).(*migrationBudget)
+	if budget != nil {
+		budget.mu.Lock()
+		if budget.limit > 0 {
+			maximum = min(maximum, budget.limit-budget.used)
+		}
+		budget.mu.Unlock()
+		if maximum <= 0 {
+			return nil, invalidMigration("dnsid: cumulative migration response byte limit exceeded", nil)
+		}
+	}
 	data, err := fetcher.FetchBounded(ctx, rawURL, maximum)
 	if err != nil {
 		return nil, err
 	}
 	if int64(len(data)) > maximum {
 		return nil, &ResourceFetchError{Kind: ResourceFetchResponseLimit, URL: rawURL, MaximumBytes: maximum}
+	}
+	if budget != nil {
+		budget.mu.Lock()
+		defer budget.mu.Unlock()
+		budget.used += int64(len(data))
+		if budget.limit > 0 && budget.used > budget.limit {
+			return nil, invalidMigration("dnsid: cumulative migration response byte limit exceeded", nil)
+		}
 	}
 	return data, nil
 }

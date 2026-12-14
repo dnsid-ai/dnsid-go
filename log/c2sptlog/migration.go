@@ -4,10 +4,56 @@ import (
 	"context"
 	"encoding/json"
 	"strconv"
+	"sync"
 
 	dnsid "github.com/dnsid-ai/dnsid-go"
 	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
 )
+
+type migrationBudgetKey struct{}
+
+// Count the destination before we know whether its history imports another log.
+// Ordinary, non-migrating scans retain their own (potentially larger) limits.
+type migrationBudget struct {
+	mu    sync.Mutex
+	used  int64
+	limit int64
+}
+
+func (b *migrationBudget) bind(ctx context.Context) context.Context {
+	if ctx.Value(migrationBudgetKey{}) != nil {
+		return ctx
+	}
+	return context.WithValue(ctx, migrationBudgetKey{}, b)
+}
+
+func (c *Client) readContext(ctx context.Context) context.Context {
+	ctx = withScanEvidence(ctx)
+	if op := c.policy.admission; op != nil {
+		return op.budget.bind(ctx)
+	}
+	if h := c.preloaded; h != nil && h.budget != nil && h.ctx.Err() == nil {
+		return h.budget.bind(ctx)
+	}
+	return new(migrationBudget).bind(ctx)
+}
+
+func startMigrationBudget(ctx context.Context, limit int64) (context.Context, error) {
+	b, _ := ctx.Value(migrationBudgetKey{}).(*migrationBudget)
+	if b == nil {
+		b = new(migrationBudget)
+		ctx = b.bind(ctx)
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.limit == 0 || limit < b.limit {
+		b.limit = limit
+	}
+	if b.used > b.limit {
+		return nil, invalidMigration("dnsid: cumulative migration response byte limit exceeded", nil)
+	}
+	return ctx, nil
+}
 
 func migrationVerifierForRegistry(registry *dnsidlog.LogRegistry) MigrationVerifier {
 	return func(ctx context.Context, event dnsidlog.LogEvent) (MigrationVerificationResult, error) {
@@ -55,6 +101,12 @@ func (c *Client) RebuildHistoryThrough(ctx context.Context, domain string, final
 	source, ok := c.source.(CompleteSource)
 	if !ok {
 		return result, invalidMigration("dnsid: migration requires complete source history", nil)
+	}
+	limits := migrationLimitsForContext(ctx, c.migrationLimits)
+	ctx = context.WithValue(ctx, scanEvidenceKey{}, &scanEvidence{})
+	ctx, err = startMigrationBudget(c.readContext(ctx), limits.MaxResponseBytes)
+	if err != nil {
+		return result, err
 	}
 	history, err := source.RebuildCompleteHistory(ctx, c.ref, domain)
 	if err != nil {
@@ -131,7 +183,6 @@ func (c *Client) RebuildHistoryThrough(ctx context.Context, domain string, final
 	references[len(references)-1] = finalRef
 	evidence := dnsidlog.LoggedStateEvidence{LogReference: dnsidlog.LogRef(c.ref.String()), LoggedState: dnsidlog.AgentStateActive, HistoryStart: c.ref.FinalEventRef(verified[0].index), HistoryEnd: finalRef, CompleteThrough: strconv.FormatUint(history.CompleteThrough, 10), CompletenessMode: history.CompletenessMode, Checkpoint: append([]byte(nil), history.Checkpoint...), FreshnessTime: checkpoint.CheckpointFreshnessTime, PriorEvidence: priorEvidence}
 	result = MigrationVerificationResult{EntityKey: entity, ActiveOperationalKey: operational, PriorHistory: events, PriorHistoryReferences: references, PriorEvidence: &evidence, FinalOccurrence: &ProvenEntry{Index: index, Entry: append([]byte(nil), occurrence.Entry...), Proof: append([]byte(nil), occurrence.Proof...)}}
-	limits := migrationLimitsForContext(ctx, c.migrationLimits)
 	if len(events) > limits.MaxHistoryEvents {
 		return MigrationVerificationResult{}, invalidMigration("dnsid: migration history exceeds event limit", nil)
 	}

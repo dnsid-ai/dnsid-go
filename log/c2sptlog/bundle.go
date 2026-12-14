@@ -210,6 +210,9 @@ func (s *fetchedStreamBundleSource) load(ctx context.Context, reference Referenc
 	if verified.Reference.String() != reference.String() {
 		return nil, false, fmt.Errorf("dnsid: c2sp stream bundle lr does not match authenticated record")
 	}
+	if evidence, ok := ctx.Value(scanEvidenceKey{}).(*scanEvidence); ok {
+		evidence.bundle = verified.Source
+	}
 	return verified, false, nil
 }
 

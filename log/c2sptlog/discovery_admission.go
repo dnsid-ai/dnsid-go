@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	dnsid "github.com/dnsid-ai/dnsid-go"
+	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
 )
 
 type pendingDiscoveryCheckpoint struct {
@@ -12,6 +13,7 @@ type pendingDiscoveryCheckpoint struct {
 	client     *Client
 	scan       *completeScan
 	bundle     *StreamBundleSource
+	linked     bool
 }
 
 func (op *discoveryOperation) advance(ctx context.Context, client *Client, candidate TrustedC2spCheckpoint) error {
@@ -36,13 +38,12 @@ func (op *discoveryOperation) advance(ctx context.Context, client *Client, candi
 			return err
 		}
 		next := pendingCheckpoint(ctx, client, candidate)
-		if unchanged {
-			if next.scan == nil {
-				next.scan = pending.scan
-			}
-			if next.bundle == nil {
-				next.bundle = pending.bundle
-			}
+		next.linked = pending.linked
+		if pending.bundle != nil && (next.bundle == nil || pending.bundle.expires.Before(next.bundle.expires)) {
+			next.bundle = pending.bundle
+		}
+		if unchanged && next.scan == nil {
+			next.scan = pending.scan
 		}
 		op.pending[i] = next
 		return nil
@@ -76,8 +77,31 @@ func pendingCheckpoint(ctx context.Context, client *Client, checkpoint TrustedC2
 	pending.bundle, _ = client.source.(*StreamBundleSource)
 	if evidence, ok := ctx.Value(scanEvidenceKey{}).(*scanEvidence); ok {
 		pending.scan = evidence.scan
+		if evidence.bundle != nil {
+			pending.bundle = evidence.bundle
+		}
 	}
 	return pending
+}
+
+// Only the final authenticated history links a predecessor. A scanner can
+// encounter a forged migration before a valid genesis.
+func (op *discoveryOperation) linkHistory(target Reference, events []dnsidlog.LogEvent) {
+	op.mu.Lock()
+	defer op.mu.Unlock()
+	for i := range op.pending {
+		p := &op.pending[i]
+		if selectorFor(p.client.ref) == selectorFor(target) {
+			p.linked = true
+			continue
+		}
+		for _, event := range events {
+			if event.Type == dnsidlog.LogEventMigration && event.PreviousLog == p.client.ref.String() {
+				p.linked = true
+				break
+			}
+		}
+	}
 }
 
 func (op *discoveryOperation) Pending() bool {
@@ -126,7 +150,10 @@ func (op *discoveryOperation) Commit(ctx context.Context) error {
 		return err
 	}
 	for _, pending := range op.pending {
-		publicationCtx := context.WithValue(ctx, scanEvidenceKey{}, &scanEvidence{scan: pending.scan})
+		if !pending.linked {
+			continue
+		}
+		publicationCtx := context.WithValue(op.budget.bind(ctx), scanEvidenceKey{}, &scanEvidence{scan: pending.scan})
 		if err := pending.client.publishTrustedCheckpoint(publicationCtx, pending.checkpoint); err != nil {
 			return logVerificationError(err, false)
 		}

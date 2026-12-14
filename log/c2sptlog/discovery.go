@@ -20,6 +20,7 @@ type discoveryRegistry struct {
 
 type discoveryOperation struct {
 	owner    *discoveryRegistry
+	budget   migrationBudget
 	mu       sync.Mutex
 	profiles map[trustSelector]TrustProfile
 	pending  []pendingDiscoveryCheckpoint
@@ -93,7 +94,7 @@ func (op *discoveryOperation) client(ctx context.Context, ref Reference) (*Clien
 		if len(op.profiles) > defaultMaxMigrationDepth {
 			return nil, invalidMigration("dnsid: too many discovered log selectors", nil)
 		}
-		data, err := fetchBounded(op.owner.config.ResourceFetcher, ctx, ref.LogPrefix+"/dnsid-trust-profile", op.owner.maximum)
+		data, err := fetchBounded(op.owner.config.ResourceFetcher, op.budget.bind(ctx), ref.LogPrefix+"/dnsid-trust-profile", op.owner.maximum)
 		if err != nil {
 			return nil, logVerificationError(err, false)
 		}
@@ -102,7 +103,7 @@ func (op *discoveryOperation) client(ctx context.Context, ref Reference) (*Clien
 			return nil, invalidDiscoveryProfile(err)
 		}
 		if profile.Scope != ref.Scope || profile.LogPrefix != ref.LogPrefix {
-			return nil, logVerificationError(fmt.Errorf("dnsid: advertised c2sp-tlog profile does not match the exact reference selector"), false)
+			return nil, invalidDiscoveryProfile(fmt.Errorf("dnsid: advertised c2sp-tlog profile does not match the exact reference selector"))
 		}
 		if err := ctx.Err(); err != nil {
 			return nil, err

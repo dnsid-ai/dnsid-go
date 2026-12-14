@@ -1,6 +1,7 @@
 package c2sptlog
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -21,6 +22,7 @@ import (
 
 	dnsid "github.com/dnsid-ai/dnsid-go"
 	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
+	formatnote "github.com/transparency-dev/formats/note"
 	"golang.org/x/mod/sumdb/note"
 )
 
@@ -32,6 +34,7 @@ type discoveryFixture struct {
 	prefix    string
 	lr        string
 	transport dnsid.TransportConfig
+	identity  *dnsid.IdentityConfig
 	publisher *dnsid.IdentityManager
 	entity    dnsid.KeyProvider
 	record    *dnsid.TXTRecord
@@ -77,10 +80,11 @@ func newDiscoveryFixtureWithKeys(t *testing.T, bundles bool, entity, operational
 	f.transport = dnsid.TransportConfig{DNSServer: loopbackDNSServer(t), CABundlePath: caPath, PrivateAddressHosts: []string{"example.com"}}
 	f.entity = entity
 	var err error
-	f.publisher, err = dnsid.NewIdentityManager(dnsid.Config{Identity: &dnsid.IdentityConfig{
+	f.identity = &dnsid.IdentityConfig{
 		Domain: "agent.example.com", GovernanceID: "example.com", LogRef: f.lr,
 		EntityKeyURL: "https://example.com/ek", KeyURL: "https://agent.example.com/ku", StatusURL: "https://agent.example.com/status",
-	}}, operational, dnsid.WithEntityKeyProvider(entity))
+	}
+	f.publisher, err = dnsid.NewIdentityManager(dnsid.Config{Identity: f.identity}, operational, dnsid.WithEntityKeyProvider(entity))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,6 +92,13 @@ func newDiscoveryFixtureWithKeys(t *testing.T, bundles bool, entity, operational
 	if err != nil {
 		t.Fatal(err)
 	}
+	f.issue(t, bundles)
+	return f
+}
+
+func (f *discoveryFixture) issue(t *testing.T, bundles bool) {
+	t.Helper()
+	entity, operational := f.entity, f.publisher.KeyProvider()
 	client, err := New(f.lr)
 	if err != nil {
 		t.Fatal(err)
@@ -109,7 +120,6 @@ func newDiscoveryFixtureWithKeys(t *testing.T, bundles bool, entity, operational
 		t.Fatal(err)
 	}
 	f.rekey(t, bundles, [][]byte{f.entry})
-	return f
 }
 
 func (f *discoveryFixture) rekey(t *testing.T, bundles bool, entries [][]byte) {
@@ -129,13 +139,17 @@ func (f *discoveryFixture) rekey(t *testing.T, bundles bool, entries [][]byte) {
 			t.Fatal(err)
 		}
 		hash := sha256.Sum256(policy)
+		count, last := 1, "ISSUANCE"
+		if !bytes.Equal(entries[0], f.entry) {
+			count, last = 2, "MIGRATION"
+		}
 		object := map[string]any{
 			"v": 1, "type": "dnsid-c2sp-stream-bundle", "fqdn": "agent.example.com", "lr": f.lr,
 			"checkpoint":            base64.RawURLEncoding.EncodeToString(resources["/log/checkpoint"]),
 			"complete_through_size": 1, "completeness_mode": "trusted-index", "expires": time.Now().Unix() + 300,
 			"policy_hash": base64.RawURLEncoding.EncodeToString(hash[:]),
-			"state":       map[string]any{"event_count": 1, "last_event_type": "ISSUANCE", "logged_state": "ACTIVE"},
-			"events":      []any{map[string]any{"index": 0, "entry": base64.RawURLEncoding.EncodeToString(f.entry), "proof": ""}},
+			"state":       map[string]any{"event_count": count, "last_event_type": last, "logged_state": "ACTIVE"},
+			"events":      []any{map[string]any{"index": 0, "entry": base64.RawURLEncoding.EncodeToString(entries[0]), "proof": ""}},
 		}
 		unsigned, err := canonicalJSON(object)
 		if err != nil {
@@ -174,17 +188,28 @@ func (f *discoveryFixture) requestCount() (profiles, all int) {
 
 func (f *discoveryFixture) verifier(t *testing.T, registry *dnsidlog.LogRegistry, record *dnsid.TXTRecord, denied bool) *dnsid.IdentityManager {
 	t.Helper()
-	ek, _ := json.Marshal(f.publisher.GetEntityKeySet().Raw())
-	ku, _ := json.Marshal(f.publisher.GetKeySet().Raw())
-	status, _ := json.Marshal(dnsid.AgentStatus{State: dnsid.AgentStateActive, LastTransitionAt: time.Now().UTC()})
 	cfg := dnsid.Config{}
 	if denied {
 		cfg.Verification.TrustedEntities = []dnsid.TrustedEntity{}
 	}
-	manager, err := dnsid.NewIdentityManager(cfg, nil,
+	return f.manager(t, registry, record, cfg)
+}
+
+func (f *discoveryFixture) manager(t *testing.T, registry *dnsidlog.LogRegistry, record *dnsid.TXTRecord, cfg dnsid.Config, opts ...dnsid.IdentityManagerOption) *dnsid.IdentityManager {
+	t.Helper()
+	ek, _ := json.Marshal(f.publisher.GetEntityKeySet().Raw())
+	ku, _ := json.Marshal(f.publisher.GetKeySet().Raw())
+	status, _ := json.Marshal(dnsid.AgentStatus{State: dnsid.AgentStateActive, LastTransitionAt: time.Now().UTC()})
+	var provider dnsid.KeyProvider
+	if cfg.Identity != nil {
+		provider = f.publisher.KeyProvider()
+		opts = append(opts, dnsid.WithEntityKeyProvider(f.entity))
+	}
+	opts = append(opts,
 		dnsid.WithDNSResolver(factoryDNSResolver{"_dnsid.agent.example.com": {{Value: record.Serialize(), TTL: time.Minute}}}),
 		dnsid.WithHTTPSFetcher(factoryHTTPSFetcher{"https://example.com/ek": ek, "https://agent.example.com/ku": ku, "https://agent.example.com/status": status}),
 		dnsid.WithLogRegistry(registry))
+	manager, err := dnsid.NewIdentityManager(cfg, provider, opts...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -219,6 +244,16 @@ func TestDiscovery_AuthenticatedRecordSnapshotRefreshAndAcceptance(t *testing.T)
 			if profiles, _ := f.requestCount(); profiles != 1 {
 				t.Fatalf("profile snapshots = %d, want one per operation", profiles)
 			}
+			want := []string{"/log/dnsid-trust-profile", "/log/checkpoint", "/log/tile/entries/000.p/1", "/log/tile/0/000.p/1"}
+			if bundles {
+				want = []string{"/log/dnsid-trust-profile", "/log/streams/agent.example.com?format=bundle"}
+			}
+			f.mu.Lock()
+			got := strings.Join(f.requests, ",")
+			f.mu.Unlock()
+			if got != strings.Join(want, ",") {
+				t.Fatalf("unexpected verification requests: %s", got)
+			}
 			// Current HTTPS roots may change; checkpoint continuity must not reset.
 			f.rekey(t, bundles, [][]byte{f.entry})
 			verified, err := manager.RefreshDomain(context.Background(), "agent.example.com", dnsid.VerifyDomainOpts{})
@@ -234,6 +269,12 @@ func TestDiscovery_AuthenticatedRecordSnapshotRefreshAndAcceptance(t *testing.T)
 			}
 			if profiles, _ := f.requestCount(); profiles != 3 {
 				t.Fatalf("operation-time check did not rediscover roots: %d snapshots", profiles)
+			}
+			if _, err := manager.LoadDomainLog(context.Background(), verified); err != nil {
+				t.Fatal(err)
+			}
+			if profiles, _ := f.requestCount(); profiles != 4 {
+				t.Fatal("LoadDomainLog reused profile")
 			}
 			denied := f.verifier(t, registry, f.record, true)
 			if _, err := denied.VerifyDomain(context.Background(), "agent.example.com"); err == nil {
@@ -263,7 +304,7 @@ func TestDiscovery_RejectsInvalidOptionsAndReferencesWithoutIO(t *testing.T) {
 		return nil, nil
 	}}
 	for _, config := range []VerificationRegistryConfig{
-		{}, {Discovery: true}, {Discovery: true, MaxBundleLifetime: -1},
+		{}, {Discovery: true, MaxBundleLifetime: time.Minute, ScanSourceConfig: ScanSourceConfig{MaxEntryBundleBytes: defaultScanMaxBundleBytes + 1}}, {Discovery: true}, {Discovery: true, MaxBundleLifetime: -1},
 		{Discovery: true, MaxBundleLifetime: time.Minute, PolicyDocument: []byte("policy")},
 		{Discovery: true, MaxBundleLifetime: time.Minute, PolicyURL: "https://example.com/policy"},
 		{Discovery: true, MaxBundleLifetime: time.Minute, TrustProfiles: []TrustProfile{}},
@@ -275,6 +316,12 @@ func TestDiscovery_RejectsInvalidOptionsAndReferencesWithoutIO(t *testing.T) {
 		if !errors.As(err, &argumentErr) {
 			t.Fatalf("invalid config: %v", err)
 		}
+	}
+	weak := *fetcher
+	weak.guarantees = ResourceFetchGuarantees{HTTPSOnly: true}
+	var argumentErr *dnsid.ArgumentError
+	if _, err := NewVerificationRegistry(t.Context(), VerificationRegistryConfig{Discovery: true, MaxBundleLifetime: time.Minute, ResourceFetcher: &weak}); !errors.As(err, &argumentErr) {
+		t.Fatalf("unsafe fetcher: %v", err)
 	}
 	registry, err := NewVerificationRegistry(context.Background(), VerificationRegistryConfig{Discovery: true, MaxBundleLifetime: time.Minute, ResourceFetcher: fetcher})
 	if err != nil {
@@ -293,7 +340,29 @@ func TestDiscovery_RejectsInvalidOptionsAndReferencesWithoutIO(t *testing.T) {
 
 func TestDiscovery_RejectsInvalidProfilesWithoutEvidenceIO(t *testing.T) {
 	valid := testTrustProfile(t, "public", "https://example.com:8443/log")
+	logKey := strings.Fields(valid.PolicyDocument)[1]
+	witness, err := formatnote.VKeyToCosignatureV1(logKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	collision := []string{
+		"dnsid-stream-bundle+93b322ad+AdZm9o66KubFKmp/BhAh5TGNtCx/G8ag6ybj3+etAIxv",
+		"dnsid-stream-bundle+93b322ad+AfXD/J7/FsXWMYpns47ea9phYzkz7Zh9OnDqBq3oombb",
+	}
+	for _, key := range collision {
+		if _, err := note.NewVerifier(key); err != nil {
+			t.Fatal(err)
+		}
+	}
 	for name, mutate := range map[string]func(map[string]any){
+		"unknown URL":         func(p map[string]any) { p["policy_url"] = "https://other.example/" },
+		"unknown limit":       func(p map[string]any) { p["max_bytes"] = 1 },
+		"wrong origin":        func(p map[string]any) { p["tlog_policy"] = string(verificationPolicyDocument(t)) },
+		"unsupported log key": func(p map[string]any) { p["tlog_policy"] = strings.Replace(valid.PolicyDocument, logKey, witness, 1) },
+		"log witness overlap": func(p map[string]any) { p["tlog_policy"] = "log " + logKey + "\nwitness w " + witness + "\nquorum w\n" },
+		"repeated groups":     func(p map[string]any) { p["tlog_policy"] = oversizedPolicy(valid.PolicyDocument, "expansion") },
+		"duplicate key":       func(p map[string]any) { p["bundle_verifier_keys"] = []string{collision[0], collision[0]} },
+		"key ID collision":    func(p map[string]any) { p["bundle_verifier_keys"] = collision },
 		"scope":               func(p map[string]any) { p["scope"] = "testnet" },
 		"prefix":              func(p map[string]any) { p["log_prefix"] = "https://other.example/log" },
 		"version":             func(p map[string]any) { p["version"] = 2 },
@@ -319,14 +388,16 @@ func TestDiscovery_RejectsInvalidProfilesWithoutEvidenceIO(t *testing.T) {
 				}
 				return data, nil
 			}}
-			registry, err := NewVerificationRegistry(context.Background(), VerificationRegistryConfig{Discovery: true, MaxBundleLifetime: time.Minute, ResourceFetcher: fetcher})
+			store := NewMemoryTrustedC2spCheckpointStore()
+			registry, err := NewVerificationRegistry(context.Background(), VerificationRegistryConfig{Discovery: true, MaxBundleLifetime: time.Minute, ResourceFetcher: fetcher, TrustedCheckpointStore: store})
 			if err != nil {
 				t.Fatal(err)
 			}
 			reader, _ := registry.NewReader(Method + ":public:" + valid.LogPrefix + "#one")
 			_, err = reader.RebuildHistory(context.Background(), "agent.example.com")
-			var verificationErr *dnsid.VerificationError
-			if !errors.As(err, &verificationErr) || verificationErr.Transient() || fetches != 1 {
+			checkpointCode(t, err, dnsid.VerificationCodeInvalidEvidence, false)
+			requireOrigins(t, store, 0)
+			if fetches != 1 {
 				t.Fatalf("invalid profile: %v, fetches=%d", err, fetches)
 			}
 		})
@@ -335,19 +406,23 @@ func TestDiscovery_RejectsInvalidProfilesWithoutEvidenceIO(t *testing.T) {
 
 func TestDiscovery_SafeHTTPSFailuresAndRequiredBundleKeys(t *testing.T) {
 	f := newDiscoveryFixture(t, false)
+	store := NewMemoryTrustedC2spCheckpointStore()
 	for _, status := range []int{http.StatusFound, http.StatusNotFound, http.StatusInternalServerError, http.StatusOK} {
 		f.mu.Lock()
 		f.status = status
 		f.mu.Unlock()
-		registry, err := NewVerificationRegistry(context.Background(), VerificationRegistryConfig{Discovery: true, Transport: f.transport, MaxBundleLifetime: time.Minute, RequireStreamBundle: true})
+		registry, err := NewVerificationRegistry(context.Background(), VerificationRegistryConfig{Discovery: true, Transport: f.transport, MaxBundleLifetime: time.Minute, RequireStreamBundle: true, TrustedCheckpointStore: store})
 		if err != nil {
 			t.Fatal(err)
 		}
 		reader, _ := registry.NewReader(f.lr)
 		_, err = reader.RebuildHistory(context.Background(), "agent.example.com")
-		if err == nil {
-			t.Fatalf("accepted profile HTTP %d without bundle keys", status)
+		code := dnsid.VerificationCodeLogError
+		if status == http.StatusOK {
+			code = dnsid.VerificationCodeInvalidEvidence
 		}
+		checkpointCode(t, err, code, status == http.StatusInternalServerError)
+		requireOrigins(t, store, 0)
 	}
 	if _, all := f.requestCount(); all != 4 {
 		t.Fatalf("profile failure followed a redirect or used fallback: %d requests", all)
@@ -361,13 +436,21 @@ func TestDiscovery_SafeHTTPSFailuresAndRequiredBundleKeys(t *testing.T) {
 			t.Fatal(err)
 		}
 		reader, _ := registry.NewReader(f.lr)
-		if _, err := reader.RebuildHistory(context.Background(), "agent.example.com"); err == nil {
-			t.Fatal("accepted oversized profile or unsafe destination")
+		_, err = reader.RebuildHistory(t.Context(), discoveryDomain)
+		checkpointCode(t, err, dnsid.VerificationCodeLogError, false)
+		var fetch *ResourceFetchError
+		want := ResourceFetchUnsafeDestination
+		if config.MaxPolicyBytes != 0 {
+			want = ResourceFetchResponseLimit
+		}
+		if !errors.As(err, &fetch) || fetch.Kind != want {
+			t.Fatalf("got %v, want %v", err, want)
 		}
 	}
 }
 
-func TestDiscovery_MigrationDiscoversExactPredecessorOnce(t *testing.T) {
+func migrationFixtures(t *testing.T, bundles bool) (*discoveryFixture, *discoveryFixture) {
+	t.Helper()
 	previous := newDiscoveryFixture(t, false)
 	destination := newDiscoveryFixtureWithKeys(t, false, previous.entity, previous.publisher.KeyProvider())
 	config := VerificationRegistryConfig{
@@ -399,12 +482,21 @@ func TestDiscovery_MigrationDiscoversExactPredecessorOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	destination.rekey(t, false, [][]byte{entry})
+	destination.rekey(t, bundles, [][]byte{entry})
+	if bundles {
+		previous.rekey(t, true, [][]byte{previous.entry})
+	}
+	return previous, destination
+}
+
+func TestDiscovery_MigrationDiscoversExactPredecessorOnce(t *testing.T) {
+	previous, destination := migrationFixtures(t, false)
+	config := destination.discoveryConfig()
 
 	// The direct read above already admitted the predecessor in its own store.
 	store := NewMemoryTrustedC2spCheckpointStore()
 	config.TrustedCheckpointStore = store
-	registry, err = NewVerificationRegistry(context.Background(), config)
+	registry, err := NewVerificationRegistry(context.Background(), config)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -431,6 +523,58 @@ func TestDiscovery_MigrationDiscoversExactPredecessorOnce(t *testing.T) {
 	if store.discoveredOrigins != 2 || len(store.checkpoints) != 2 {
 		t.Fatal("approved migration did not admit both origins")
 	}
+}
+
+func TestDiscovery_ChangedProfilePreservesContinuity(t *testing.T) {
+	f := newDiscoveryFixture(t, false)
+	store := NewMemoryTrustedC2spCheckpointStore()
+	reader, _ := f.registry(t, store).NewReader(f.lr)
+	read := func() error { _, err := reader.RebuildHistory(t.Context(), discoveryDomain); return err }
+	if err := read(); err != nil {
+		t.Fatal(err)
+	}
+	origin := strings.TrimPrefix(f.prefix, "https://")
+	old := store.checkpoints[origin]
+	for _, tc := range []struct {
+		entries [][]byte
+		code    dnsid.VerificationCode
+	}{
+		{nil, dnsid.VerificationCodeLogRollback},
+		{[][]byte{[]byte("noise")}, dnsid.VerificationCodeLogFork},
+		{[][]byte{[]byte("noise"), f.entry}, dnsid.VerificationCodeLogInconsistent},
+	} {
+		f.rekey(t, false, tc.entries)
+		_, err := reader.VerifyNonRevocation(t.Context(), discoveryDomain, time.Now())
+		requirePermanentCode(t, err, tc.code)
+		if !trustedCheckpointsEqual(old, store.checkpoints[origin]) {
+			t.Fatal("changed profile reset retained checkpoint")
+		}
+	}
+	f.requireProfiles(t, 4)
+}
+
+func TestDiscovery_TestnetQuorumNoneCannotSupplyTime(t *testing.T) {
+	f := newDiscoveryFixture(t, false)
+	f.lr = strings.Replace(f.lr, ":public:", ":testnet:", 1)
+	f.issue(t, false)
+	profile := f.profile
+	profile.PolicyDocument = strings.Split(profile.PolicyDocument, "witness")[0] + "quorum none\n"
+	f.resources["/log/dnsid-trust-profile"], _ = json.Marshal(profile)
+	store := NewMemoryTrustedC2spCheckpointStore()
+	cfg := f.discoveryConfig()
+	cfg.CheckpointMaxAge = 0
+	cfg.TrustedCheckpointStore = store
+	registry, err := NewVerificationRegistry(t.Context(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader, _ := registry.NewReader(f.lr)
+	_, err = reader.RebuildHistory(t.Context(), discoveryDomain)
+	requirePermanentCode(t, err, dnsid.VerificationCodeInvalidEvidence)
+	if profiles, all := f.requestCount(); profiles != 1 || all != 4 {
+		t.Fatalf("quorum none did not reach lifecycle checks: %d requests", all)
+	}
+	requireOrigins(t, store, 0)
 }
 
 func TestDiscovery_ConcurrentReadersShareOneOperationProfile(t *testing.T) {
