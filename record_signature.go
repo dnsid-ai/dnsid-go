@@ -108,7 +108,7 @@ func signedRecordInput(version string, canonical []byte, chainRootThumbprint str
 		if len(component) > 0xFFFF {
 			return nil, fmt.Errorf("dnsid: signed record input component exceeds 65535 octets")
 		}
-		component_lengths[i] = uint16(len(component))
+		component_lengths[i] = uint16(len(component)) // #nosec G115 -- value is validated within uint16 bounds above.
 		size += 2 + int(component_lengths[i])
 	}
 	input := make([]byte, 0, size)
