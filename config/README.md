@@ -18,6 +18,58 @@ Merge is field-wise; lists replace and log trust is atomic. Operational key-sour
 fields replace as a group; `entityKeyPath` merges independently. Scalar zero values
 cannot clear other nonzero base values; edit the merged value to clear them.
 
+Log trust selects one of `discovery: true`, `managed: true`, `profiles`,
+`policyDocument` (code/environment only), or `policyUrl`. Managed trust can also
+include `profiles`; caller profiles cannot replace managed selectors or
+checkpoint origins. `profiles` must be a nonempty array of complete version 1
+trust-profile documents. Each profile has its own witness quorum and bundle
+keys; an empty bundle-key array selects the bounded scanner.
+
+Discovery trusts the advertised HTTPS endpoint to select current log, witness,
+and bundle-signing keys. It does not establish independent witness operation.
+Use a managed or pinned catalog if you need independent roots.
+
+To accept only a specified counterparty while allowing its choice of log:
+
+```json
+{
+  "dnsid": {
+    "verification": { "trustedEntities": [{ "governanceId": "partner.example" }] }
+  },
+  "logTrust": { "discovery": true }
+}
+```
+
+To allow any counterparty that passes mandatory verification:
+
+```json
+{ "logTrust": { "discovery": true } }
+```
+
+Omitting `trustedEntities` removes the entity restriction. An empty list rejects
+all counterparties. Each accepted counterparty can consume finite checkpoint
+capacity by introducing new logs. In both configurations, private-host allowances
+permit requests to counterparty-selected paths and ports on matching hosts
+before entity acceptance.
+
+Construction performs no discovery I/O. A blank `policyUrl` in a deployment
+file is invalid. Omit it when selecting discovery. New checkpoints, including
+migration predecessors, remain provisional until verification and any configured
+acceptance succeed.
+See the [dynamic verifier example](../examples/dynamic-log-trust/) for the trust
+limits. Explicit `false` values are rejected in deployment files. There is no
+environment switch for discovery or managed trust.
+
+`DNSID_LOG_TRUST_PROFILE_FILE` loads one profile as a one-element `Profiles`
+list. It replaces the whole trust section during merge, including discovery or
+managed entries. The config helper sets checkpoint age and bundle lifetime to
+10 minutes. Checkpoint state is in memory; durable storage must be configured in
+code by constructing and injecting a registry. Never share checkpoint storage
+between discovery and pinned/managed trust for the same origin. Discovery stores
+must persist `DiscoveryScope` with checkpoints and enforce finite admission;
+records without the expected marker fail closed. The loader does not migrate
+older discovery stores or initialize replacement storage.
+
 Registry configuration accepts `{"registry":{"registryUrl":"https://registry.example","api":"v2"}}`.
 The environment equivalent is `DNSID_REGISTRY_API=v2` alongside
 `DNSID_REGISTRY_URL`; omit the API or use `v1` for the original contract.

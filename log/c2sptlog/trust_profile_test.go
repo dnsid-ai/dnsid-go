@@ -39,7 +39,7 @@ func TestTrustProfileConfiguresRotationKeysAndExactLog(t *testing.T) {
 		t.Fatalf("ParseTrustProfile: %v", err)
 	}
 	registry, err := NewVerificationRegistry(context.Background(), VerificationRegistryConfig{
-		TrustProfile:      &profile,
+		TrustProfiles:     []TrustProfile{profile},
 		MaxBundleLifetime: time.Minute,
 	})
 	if err != nil {
@@ -123,7 +123,7 @@ func TestParseTrustProfileRejectsInvalidDocuments(t *testing.T) {
 func TestVerificationRegistryRejectsTrustProfileMixedWithDirectTrust(t *testing.T) {
 	profile := &TrustProfile{}
 	_, err := NewVerificationRegistry(context.Background(), VerificationRegistryConfig{
-		TrustProfile:   profile,
+		TrustProfiles:  []TrustProfile{*profile},
 		PolicyDocument: []byte("policy"),
 	})
 	if err == nil || !strings.Contains(err.Error(), "mutually exclusive") {

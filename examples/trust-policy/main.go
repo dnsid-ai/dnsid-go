@@ -25,7 +25,7 @@ func run(args []string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	registry, err := c2sptlog.NewVerificationRegistry(ctx, c2sptlog.VerificationRegistryConfig{
-		TrustProfile:      &profile,
+		TrustProfiles:     []c2sptlog.TrustProfile{profile},
 		CheckpointMaxAge:  10 * time.Minute,
 		MaxBundleLifetime: 5 * time.Minute,
 	})

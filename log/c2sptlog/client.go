@@ -121,7 +121,8 @@ type MigrationVerificationLimits struct {
 	MaxDepth int
 	// MaxHistoryEvents bounds all imported and destination events.
 	MaxHistoryEvents int
-	// MaxResponseBytes bounds the JSON-encoded MigrationVerificationResult.
+	// MaxResponseBytes bounds cumulative C2SP resource responses (including
+	// discovered profiles) and, separately, the encoded migration result.
 	MaxResponseBytes int64
 }
 
@@ -156,6 +157,7 @@ type preloadedHistory struct {
 	expires time.Time
 	now     func() time.Time
 	scan    *completeScan
+	budget  *migrationBudget
 	// complete is the evidence behind entries; VerifyNonRevocation reuses it while fresh.
 	complete *CompleteHistoryResult
 }
@@ -297,6 +299,10 @@ func enterMigration(ctx context.Context, event dnsidlog.LogEvent, currentLog str
 		return nil, limits, fmt.Errorf("dnsid: c2sp-tlog migration cycle contains %q", event.PreviousLog)
 	}
 	seen[event.PreviousLog] = struct{}{}
+	ctx, err := startMigrationBudget(ctx, limits.MaxResponseBytes)
+	if err != nil {
+		return nil, limits, err
+	}
 	next := &migrationPath{nextLog: event.PreviousLog, depth: depth + 1, seen: seen, limits: limits}
 	return context.WithValue(ctx, migrationPathContextKey{}, next), limits, nil
 }
@@ -743,7 +749,7 @@ func (c *Client) VerifyNonRevocation(ctx context.Context, domain string, at time
 	if c.policy.MaxCheckpointAge <= 0 {
 		return dnsidlog.LoggedStateEvidence{}, dnsid.NewVerificationError(dnsid.VerificationCodeInvalidEvidence, false, "dnsid: c2sp-tlog non-revocation requires a positive maximum checkpoint age", nil)
 	}
-	ctx = withScanEvidence(ctx)
+	ctx = c.readContext(ctx)
 	// Reuse the history verified for binding while MaxCheckpointAge still accepts it; a second fetch adds no freshness guarantee.
 	var completeHistory CompleteHistoryResult
 	if h := c.preloaded; h != nil && h.domain == domain && h.complete != nil && h.checkExpiry() == nil &&
@@ -938,7 +944,7 @@ func (c *Client) readEvent(ctx context.Context, ref dnsidlog.LogRef) (event dnsi
 	if wantRef.String() != c.ref.String() {
 		return dnsidlog.LogEvent{}, nil, dnsid.NewArgumentError("dnsid: c2sp-tlog final ref does not match client reference", nil)
 	}
-	ctx = withScanEvidence(ctx)
+	ctx = c.readContext(ctx)
 	proven, err := c.source.ReadEvent(ctx, ref)
 	if err != nil {
 		return dnsidlog.LogEvent{}, nil, logVerificationError(err, true)
@@ -992,7 +998,7 @@ func (c *Client) PreloadHistory(ctx context.Context, domain string) (dnsidlog.Lo
 	history := &preloadedHistory{ctx: ctx, domain: domain}
 	ctx, cancel := dnsid.VerificationContext(ctx)
 	defer cancel()
-	ctx = withScanEvidence(ctx)
+	ctx = c.readContext(ctx)
 	source := c.source
 	if fetched, ok := source.(*fetchedStreamBundleSource); ok {
 		bundle, fallback, err := fetched.load(ctx, c.ref, domain)
@@ -1032,6 +1038,7 @@ func (c *Client) PreloadHistory(ctx context.Context, domain string) (dnsidlog.Lo
 		return nil, logVerificationError(err, false)
 	}
 	history.entries, history.complete = complete.Entries, &complete
+	history.budget, _ = ctx.Value(migrationBudgetKey{}).(*migrationBudget)
 	if evidence, ok := ctx.Value(scanEvidenceKey{}).(*scanEvidence); ok {
 		history.scan = evidence.scan
 	}
@@ -1056,7 +1063,7 @@ func (c *Client) rebuildVerifiedHistory(ctx context.Context, domain string) (ver
 	if c == nil || c.source == nil {
 		return nil, nil, dnsid.NewArgumentError("dnsid: c2sp-tlog source is required", nil)
 	}
-	ctx = withScanEvidence(ctx)
+	ctx = c.readContext(ctx)
 	var entries []ProvenEntry
 	history := c.preloaded
 	if history != nil && history.domain == domain && history.ctx.Err() == nil {
@@ -1181,6 +1188,9 @@ func (c *Client) verifyHistoryEntries(ctx context.Context, domain string, entrie
 	events = append(events, priorHistory...)
 	for _, item := range accepted {
 		events = append(events, item.event)
+	}
+	if op := c.policy.admission; op != nil && ctx.Value(migrationPathContextKey{}) == nil {
+		op.linkHistory(c.ref, events)
 	}
 	return accepted, events, nil
 }

@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -13,17 +14,28 @@ import (
 	"golang.org/x/mod/sumdb/note"
 )
 
+const (
+	maxPolicyDirectives      = 4096
+	maxPolicyGroupReferences = 4096
+	maxPolicyGroupDepth      = 32
+	maxPolicyExpressionNodes = 4096
+)
+
 type checkpointQuorumRule struct {
 	none      bool
 	verifier  note.Verifier
 	threshold int
 	members   []*checkpointQuorumRule
+	depth     int
+	nodes     int
 }
 
 // ParsePolicy parses the official line-oriented C2SP tlog-policy format for a
 // verification-only client. Witness URLs are optional transport hints and are
 // ignored. Definitions are ordered: groups and quorum may reference only
-// preceding witnesses or groups.
+// preceding witnesses or groups. Policies permit at most 4096 directives and
+// group-member references, 32 nested groups, and 4096 expanded nodes per group.
+// Log and witness roles must use distinct public keys.
 func ParsePolicy(document []byte) (policyResult Policy, errResult error) {
 	defer func() {
 		if errResult != nil {
@@ -31,7 +43,9 @@ func ParsePolicy(document []byte) (policyResult Policy, errResult error) {
 		}
 	}()
 	components := make(map[string]*checkpointQuorumRule)
-	var logVerifier note.Verifier
+	logKeys, witnessKeys := make(map[string]bool), make(map[string]bool)
+	var directives, groupReferences int
+	var logVerifiers []note.Verifier
 	var witnesses []note.Verifier
 	var trustedPublicKeys [][]byte
 	var quorum *checkpointQuorumRule
@@ -50,23 +64,33 @@ func ParsePolicy(document []byte) (policyResult Policy, errResult error) {
 		fail := func(message string) (Policy, error) {
 			return Policy{}, fmt.Errorf("dnsid: invalid c2sp-tlog policy line %d: %s", lineNumber, message)
 		}
+		directives++
+		if directives > maxPolicyDirectives {
+			return fail("policy exceeds directive limit")
+		}
 		switch fields[0] {
 		case "log":
 			if len(fields) != 2 && len(fields) != 3 {
 				return fail("log requires a verifier key and optional URL")
 			}
-			if logVerifier != nil {
-				return fail("verification policy requires exactly one log key")
-			}
 			v, err := note.NewVerifier(fields[1])
 			if err != nil {
 				return fail("invalid log verifier key")
 			}
-			logVerifier = v
+			for _, existing := range logVerifiers {
+				if existing.Name() == v.Name() {
+					return fail("duplicate log origin")
+				}
+			}
+			logVerifiers = append(logVerifiers, v)
 			publicKey, err := signedNotePublicKey(fields[1])
 			if err != nil {
 				return fail("invalid log verifier key")
 			}
+			if witnessKeys[string(publicKey)] {
+				return fail("log and witness public-key roles overlap")
+			}
+			logKeys[string(publicKey)] = true
 			trustedPublicKeys = append(trustedPublicKeys, publicKey)
 		case "witness":
 			if len(fields) != 3 && len(fields) != 4 {
@@ -79,6 +103,14 @@ func ParsePolicy(document []byte) (policyResult Policy, errResult error) {
 			if _, exists := components[name]; exists {
 				return fail("duplicate witness or group name")
 			}
+			parts := strings.SplitN(fields[2], "+", 3)
+			if len(parts) != 3 {
+				return fail("invalid witness verifier key")
+			}
+			encoded, err := base64.StdEncoding.Strict().DecodeString(parts[2])
+			if err != nil || len(encoded) != 33 || encoded[0] != 0x04 {
+				return fail("witness key must use the 0x04 cosignature type")
+			}
 			v, err := formatnote.NewVerifierForCosignatureV1(fields[2])
 			if err != nil {
 				return fail("invalid witness verifier key")
@@ -88,8 +120,12 @@ func ParsePolicy(document []byte) (policyResult Policy, errResult error) {
 			if err != nil {
 				return fail("invalid witness verifier key")
 			}
+			if logKeys[string(publicKey)] {
+				return fail("log and witness public-key roles overlap")
+			}
+			witnessKeys[string(publicKey)] = true
 			trustedPublicKeys = append(trustedPublicKeys, publicKey)
-			components[name] = &checkpointQuorumRule{verifier: v}
+			components[name] = &checkpointQuorumRule{verifier: v, nodes: 1}
 		case "group":
 			if len(fields) < 4 {
 				return fail("group requires name, threshold, and members")
@@ -101,7 +137,12 @@ func ParsePolicy(document []byte) (policyResult Policy, errResult error) {
 			if _, exists := components[name]; exists {
 				return fail("duplicate witness or group name")
 			}
+			if len(fields)-3 > maxPolicyGroupReferences-groupReferences {
+				return fail("policy exceeds group-member reference limit")
+			}
+			groupReferences += len(fields) - 3
 			members := make([]*checkpointQuorumRule, 0, len(fields)-3)
+			depth, nodes := 1, 1
 			seen := make(map[string]bool)
 			for _, memberName := range fields[3:] {
 				if seen[memberName] {
@@ -112,13 +153,18 @@ func ParsePolicy(document []byte) (policyResult Policy, errResult error) {
 				if member == nil {
 					return fail("group references an unknown or later component")
 				}
+				depth = max(depth, member.depth+1)
+				if depth > maxPolicyGroupDepth || member.nodes > maxPolicyExpressionNodes-nodes {
+					return fail("group exceeds nesting or expanded-expression limit")
+				}
+				nodes += member.nodes
 				members = append(members, member)
 			}
 			threshold, err := parsePolicyThreshold(fields[2], len(members))
 			if err != nil {
 				return fail(err.Error())
 			}
-			components[name] = &checkpointQuorumRule{threshold: threshold, members: members}
+			components[name] = &checkpointQuorumRule{threshold: threshold, members: members, depth: depth, nodes: nodes}
 		case "quorum":
 			if len(fields) != 2 || quorum != nil {
 				return fail("policy requires exactly one quorum directive")
@@ -138,10 +184,10 @@ func ParsePolicy(document []byte) (policyResult Policy, errResult error) {
 	if err := scanner.Err(); err != nil {
 		return Policy{}, fmt.Errorf("dnsid: reading c2sp-tlog policy: %w", err)
 	}
-	if logVerifier == nil || quorum == nil {
-		return Policy{}, fmt.Errorf("dnsid: c2sp-tlog policy requires one log and one quorum directive")
+	if len(logVerifiers) == 0 || quorum == nil {
+		return Policy{}, fmt.Errorf("dnsid: c2sp-tlog policy requires at least one log and one quorum directive")
 	}
-	return Policy{LogVerifier: logVerifier, WitnessVerifiers: witnesses, WitnessQuorum: quorum.minimumSignatures(), quorumRule: quorum, trustedPublicKeys: trustedPublicKeys}, nil
+	return Policy{LogVerifier: logVerifiers[0], logVerifiers: logVerifiers, WitnessVerifiers: witnesses, WitnessQuorum: quorum.minimumSignatures(), quorumRule: quorum, trustedPublicKeys: trustedPublicKeys}, nil
 }
 
 func signedNotePublicKey(key string) ([]byte, error) {
@@ -198,18 +244,10 @@ func (r *checkpointQuorumRule) minimumSignatures() int {
 	for i, member := range r.members {
 		values[i] = member.minimumSignatures()
 	}
-	sortInts(values)
+	sort.Ints(values)
 	total := 0
 	for _, value := range values[:r.threshold] {
 		total += value
 	}
 	return total
-}
-
-func sortInts(values []int) {
-	for i := 1; i < len(values); i++ {
-		for j := i; j > 0 && values[j] < values[j-1]; j-- {
-			values[j], values[j-1] = values[j-1], values[j]
-		}
-	}
 }

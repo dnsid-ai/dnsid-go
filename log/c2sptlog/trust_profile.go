@@ -10,9 +10,10 @@ import (
 	"golang.org/x/mod/sumdb/note"
 )
 
-// TrustProfile binds one exact C2SP log to its independently distributed trust
-// policy and accepted stream-bundle signers. Runtime freshness and resource
-// limits remain caller configuration.
+// TrustProfile binds one exact C2SP log to its trust policy and accepted
+// stream-bundle signers. Profiles are independently supplied unless Discovery
+// explicitly delegates trust to the advertised HTTPS endpoint. Runtime
+// freshness and resource limits remain caller configuration.
 type TrustProfile struct {
 	Version            int      `json:"version"`
 	Scope              string   `json:"scope"`
@@ -26,8 +27,15 @@ func ParseTrustProfile(data []byte) (TrustProfile, error) {
 	if !utf8.Valid(data) {
 		return TrustProfile{}, dnsid.NewParseError("dnsid: parsing c2sp-tlog trust profile", fmt.Errorf("dnsid: trust profile must be UTF-8"))
 	}
-	if _, err := decodeJSONObject(data); err != nil {
+	object, err := decodeJSONObject(data)
+	if err != nil {
 		return TrustProfile{}, dnsid.NewParseError("dnsid: parsing c2sp-tlog trust profile", err)
+	}
+	if err := requireExactFields(object, "version", "scope", "log_prefix", "tlog_policy", "bundle_verifier_keys"); err != nil {
+		return TrustProfile{}, dnsid.NewParseError("dnsid: parsing c2sp-tlog trust profile", err)
+	}
+	if _, ok := object["bundle_verifier_keys"].([]any); !ok {
+		return TrustProfile{}, dnsid.NewParseError("dnsid: trust profile requires a bundle_verifier_keys array", nil)
 	}
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
@@ -57,11 +65,12 @@ func (p TrustProfile) validate() ([]note.Verifier, error) {
 	if err != nil {
 		return nil, err
 	}
-	if policy.LogVerifier == nil || policy.LogVerifier.Name() != origin {
-		return nil, fmt.Errorf("dnsid: c2sp-tlog trust profile policy does not match log prefix")
+	policy, err = policy.forOrigin(origin)
+	if err != nil {
+		return nil, err
 	}
-	if len(p.BundleVerifierKeys) == 0 {
-		return nil, fmt.Errorf("dnsid: c2sp-tlog trust profile needs a bundle verifier key")
+	if ref.Scope == "public" && policy.WitnessQuorum <= 0 {
+		return nil, fmt.Errorf("dnsid: public c2sp-tlog policy requires independent witness quorum")
 	}
 	verifiers := make([]note.Verifier, 0, len(p.BundleVerifierKeys))
 	seenKeys := make(map[string]bool, len(p.BundleVerifierKeys))

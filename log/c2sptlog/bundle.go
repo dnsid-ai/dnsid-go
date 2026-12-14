@@ -52,6 +52,8 @@ type StreamBundleTrust struct {
 	TrustedCheckpointStore TrustedC2spCheckpointStore
 	MigrationVerifier      MigrationVerifier
 	MigrationLimits        MigrationVerificationLimits
+	discoveryScope         string
+	admission              *discoveryOperation
 }
 
 // VerifiedStreamBundle is the result of VerifyStreamBundle: the verified
@@ -207,6 +209,9 @@ func (s *fetchedStreamBundleSource) load(ctx context.Context, reference Referenc
 	}
 	if verified.Reference.String() != reference.String() {
 		return nil, false, fmt.Errorf("dnsid: c2sp stream bundle lr does not match authenticated record")
+	}
+	if evidence, ok := ctx.Value(scanEvidenceKey{}).(*scanEvidence); ok {
+		evidence.bundle = verified.Source
 	}
 	return verified, false, nil
 }
@@ -413,6 +418,11 @@ func VerifyStreamBundle(ctx context.Context, data []byte, trust StreamBundleTrus
 	policy.Now = trust.Now
 	policy.MaxCheckpointAge = trust.MaxCheckpointAge
 	policy.ClockSkew = trust.ClockSkew
+	policy.discoveryScope = trust.discoveryScope
+	policy.admission = trust.admission
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 
 	checkpointText, err := bundleString(object, "checkpoint")
 	if err != nil {

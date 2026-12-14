@@ -361,12 +361,12 @@ func TestConstruct_TrustProfileFileUsesBundleLifetimeDefault(t *testing.T) {
 	}
 	profilePath := filepath.Join(t.TempDir(), "trust.json")
 	writeJSON(t, profilePath, map[string]any{
-		"version": 1, "scope": "public", "log_prefix": "https://tlog.example/log",
+		"version": 1, "scope": "testnet", "log_prefix": "https://tlog.example/log",
 		"tlog_policy": string(policyDocument(t)), "bundle_verifier_keys": []string{bundleKey},
 	})
 	l := mustLoadEnv(t, map[string]string{"DNSID_LOG_TRUST_PROFILE_FILE": profilePath})
-	if l.LogTrust.Profile == nil || l.LogTrust.Profile.LogPrefix != "https://tlog.example/log" {
-		t.Fatalf("Profile = %+v", l.LogTrust.Profile)
+	if len(l.LogTrust.Profiles) != 1 || l.LogTrust.Profiles[0].LogPrefix != "https://tlog.example/log" {
+		t.Fatalf("Profiles = %+v", l.LogTrust.Profiles)
 	}
 	if _, err := Construct(context.Background(), l, Dependencies{}); err != nil {
 		t.Fatalf("Construct: %v", err)

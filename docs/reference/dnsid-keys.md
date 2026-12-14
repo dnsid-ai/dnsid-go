@@ -67,7 +67,7 @@ type EntityKeyRotation struct {
 ```
 
 <a name="EventListOptions"></a>
-## type [KeyAge](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L37>)
+## type [KeyAge](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L38>)
 
 KeyAge is a DNSid key\-age policy value.
 
