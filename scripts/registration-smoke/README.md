@@ -6,7 +6,7 @@ Run from the SDK checkout:
 DNSID_SMOKE_ALLOW_CREATE=1 ./scripts/test-registration.sh \
   /absolute/path/to/deployment.json \
   /absolute/path/to/private-smoke-state \
-  go-proof-retirement-unique-name
+  go-registration-unique-name
 ```
 
 Set `DNSID_API_KEY` in the environment for an organization credential; never put
@@ -60,17 +60,10 @@ and governance identifier are placeholders. See `foundry/README.md` and
    ID and initial public key, a complete recovery document, and protocol ACTIVE
    verified by the SDK's normal DNS/HTTPS/lifecycle-log checks. Registry READY
    alone cannot pass. Each process has a ten-minute deadline.
-3. **Ordinary non-Live challenge:** create/replay a sandbox registration using a
-   separately persisted Ed25519 key, read its challenge, sign its decoded nonce,
-   submit through `HTTPRegistryClient.SubmitChallenge`, and require success plus
-   unchanged identity/domain on a fresh detail read. The HTTP guard requires
-   exactly one ordinary challenge request and zero retired proof requests.
-
-The current server's ordinary challenge endpoint is a compatibility route.
-Its acceptance does **not** prove that the server verified the signature, DNS
-control, or completed non-Live publication. Missing or expired challenges fail
-rather than silently skipping this case. A nonzero exit means the test did not
-pass; the sandbox case still runs if the Live case fails.
+3. **Sandbox registration:** create or replay with a separately persisted
+   Ed25519 key and confirm the ID and domain on a fresh detail read. The HTTP
+   guard rejects retired proof and challenge routes in every mode. The sandbox
+   check runs even if the Live check fails.
 
 The runner does not modify recovery JSON to simulate old `proof-pending` state;
 that load-time migration remains covered by the focused SDK tests. This test

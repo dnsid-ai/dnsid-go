@@ -35,7 +35,7 @@ log references, verification trust, or OIDC issuers.
 | Preparation | Keyed `/tlog/{event}/prepare` | Unkeyed `/prepare/{event}` |
 | Submission | Keyed `/tlog/events` | Unkeyed `/events`; exact-byte deduplication |
 | Revoke, retire, cancel | Existing behavior | Saved `stream_id` query condition protects replacement registrations |
-| Client signature publication, unregister, Live/proofs, onboarding, verification | Existing behavior | `UnsupportedRegistry` before a request |
+| Client signature publication, unregister, Live, onboarding, verification | Existing behavior | `UnsupportedRegistry` before a request |
 | Foundry | Supported | `UnsupportedRegistry` before provisioning, including with an injected client |
 
 V2 rejects GI/root/zone/tier/environment selectors, metadata, and a creation
@@ -53,6 +53,13 @@ A v2 cancel deletes a registration whose ISSUANCE was never submitted; a retried
 cancel returning HTTP 404 with `error: not_found` is done. Revoke before submission
 is refused. V2 maps the existing revocation reasons to specification codes;
 `RegistryRevocationReasonSuperseded` is v2-only.
+
+For v1 Live, pass an empty key to `CreateLiveAgent` for a single attempt.
+Keyed 201/202 responses must echo the registration key. HTTP 200 identifies
+an existing named agent and does not prove keyed replay. Use authenticated
+status for progress. At VERIFIED, submit bilateral ISSUANCE; at READY, recover
+the accepted entry. V2 requires submission during PROVISIONING before DNS
+publication. Treat creation-time `IssuanceEntry` as untrusted preparation bytes.
 
 Creation is not automatically retried. `RegistrationError` retains the exact
 request, registry target, and any decoded creation facts. V1 recovery requires

@@ -79,14 +79,27 @@ func TestActiveRejectsChangedOIDCIssuer(t *testing.T) {
 	}
 }
 
-func TestCreatePreservesFactsFromInvalidResponse(t *testing.T) {
+func TestCreateDoesNotBindRejectedResponse(t *testing.T) {
 	f := newFixture(t)
 	f.registry.createResponseErr = dnsid.NewValidationError("invalid replay domain", nil)
 	_, err := f.client.Create(context.Background(), "invalid-response")
 	outcome := requireKind(t, err, Integrity)
 	saved := f.document("invalid-response")
-	if outcome.IdentityID != "agent-id" || saved.IdentityID != "agent-id" || saved.RequestID != f.registry.requestID || saved.Domain != "" {
-		t.Fatalf("validation failure lost creation facts or accepted invalid domain: %+v", saved)
+	if outcome.IdentityID != "" || saved.IdentityID != "" || saved.RequestID != f.registry.requestID || saved.Domain != "" {
+		t.Fatalf("rejected creation changed saved identity: %+v", saved)
+	}
+	f.registry.createResponseErr = nil
+	f.registry.converged = true
+	id, err := f.client.Create(t.Context(), "invalid-response")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := id.Active(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	doc := f.document("invalid-response")
+	if doc.SchemaVersion != 1 || doc.RequestID != saved.RequestID || doc.RequestID == "" || doc.Issuance.Operation.IdempotencyKey != IssuanceKey(saved.RequestID) {
+		t.Fatal("named convergence replaced durable registration or issuance key")
 	}
 }
 
