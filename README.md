@@ -1,5 +1,7 @@
 # dnsid-go
 
+**[Upgrade to 0.52.0](UPGRADING-0.52.0.md)** — Check AWS key IDs and finish pending rotations before upgrading.
+
 **The Go SDK for DNSid — verify who an agent is, who governs it, and whether it's still live,
 straight from DNS.**
 
