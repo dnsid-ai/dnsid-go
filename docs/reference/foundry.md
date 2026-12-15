@@ -94,16 +94,16 @@ type Client struct {
 ```
 
 <a name="New"></a>
-### func [New](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/foundry.go#L59>)
+### func [New](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/foundry.go#L62>)
 
 ```go
 func New(loaded config.Loaded, deps Dependencies) (*Client, error)
 ```
 
-New validates configuration without discovery, provisioning, or registration. LoadDeploymentFile and Merge can supply file and code configuration explicitly.
+New validates configuration without discovery, provisioning, or registration. LoadDeploymentFile and Merge can supply file and code configuration explicitly. When neither loaded.LogTrust nor deps.LogRegistry is set, New defaults to DNSid\-managed log trust \(LogTrust.Managed = true\) and persists that resolved binding in recovery state.
 
 <a name="Client.Create"></a>
-### func \(\*Client\) [Create](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/foundry.go#L233>)
+### func \(\*Client\) [Create](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/foundry.go#L241>)
 
 ```go
 func (c *Client) Create(ctx context.Context, name string) (identity *FoundryIdentity, err error)
@@ -256,7 +256,7 @@ func (s *FileFoundryStore) Lock(ctx context.Context, key OperationKey) (FoundryL
 Lock waits for the cross\-process lock until ctx expires. OS locks are also exclusive between independently opened file descriptors in the same process.
 
 <a name="FoundryIdentity"></a>
-## type [FoundryIdentity](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/foundry.go#L178-L189>)
+## type [FoundryIdentity](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/foundry.go#L186-L197>)
 
 FoundryIdentity is a durable identity handle. Observation accessors are safe during Sign and Active. Domain never changes after Create returns the handle.
 
@@ -267,16 +267,16 @@ type FoundryIdentity struct {
 ```
 
 <a name="Create"></a>
-### func [Create](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/foundry.go#L159>)
+### func [Create](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/foundry.go#L167>)
 
 ```go
 func Create(ctx context.Context, name string) (*FoundryIdentity, error)
 ```
 
-Create loads environment configuration and the separate DNSID\_API\_KEY secret. Applications with file configuration or injected dependencies use New\(...\).Create.
+Create loads environment configuration and the separate DNSID\_API\_KEY secret. When no log\-trust environment variable is set, New defaults to DNSid\-managed log trust. Applications with file configuration or injected dependencies use New\(...\).Create.
 
 <a name="FoundryIdentity.Active"></a>
-### func \(\*FoundryIdentity\) [Active](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/foundry.go#L677>)
+### func \(\*FoundryIdentity\) [Active](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/foundry.go#L685>)
 
 ```go
 func (i *FoundryIdentity) Active(ctx context.Context) (identity *FoundryIdentity, err error)
@@ -285,7 +285,7 @@ func (i *FoundryIdentity) Active(ctx context.Context) (identity *FoundryIdentity
 Active completes durable setup and makes a new, isolated public observation on every call. Cancellation preserves progress and does not cancel the identity.
 
 <a name="FoundryIdentity.Domain"></a>
-### func \(\*FoundryIdentity\) [Domain](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/foundry.go#L192>)
+### func \(\*FoundryIdentity\) [Domain](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/foundry.go#L200>)
 
 ```go
 func (i *FoundryIdentity) Domain() string
@@ -294,7 +294,7 @@ func (i *FoundryIdentity) Domain() string
 Domain returns the immutable registry\-assigned domain.
 
 <a name="FoundryIdentity.IdentityManager"></a>
-### func \(\*FoundryIdentity\) [IdentityManager](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/foundry.go#L211>)
+### func \(\*FoundryIdentity\) [IdentityManager](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/foundry.go#L219>)
 
 ```go
 func (i *FoundryIdentity) IdentityManager() (*dnsid.IdentityManager, error)
@@ -303,7 +303,7 @@ func (i *FoundryIdentity) IdentityManager() (*dnsid.IdentityManager, error)
 IdentityManager returns the manager sharing this handle's signing controller. It returns SigningPaused until the publication configuration is saved. All subsequent successful calls return the same instance.
 
 <a name="FoundryIdentity.RegistryStatus"></a>
-### func \(\*FoundryIdentity\) [RegistryStatus](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/foundry.go#L202>)
+### func \(\*FoundryIdentity\) [RegistryStatus](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/foundry.go#L210>)
 
 ```go
 func (i *FoundryIdentity) RegistryStatus() string
@@ -312,7 +312,7 @@ func (i *FoundryIdentity) RegistryStatus() string
 RegistryStatus returns the last control\-plane observation, not protocol state.
 
 <a name="FoundryIdentity.Sign"></a>
-### func \(\*FoundryIdentity\) [Sign](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/foundry.go#L224>)
+### func \(\*FoundryIdentity\) [Sign](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/foundry.go#L232>)
 
 ```go
 func (i *FoundryIdentity) Sign(data []byte) ([]byte, error)
@@ -321,7 +321,7 @@ func (i *FoundryIdentity) Sign(data []byte) ([]byte, error)
 Sign signs raw bytes without adding a JOSE or other application format.
 
 <a name="FoundryIdentity.State"></a>
-### func \(\*FoundryIdentity\) [State](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/foundry.go#L195>)
+### func \(\*FoundryIdentity\) [State](<https://github.com/dnsid-ai/dnsid-go/blob/main/foundry/foundry.go#L203>)
 
 ```go
 func (i *FoundryIdentity) State() dnsid.AgentState

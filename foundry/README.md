@@ -31,6 +31,11 @@ It creates identities and retains their keys and recovery state.
 `DNSID_API_KEY` credential. File and code configuration use `New(loaded, deps)`
 and its `Create` method. Both use the same workflow. Injected providers and log
 registries displace loaded selection and must be supplied again on recovery.
+When neither `LogTrust` nor an injected `LogRegistry` is supplied to `New`
+(including through `Create`), Foundry defaults to DNSid-managed log trust
+(`LogTrust.Managed = true`) and persists `{"managed":true}` in recovery state.
+Explicit valid `LogTrust` selections are preserved; explicit empty or invalid
+`LogTrust` values fail with `ArgumentError` without falling back to the default.
 Neither core nor configuration loading imports this package.
 
 Foundry create rejects configuration with ordinary identity fields, including

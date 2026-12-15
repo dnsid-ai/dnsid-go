@@ -56,6 +56,9 @@ type Client struct {
 
 // New validates configuration without discovery, provisioning, or registration.
 // LoadDeploymentFile and Merge can supply file and code configuration explicitly.
+// When neither loaded.LogTrust nor deps.LogRegistry is set, New defaults to
+// DNSid-managed log trust (LogTrust.Managed = true) and persists that resolved
+// binding in recovery state.
 func New(loaded config.Loaded, deps Dependencies) (*Client, error) {
 	if err := loaded.Registry.API.Validate(); err != nil {
 		return nil, err
@@ -97,6 +100,9 @@ func New(loaded config.Loaded, deps Dependencies) (*Client, error) {
 		loaded.KeySource = config.KeySource{}
 	}
 	if deps.LogRegistry == nil {
+		if !hasTrust(loaded.LogTrust) {
+			loaded.LogTrust.Managed = true
+		}
 		if err := validateTrust(loaded.LogTrust); err != nil {
 			return nil, err
 		}
@@ -155,7 +161,9 @@ func hasTrust(t config.LogTrust) bool {
 }
 
 // Create loads environment configuration and the separate DNSID_API_KEY secret.
-// Applications with file configuration or injected dependencies use New(...).Create.
+// When no log-trust environment variable is set, New defaults to DNSid-managed
+// log trust. Applications with file configuration or injected dependencies use
+// New(...).Create.
 func Create(ctx context.Context, name string) (*FoundryIdentity, error) {
 	ctx, cancel := operationContext(ctx, createTimeout)
 	defer cancel()
