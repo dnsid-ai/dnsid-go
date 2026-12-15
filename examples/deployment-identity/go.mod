@@ -4,8 +4,8 @@ go 1.26.10
 
 require (
 	github.com/aws/aws-sdk-go-v2/service/kms v1.65.0
-	github.com/dnsid-ai/dnsid-go v0.51.0
-	github.com/dnsid-ai/dnsid-go/key/aws v0.51.0
+	github.com/dnsid-ai/dnsid-go v0.52.0
+	github.com/dnsid-ai/dnsid-go/key/aws v0.52.0
 	github.com/lestrrat-go/jwx/v3 v3.5.1
 )
 
