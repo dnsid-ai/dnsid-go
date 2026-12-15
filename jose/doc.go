@@ -22,5 +22,19 @@
 // CreateJWS and VerifyJWS provide the same flow for compact JWS over
 // arbitrary payloads.
 //
+// CreateDPoPProof and VerifyDPoPProof implement RFC 9449 separately from
+// Profile. They use an explicit key and an embedded public JWK without DNS
+// discovery. Select standalone, token endpoint or protected resource before
+// processing the request. Never fall back to another purpose on failure.
+// Use distinct targets or a signed discriminator for standalone and token
+// endpoint proofs. Bind public-client refresh tokens to the original JKT and
+// check that binding in AfterSignature before replay commitment.
+//
+// Proofs require HTTPS. The default size limit is 8 KiB (maximum 1 MiB).
+// Verification accepts at most 1024 request fields totaling 2 MiB. Nonces
+// are limited to 1024 bytes. Key providers must bound their signing time.
+// Supply an overall context deadline across retries; otherwise each call
+// gets a 30-second deadline.
+//
 // See https://docs.dnsid.ai for protocol guides and account setup.
 package jose

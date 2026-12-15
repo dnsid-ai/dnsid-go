@@ -33,6 +33,10 @@ vd, claims, err := profile.VerifyJWT(ctx, token, jose.VerifyJWTOptions{ExpectedA
 
 CreateJWS and VerifyJWS provide the same flow for compact JWS over arbitrary payloads.
 
+CreateDPoPProof and VerifyDPoPProof implement RFC 9449 separately from Profile. They use an explicit key and an embedded public JWK without DNS discovery. Select standalone, token endpoint or protected resource before processing the request. Never fall back to another purpose on failure. Use distinct targets or a signed discriminator for standalone and token endpoint proofs. Bind public\-client refresh tokens to the original JKT and check that binding in AfterSignature before replay commitment.
+
+Proofs require HTTPS. The default size limit is 8 KiB \(maximum 1 MiB\). Verification accepts at most 1024 request fields totaling 2 MiB. Nonces are limited to 1024 bytes. Key providers must bound their signing time. Supply an overall context deadline across retries; otherwise each call gets a 30\-second deadline.
+
 See https://docs.dnsid.ai for protocol guides and account setup.
 
 <details><summary>Example</summary>
@@ -195,10 +199,24 @@ purpose: quickstart
 
 ## Index
 
+- [func AttachDPoPProof\(req \*http.Request, signer DPoPSigner, token string, state \*DPoPResourceState\) \(\*http.Request, error\)](<#AttachDPoPProof>)
+- [func ReadDPoPNonce\(h http.Header\) \(string, error\)](<#ReadDPoPNonce>)
+- [func ValidDPoPAccessToken\(token string\) bool](<#ValidDPoPAccessToken>)
 - [type Claims](<#Claims>)
 - [type Config](<#Config>)
   - [func \(c Config\) WithClockSkew\(skew time.Duration\) Config](<#Config.WithClockSkew>)
   - [func \(c Config\) WithMaxLifetime\(lifetime time.Duration\) Config](<#Config.WithMaxLifetime>)
+- [type CreateDPoPProofOptions](<#CreateDPoPProofOptions>)
+- [type CreatedDPoPProof](<#CreatedDPoPProof>)
+  - [func CreateDPoPProof\(ctx context.Context, o CreateDPoPProofOptions\) \(\*CreatedDPoPProof, error\)](<#CreateDPoPProof>)
+- [type DPoPPolicy](<#DPoPPolicy>)
+- [type DPoPProof](<#DPoPProof>)
+- [type DPoPPurpose](<#DPoPPurpose>)
+- [type DPoPRequestProof](<#DPoPRequestProof>)
+- [type DPoPResourceState](<#DPoPResourceState>)
+  - [func ReadDPoPResourceResponse\(resp \*http.Response, previous \*DPoPResourceState\) \(\*DPoPResourceState, error\)](<#ReadDPoPResourceResponse>)
+- [type DPoPSigner](<#DPoPSigner>)
+- [type DPoPTokenEvidence](<#DPoPTokenEvidence>)
 - [type JWTOptions](<#JWTOptions>)
   - [func \(o JWTOptions\) WithExpiry\(expiry time.Duration\) JWTOptions](<#JWTOptions.WithExpiry>)
 - [type Profile](<#Profile>)
@@ -209,8 +227,38 @@ purpose: quickstart
   - [func \(p \*Profile\) CreateJWT\(opts JWTOptions\) \(string, error\)](<#Profile.CreateJWT>)
   - [func \(p \*Profile\) VerifyJWS\(ctx context.Context, compact string, opts ...dnsid.VerifyDomainOpts\) \(\[\]byte, \*dnsid.VerifiedDomain, error\)](<#Profile.VerifyJWS>)
   - [func \(p \*Profile\) VerifyJWT\(ctx context.Context, tokenStr string, opts ...VerifyJWTOptions\) \(\*dnsid.VerifiedDomain, \*Claims, error\)](<#Profile.VerifyJWT>)
+- [type VerifiedDPoPProof](<#VerifiedDPoPProof>)
+  - [func VerifyDPoPProof\(ctx context.Context, o VerifyDPoPProofOptions\) \(\*VerifiedDPoPProof, error\)](<#VerifyDPoPProof>)
+- [type VerifyDPoPProofOptions](<#VerifyDPoPProofOptions>)
 - [type VerifyJWTOptions](<#VerifyJWTOptions>)
 
+
+<a name="AttachDPoPProof"></a>
+## func [AttachDPoPProof](<https://github.com/dnsid-ai/dnsid-go/blob/main/jose/dpop_http.go#L159>)
+
+```go
+func AttachDPoPProof(req *http.Request, signer DPoPSigner, token string, state *DPoPResourceState) (*http.Request, error)
+```
+
+AttachDPoPProof returns a signed clone after client defaults have been applied. Send it once with a redirect\-disabled client. A retry requires a fresh proof.
+
+<a name="ReadDPoPNonce"></a>
+## func [ReadDPoPNonce](<https://github.com/dnsid-ai/dnsid-go/blob/main/jose/dpop_http.go#L131>)
+
+```go
+func ReadDPoPNonce(h http.Header) (string, error)
+```
+
+ReadDPoPNonce returns a single response nonce, or empty if absent.
+
+<a name="ValidDPoPAccessToken"></a>
+## func [ValidDPoPAccessToken](<https://github.com/dnsid-ai/dnsid-go/blob/main/jose/dpop_http.go#L67>)
+
+```go
+func ValidDPoPAccessToken(token string) bool
+```
+
+ValidDPoPAccessToken checks token68 syntax, not token authenticity.
 
 <a name="Claims"></a>
 ## type [Claims](<https://github.com/dnsid-ai/dnsid-go/blob/main/jose/jose.go#L145-L168>)
@@ -280,6 +328,152 @@ func (c Config) WithMaxLifetime(lifetime time.Duration) Config
 ```
 
 WithMaxLifetime specifies a positive maximum lifetime.
+
+<a name="CreateDPoPProofOptions"></a>
+## type [CreateDPoPProofOptions](<https://github.com/dnsid-ai/dnsid-go/blob/main/jose/dpop.go#L81-L87>)
+
+CreateDPoPProofOptions describes the outgoing HTTPS request.
+
+```go
+type CreateDPoPProofOptions struct {
+    Purpose              DPoPPurpose
+    Method, URI          string
+    Signer               DPoPSigner
+    Nonce, AccessToken   string
+    AdvertisedAlgorithms []string // nil when the recipient did not advertise
+}
+```
+
+<a name="CreatedDPoPProof"></a>
+## type [CreatedDPoPProof](<https://github.com/dnsid-ai/dnsid-go/blob/main/jose/dpop.go#L192>)
+
+CreatedDPoPProof pairs the compact JWT with its actual signing key thumbprint.
+
+```go
+type CreatedDPoPProof struct{ Compact, JKT string }
+```
+
+<a name="CreateDPoPProof"></a>
+### func [CreateDPoPProof](<https://github.com/dnsid-ai/dnsid-go/blob/main/jose/dpop.go#L196>)
+
+```go
+func CreateDPoPProof(ctx context.Context, o CreateDPoPProofOptions) (*CreatedDPoPProof, error)
+```
+
+CreateDPoPProof signs one fresh request. It verifies the result against the embedded key so a concurrent provider rotation cannot produce a mismatched proof.
+
+<a name="DPoPPolicy"></a>
+## type [DPoPPolicy](<https://github.com/dnsid-ai/dnsid-go/blob/main/jose/dpop.go#L60-L69>)
+
+DPoPPolicy applies to one operation. Nil durations select defaults; skew and grace may be explicitly zero. Checks return an exclusive validity deadline \(zero for no additional deadline\) and must not consume replay state. BeforeSignature checks structure only. AfterSignature must finish trust and content checks before returning. ReplayKey defaults to JKT \+ ":" \+ jti.
+
+```go
+type DPoPPolicy struct {
+    Algorithms                      []dnsid.JoseAlg // nil permits EdDSA and ES256
+    MaxAge, FutureSkew, ReplayGrace *time.Duration  // defaults: 120s, 30s, 5s
+    MaxProofBytes, MaxJTIBytes      int             // defaults: 8192, 128
+    RawPath                         bool            // preserve dot segments and escapes; require exact htu
+    AllowedHeaders, AllowedClaims   []string        // signing extensions only
+    BeforeSignature                 func(context.Context, DPoPProof) (time.Time, error)
+    AfterSignature                  func(context.Context, DPoPRequestProof) (time.Time, error)
+    ReplayKey                       func(context.Context, DPoPRequestProof) (string, error)
+}
+```
+
+<a name="DPoPProof"></a>
+## type [DPoPProof](<https://github.com/dnsid-ai/dnsid-go/blob/main/jose/dpop.go#L36-L39>)
+
+DPoPProof contains the original signed objects, including Header\["jwk"\]. BeforeSignature receives an untrusted, isolated copy.
+
+```go
+type DPoPProof struct {
+    Header, Claims map[string]any
+    JWK            map[string]any
+}
+```
+
+<a name="DPoPPurpose"></a>
+## type [DPoPPurpose](<https://github.com/dnsid-ai/dnsid-go/blob/main/jose/dpop.go#L23>)
+
+DPoPPurpose is selected by the application, never inferred from the proof.
+
+```go
+type DPoPPurpose string
+```
+
+<a name="DPoPStandalone"></a>
+
+```go
+const (
+    // DPoPStandalone proves possession without presenting OAuth credentials.
+    DPoPStandalone DPoPPurpose = "standalone"
+    // DPoPTokenEndpoint permits separate OAuth client authentication.
+    DPoPTokenEndpoint DPoPPurpose = "token-endpoint"
+    // DPoPProtectedResource requires an access token and authenticated binding.
+    DPoPProtectedResource DPoPPurpose = "protected-resource"
+)
+```
+
+<a name="DPoPRequestProof"></a>
+## type [DPoPRequestProof](<https://github.com/dnsid-ai/dnsid-go/blob/main/jose/dpop.go#L48-L53>)
+
+DPoPRequestProof is an isolated snapshot for application trust and replay checks.
+
+```go
+type DPoPRequestProof struct {
+    VerifiedDPoPProof
+    Purpose     DPoPPurpose
+    Method, URI string
+    Headers     http.Header
+}
+```
+
+<a name="DPoPResourceState"></a>
+## type [DPoPResourceState](<https://github.com/dnsid-ai/dnsid-go/blob/main/jose/dpop_http.go#L140-L143>)
+
+DPoPResourceState belongs to one resource server, never an authorization server.
+
+```go
+type DPoPResourceState struct {
+    Origin, Nonce, Error string
+    Algorithms           []string
+}
+```
+
+<a name="ReadDPoPResourceResponse"></a>
+### func [ReadDPoPResourceResponse](<https://github.com/dnsid-ai/dnsid-go/blob/main/jose/dpop_http.go#L197>)
+
+```go
+func ReadDPoPResourceResponse(resp *http.Response, previous *DPoPResourceState) (*DPoPResourceState, error)
+```
+
+ReadDPoPResourceResponse updates nonce and algorithm hints without retrying. Pass the response from a redirect\-disabled client and that server's prior state.
+
+<a name="DPoPSigner"></a>
+## type [DPoPSigner](<https://github.com/dnsid-ai/dnsid-go/blob/main/jose/dpop.go#L73-L78>)
+
+DPoPSigner explicitly selects the proof key. Persist ExpectedJKT with bound credentials and supply it on every use, including refresh and retries.
+
+```go
+type DPoPSigner struct {
+    KeyProvider               dnsid.KeyProvider
+    ExpectedJKT               string
+    Policy                    DPoPPolicy
+    ExtraHeaders, ExtraClaims map[string]any
+}
+```
+
+<a name="DPoPTokenEvidence"></a>
+## type [DPoPTokenEvidence](<https://github.com/dnsid-ai/dnsid-go/blob/main/jose/dpop.go#L91-L94>)
+
+DPoPTokenEvidence must come from authenticated validation of the exact access token, including issuer, audience, activity and required permissions.
+
+```go
+type DPoPTokenEvidence struct {
+    JKT        string    // authenticated cnf.jkt
+    ValidUntil time.Time // required, exclusive
+}
+```
 
 <a name="JWTOptions"></a>
 ## type [JWTOptions](<https://github.com/dnsid-ai/dnsid-go/blob/main/jose/jose.go#L105-L120>)
@@ -387,6 +581,47 @@ func (p *Profile) VerifyJWT(ctx context.Context, tokenStr string, opts ...Verify
 ```
 
 VerifyJWT verifies a DNSid JOSE\-profile JWT through core domain verification.
+
+<a name="VerifiedDPoPProof"></a>
+## type [VerifiedDPoPProof](<https://github.com/dnsid-ai/dnsid-go/blob/main/jose/dpop.go#L42-L45>)
+
+VerifiedDPoPProof establishes key possession, not identity or authorization.
+
+```go
+type VerifiedDPoPProof struct {
+    DPoPProof
+    JKT string
+}
+```
+
+<a name="VerifyDPoPProof"></a>
+### func [VerifyDPoPProof](<https://github.com/dnsid-ai/dnsid-go/blob/main/jose/dpop.go#L381>)
+
+```go
+func VerifyDPoPProof(ctx context.Context, o VerifyDPoPProofOptions) (*VerifiedDPoPProof, error)
+```
+
+VerifyDPoPProof checks possession, binding and caller policy before committing replay state. It rejects excess work at 256 concurrent verifications per process. Callbacks must honor the context \(default deadline: 30 seconds\).
+
+<a name="VerifyDPoPProofOptions"></a>
+## type [VerifyDPoPProofOptions](<https://github.com/dnsid-ai/dnsid-go/blob/main/jose/dpop.go#L98-L109>)
+
+VerifyDPoPProofOptions must contain the original uncombined request headers and the external HTTPS URI from trusted configuration and the actual path.
+
+```go
+type VerifyDPoPProofOptions struct {
+    Purpose       DPoPPurpose
+    Method, URI   string
+    Headers       http.Header
+    Policy        DPoPPolicy
+    ExpectedNonce string                                                   // empty rejects unsolicited nonces
+    ValidateNonce func(context.Context, string) (time.Time, error)         // instead of ExpectedNonce
+    ValidateToken func(context.Context, string) (DPoPTokenEvidence, error) // resource only
+    // Atomically insert if absent through the inclusive deadline. Scope the store
+    // to the protection space and share it across replicas. Fail closed on capacity.
+    CheckAndRecord func(ctx context.Context, key string, retainUntil time.Time) (bool, error)
+}
+```
 
 <a name="VerifyJWTOptions"></a>
 ## type [VerifyJWTOptions](<https://github.com/dnsid-ai/dnsid-go/blob/main/jose/jose.go#L130-L142>)
