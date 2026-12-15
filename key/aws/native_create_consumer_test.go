@@ -160,9 +160,9 @@ func TestCreate_NativeConsumer(t *testing.T) {
 			if signs.Load() != 0 {
 				t.Fatal("pending application signing reached KMS")
 			}
-			firstJWK(t, provider.JWK(kid), firstARN, public)
+			firstJWK(t, provider.JWK(kid), public)
 			sig, err := provider.SignKey(kid, payload)
-			firstSignature(t, sig, err, firstARN, payload, public)
+			firstSignature(t, sig, err, payload, public)
 			if err := provider.Activate(kid); err != nil {
 				t.Fatal(err)
 			}
@@ -182,9 +182,9 @@ func TestCreate_NativeConsumer(t *testing.T) {
 			if !ok {
 				t.Fatal("missing operational public key")
 			}
-			firstJWK(t, key, firstARN, public)
+			firstJWK(t, key, public)
 			sig, err = manager.KeyProvider().Sign(payload)
-			firstSignature(t, sig, err, firstARN, payload, public)
+			firstSignature(t, sig, err, payload, public)
 			if creates.Load() != 1 || reads.Load() != 1 || signs.Load() != 2 || unexpected.Load() != 0 {
 				t.Fatalf("success calls create/read/sign/unexpected = %d/%d/%d/%d", creates.Load(), reads.Load(), signs.Load(), unexpected.Load())
 			}

@@ -147,7 +147,7 @@ func TestConfigFactory_OpensExistingKeys(t *testing.T) {
 				key := provider.JWK()
 				kid, _ := key.KeyID()
 				algorithm, _ := key.Algorithm()
-				if kid != reference || algorithm.String() != string(wantAlgorithm) {
+				if kid != testThumbprint(t, key) || algorithm.String() != string(wantAlgorithm) {
 					t.Fatalf("loaded key = %s/%s", kid, algorithm)
 				}
 			}

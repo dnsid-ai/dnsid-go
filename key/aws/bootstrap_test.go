@@ -44,7 +44,7 @@ func firstThumb(pub ed25519.PublicKey) string {
 	sum := sha256.Sum256([]byte(canonical))
 	return base64.RawURLEncoding.EncodeToString(sum[:])
 }
-func firstJWK(t *testing.T, k jwk.Key, kid string, pub ed25519.PublicKey) {
+func firstJWK(t *testing.T, k jwk.Key, pub ed25519.PublicKey) {
 	t.Helper()
 	if k == nil {
 		t.Fatal("missing public JWK")
@@ -57,7 +57,7 @@ func firstJWK(t *testing.T, k jwk.Key, kid string, pub ed25519.PublicKey) {
 	if err := json.Unmarshal(raw, &m); err != nil {
 		t.Fatal(err)
 	}
-	for name, want := range map[string]string{"kty": "OKP", "crv": "Ed25519", "x": base64.RawURLEncoding.EncodeToString(pub), "kid": kid, "alg": "EdDSA"} {
+	for name, want := range map[string]string{"kty": "OKP", "crv": "Ed25519", "x": base64.RawURLEncoding.EncodeToString(pub), "kid": firstThumb(pub), "alg": "EdDSA"} {
 		if m[name] != want {
 			t.Errorf("JWK %s=%v want %s", name, m[name], want)
 		}
@@ -71,12 +71,12 @@ func firstJWK(t *testing.T, k jwk.Key, kid string, pub ed25519.PublicKey) {
 		t.Fatal("wrong independent thumbprint")
 	}
 }
-func firstSignature(t *testing.T, s *dnsid.KeySignature, err error, kid string, payload []byte, pub ed25519.PublicKey) {
+func firstSignature(t *testing.T, s *dnsid.KeySignature, err error, payload []byte, pub ed25519.PublicKey) {
 	t.Helper()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s == nil || s.Kid != kid || s.Alg != dnsid.JoseAlgEdDSA || !ed25519.Verify(pub, payload, s.Signature) {
+	if s == nil || s.Kid != firstThumb(pub) || s.Alg != dnsid.JoseAlgEdDSA || !ed25519.Verify(pub, payload, s.Signature) {
 		t.Fatalf("invalid independent RAW signature: %+v", s)
 	}
 	if ed25519.Verify(pub, append(append([]byte(nil), payload...), '!'), s.Signature) {
@@ -198,27 +198,27 @@ func TestCreate_FirstKeyPendingActivateReopen(t *testing.T) {
 	if _, err := p.Sign([]byte("before activation")); err == nil {
 		t.Fatal("pending key signed as active")
 	}
-	firstJWK(t, p.JWK(firstARN), firstARN, pub)
+	firstJWK(t, p.JWK(firstARN), pub)
 	payload := []byte("KMS-first raw message\x00not a digest")
 	sig, err := p.SignKey(firstARN, payload)
-	firstSignature(t, sig, err, firstARN, payload, pub)
+	firstSignature(t, sig, err, payload, pub)
 	if err := p.Activate(firstARN); err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(p.ListKeyIds(), []string{firstARN}) {
+	if !reflect.DeepEqual(p.ListKeyIds(), []string{firstThumb(pub)}) {
 		t.Fatal("activation did not expose exactly new key")
 	}
 	sig, err = p.Sign(payload)
-	firstSignature(t, sig, err, firstARN, payload, pub)
+	firstSignature(t, sig, err, payload, pub)
 	cfg := firstConfig()
 	cfg.State = p.State()
 	reopened, err := awskms.Load(context.Background(), f, cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
-	firstJWK(t, reopened.JWK(), firstARN, pub)
+	firstJWK(t, reopened.JWK(), pub)
 	sig, err = reopened.Sign(payload)
-	firstSignature(t, sig, err, firstARN, payload, pub)
+	firstSignature(t, sig, err, payload, pub)
 	if f.creates != 1 || f.deletes != 0 {
 		t.Fatalf("creates=%d deletions=%d", f.creates, f.deletes)
 	}
@@ -263,7 +263,7 @@ func TestCreate_JWKWithErrorBeforeActivation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	firstJWK(t, key, firstARN, pub)
+	firstJWK(t, key, pub)
 	if !reflect.DeepEqual(p.State(), before) || before.ActiveKeyID != "" || !reflect.DeepEqual(before.PendingKeyIDs, []string{firstARN}) || len(p.ListKeyIds()) != 0 {
 		t.Fatal("public lookup changed pending/active state or listing")
 	}

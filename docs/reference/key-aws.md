@@ -186,7 +186,7 @@ type GetPublicKeyOutput struct {
 
 Provider is an AWS KMS\-backed implementation of \[dnsid.KeyProvider\]. Private key material stays in KMS: the provider fetches and caches public keys as JWKs and delegates every signing operation to the KMS Sign API.
 
-Key IDs \(kids\) are the canonical identifiers reported by KMS — normally key ARNs. Any KMS key identifier is accepted where a kid parameter allows it, but [State](<#State>), [Provider.ListKeyIds](<#Provider.ListKeyIds>), and \[dnsid.KeySignature\] always carry the canonical form. Rotation state is held in memory only; persist it with [Provider.State](<#Provider.State>). Provider is safe for concurrent use.
+Public key IDs \(kids\) are RFC 7638 SHA\-256 thumbprints. KMS calls and [State](<#State>) use canonical KMS identifiers, normally key ARNs. Methods that take a kid also accept the corresponding identifier from [Provider.State](<#Provider.State>). Persist rotation state with [Provider.State](<#Provider.State>). Provider is safe for concurrent use.
 
 ```go
 type Provider struct {
@@ -228,7 +228,7 @@ New constructs a [Provider](<#Provider>). It is equivalent to [Load](<#Load>).
 func (p *Provider) Activate(kid string) error
 ```
 
-Activate promotes a pending key to active and moves the previously active key to the retained list, implementing \[dnsid.KeyProvider\]. The kid may be any KMS identifier for the key; it returns an error if it does not resolve to a pending key.
+Activate promotes a pending key to active and moves the previously active key to the retained list, implementing \[dnsid.KeyProvider\]. The kid may be a thumbprint or KMS identifier; it returns an error if it does not resolve to a pending key.
 
 <a name="Provider.GenerateKey"></a>
 ### func \(\*Provider\) [GenerateKey](<https://github.com/dnsid-ai/dnsid-go/blob/main/key/aws/awskms.go#L454>)
@@ -237,7 +237,7 @@ Activate promotes a pending key to active and moves the previously active key to
 func (p *Provider) GenerateKey(alg dnsid.JoseAlg) (string, error)
 ```
 
-GenerateKey creates a new KMS signing key and records it as pending, implementing \[dnsid.KeyProvider\]. alg must match the JOSE algorithm the provider is configured for \(ES256 for ECDSA\_SHA\_256, EdDSA for ED25519\_SHA\_512\). On success it returns the canonical kid of the new key. If the new key fails post\-creation validation, the KMS key ID is returned alongside the error and, when Config.ScheduleDeletionOnPurge is set, deletion of the orphaned key is scheduled.
+GenerateKey creates a new KMS signing key and records it as pending, implementing \[dnsid.KeyProvider\]. alg must match the JOSE algorithm the provider is configured for \(ES256 for ECDSA\_SHA\_256, EdDSA for ED25519\_SHA\_512\). On success it returns the thumbprint of the new key. If the new key fails post\-creation validation, the KMS key ID is returned alongside the error and, when Config.ScheduleDeletionOnPurge is set, deletion of the orphaned key is scheduled.
 
 <a name="Provider.JWK"></a>
 ### func \(\*Provider\) [JWK](<https://github.com/dnsid-ai/dnsid-go/blob/main/key/aws/awskms.go#L329>)
@@ -273,7 +273,7 @@ ListKeyIds returns the active kid first, followed by retained kids, implementing
 func (p *Provider) Purge(kid string) error
 ```
 
-Purge removes a pending or retained key, implementing \[dnsid.KeyProvider\]. The kid must be the canonical form reported by [Provider.State](<#Provider.State>); the active key cannot be purged. When Config.ScheduleDeletionOnPurge is set, the underlying KMS key is scheduled for deletion after Config.DeletionWindowInDays days; if scheduling fails, the key is restored to its previous list and the error is returned.
+Purge removes a pending or retained key, implementing \[dnsid.KeyProvider\]. The kid may be a thumbprint or an identifier from [Provider.State](<#Provider.State>); the active key cannot be purged. When Config.ScheduleDeletionOnPurge is set, the underlying KMS key is scheduled for deletion after Config.DeletionWindowInDays days; if scheduling fails, the key is restored to its previous list and the error is returned.
 
 <a name="Provider.Sign"></a>
 ### func \(\*Provider\) [Sign](<https://github.com/dnsid-ai/dnsid-go/blob/main/key/aws/awskms.go#L378>)
@@ -291,7 +291,7 @@ Sign signs payload with the active key using the configured algorithm, implement
 func (p *Provider) SignKey(kid string, payload []byte) (*dnsid.KeySignature, error)
 ```
 
-SignKey signs payload with a specific key, implementing \[dnsid.KeyProvider\]. The kid may be any KMS identifier for the key; it must resolve to the active key or a pending key. Signing with a retained key returns an argument error, and signature encoding follows the rules documented on [Provider.Sign](<#Provider.Sign>).
+SignKey signs payload with a specific key, implementing \[dnsid.KeyProvider\]. The kid may be a thumbprint or KMS identifier; it must resolve to the active key or a pending key. Signing with a retained key returns an argument error, and signature encoding follows the rules documented on [Provider.Sign](<#Provider.Sign>).
 
 <a name="Provider.State"></a>
 ### func \(\*Provider\) [State](<https://github.com/dnsid-ai/dnsid-go/blob/main/key/aws/awskms.go#L317>)
@@ -309,7 +309,7 @@ State returns a copy of the provider's current rotation state, with all key IDs 
 func (p *Provider) Supersede(kid string) error
 ```
 
-Supersede removes a retained key after a completed rotation, implementing \[dnsid.KeyProvider\]. The kid must be the canonical form reported by [Provider.State](<#Provider.State>) or [Provider.ListKeyIds](<#Provider.ListKeyIds>); if it does not name a retained key, Supersede returns an argument error. Removal follows the rules documented on [Provider.Purge](<#Provider.Purge>).
+Supersede removes a retained key after a completed rotation, implementing \[dnsid.KeyProvider\]. The kid must be an identifier from [Provider.State](<#Provider.State>) or [Provider.ListKeyIds](<#Provider.ListKeyIds>); if it does not name a retained key, Supersede returns an argument error. Removal follows the rules documented on [Provider.Purge](<#Provider.Purge>).
 
 <a name="SDKClient"></a>
 ## type [SDKClient](<https://github.com/dnsid-ai/dnsid-go/blob/main/key/aws/awskms.go#L154>)

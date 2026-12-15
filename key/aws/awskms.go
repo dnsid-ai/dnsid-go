@@ -7,6 +7,7 @@ import (
 	"crypto/elliptic"
 	"crypto/sha256"
 	"crypto/x509"
+	"encoding/base64"
 	"fmt"
 	"strings"
 	"sync"
@@ -210,11 +211,10 @@ func (c SDKClient) ScheduleKeyDeletion(ctx context.Context, in ScheduleKeyDeleti
 // Private key material stays in KMS: the provider fetches and caches public
 // keys as JWKs and delegates every signing operation to the KMS Sign API.
 //
-// Key IDs (kids) are the canonical identifiers reported by KMS — normally key
-// ARNs. Any KMS key identifier is accepted where a kid parameter allows it,
-// but [State], [Provider.ListKeyIds], and [dnsid.KeySignature] always carry
-// the canonical form. Rotation state is held in memory only; persist it with
-// [Provider.State]. Provider is safe for concurrent use.
+// Public key IDs (kids) are RFC 7638 SHA-256 thumbprints. KMS calls and
+// [State] use canonical KMS identifiers, normally key ARNs. Methods that
+// take a kid also accept the corresponding identifier from [Provider.State].
+// Persist rotation state with [Provider.State]. Provider is safe for concurrent use.
 type Provider struct {
 	mu     sync.RWMutex
 	client Client
@@ -300,10 +300,10 @@ func Create(ctx context.Context, client Client, cfg Config) (*Provider, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	kid, err := p.createKey(ctx, false)
-	if err != nil {
+	if _, err := p.createKey(ctx, false); err != nil {
 		return nil, err
 	}
+	kid := p.state.PendingKeyIDs[0]
 	reference, err := arn.Parse(kid)
 	if err != nil || reference.Service != "kms" || reference.Partition == "" || reference.Region == "" || reference.AccountID == "" || !strings.HasPrefix(reference.Resource, "key/") || len(reference.Resource) <= len("key/") || strings.ContainsAny(kid, " \t\r\n#") {
 		return nil, fmt.Errorf("dnsid/awskms: created key %q has no immutable KMS key ARN", kid)
@@ -339,7 +339,7 @@ func (p *Provider) JWKWithError(kidOpt ...string) (jwk.Key, error) {
 	p.mu.RLock()
 	kid := p.state.ActiveKeyID
 	if len(kidOpt) > 0 {
-		kid = kidOpt[0]
+		kid = p.kmsIDLocked(kidOpt[0])
 	}
 	if kid == "" || (kid != p.state.ActiveKeyID && !contains(p.state.RetainedKeyIDs, kid) && !contains(p.state.PendingKeyIDs, kid)) {
 		p.mu.RUnlock()
@@ -353,7 +353,14 @@ func (p *Provider) JWKWithError(kidOpt ...string) (jwk.Key, error) {
 
 	ctx, cancel := p.operationContext()
 	defer cancel()
-	return p.publicJWK(ctx, kid)
+	canonical, key, err := p.fetchKey(ctx, kid)
+	if err != nil {
+		return nil, err
+	}
+	if canonical != kid {
+		return nil, fmt.Errorf("dnsid/awskms: unexpected key %q", canonical)
+	}
+	return key, nil
 }
 
 // ListKeyIds returns the active kid first, followed by retained kids,
@@ -363,9 +370,12 @@ func (p *Provider) ListKeyIds() []string {
 	defer p.mu.RUnlock()
 	ids := make([]string, 0, 1+len(p.state.RetainedKeyIDs))
 	if p.state.ActiveKeyID != "" {
-		ids = append(ids, p.state.ActiveKeyID)
+		ids = append(ids, p.kidLocked(p.state.ActiveKeyID))
 	}
-	return append(ids, p.state.RetainedKeyIDs...)
+	for _, id := range p.state.RetainedKeyIDs {
+		ids = append(ids, p.kidLocked(id))
+	}
+	return ids
 }
 
 // Sign signs payload with the active key using the configured algorithm,
@@ -383,13 +393,13 @@ func (p *Provider) Sign(payload []byte) (*dnsid.KeySignature, error) {
 }
 
 // SignKey signs payload with a specific key, implementing
-// [dnsid.KeyProvider]. The kid may be any KMS identifier for the key; it must
+// [dnsid.KeyProvider]. The kid may be a thumbprint or KMS identifier; it must
 // resolve to the active key or a pending key. Signing with a retained key
 // returns an argument error, and signature encoding follows the rules
 // documented on [Provider.Sign].
 func (p *Provider) SignKey(kid string, payload []byte) (*dnsid.KeySignature, error) {
 	ctx, cancel := p.operationContext()
-	canonical, err := p.canonicalKid(ctx, kid)
+	canonical, err := p.resolveKMSID(ctx, kid)
 	cancel()
 	if err != nil {
 		return nil, err
@@ -409,7 +419,11 @@ func (p *Provider) signKey(kid string, payload []byte) (*dnsid.KeySignature, err
 	}
 	p.mu.RLock()
 	alg := p.cfg.Algorithm
+	publicKid := p.kidLocked(kid)
 	p.mu.RUnlock()
+	if publicKid == "" {
+		return nil, dnsid.NewArgumentError("dnsid/awskms: unknown signing key", nil)
+	}
 
 	msg, digest, err := signingMessage(payload, alg)
 	if err != nil {
@@ -424,8 +438,8 @@ func (p *Provider) signKey(kid string, payload []byte) (*dnsid.KeySignature, err
 	if out.Algorithm != "" && out.Algorithm != alg {
 		return nil, fmt.Errorf("dnsid/awskms: signing algorithm mismatch: expected %s, got %s", alg, out.Algorithm)
 	}
-	if out.KeyID != "" {
-		signed, err := p.canonicalKid(ctx, out.KeyID)
+	if out.KeyID != "" && out.KeyID != kid {
+		signed, _, err := p.fetchKey(ctx, out.KeyID)
 		if err != nil {
 			return nil, err
 		}
@@ -441,13 +455,13 @@ func (p *Provider) signKey(kid string, payload []byte) (*dnsid.KeySignature, err
 	if err != nil {
 		return nil, err
 	}
-	return &dnsid.KeySignature{Kid: kid, Alg: jose, Signature: sig}, nil
+	return &dnsid.KeySignature{Kid: publicKid, Alg: jose, Signature: sig}, nil
 }
 
 // GenerateKey creates a new KMS signing key and records it as pending,
 // implementing [dnsid.KeyProvider]. alg must match the JOSE algorithm the
 // provider is configured for (ES256 for ECDSA_SHA_256, EdDSA for
-// ED25519_SHA_512). On success it returns the canonical kid of the new key.
+// ED25519_SHA_512). On success it returns the thumbprint of the new key.
 // If the new key fails post-creation validation, the KMS key ID is returned
 // alongside the error and, when Config.ScheduleDeletionOnPurge is set,
 // deletion of the orphaned key is scheduled.
@@ -472,7 +486,7 @@ func (p *Provider) createKey(ctx context.Context, cleanup bool) (string, error) 
 	if out.KeyID == "" {
 		return "", fmt.Errorf("dnsid/awskms: CreateSigningKey returned no key ID")
 	}
-	kid, err := p.canonicalKid(ctx, out.KeyID)
+	kid, key, err := p.fetchKey(ctx, out.KeyID)
 	if err == nil && kid != out.KeyID {
 		// Native creation may return a bare key ID rather than its ARN.
 		// Canonicalization must preserve that exact resource, not adopt a
@@ -496,19 +510,22 @@ func (p *Provider) createKey(ctx context.Context, cleanup bool) (string, error) 
 		return out.KeyID, fmt.Errorf("dnsid/awskms: created key %q but validation failed: %w", out.KeyID, err)
 	}
 	p.mu.Lock()
+	defer p.mu.Unlock()
+	if err := p.cacheKeyLocked(kid, key); err != nil {
+		return out.KeyID, err
+	}
 	p.state.PendingKeyIDs = append(p.state.PendingKeyIDs, kid)
-	p.mu.Unlock()
-	return kid, nil
+	return p.kidLocked(kid), nil
 }
 
 // Activate promotes a pending key to active and moves the previously active
 // key to the retained list, implementing [dnsid.KeyProvider]. The kid may be
-// any KMS identifier for the key; it returns an error if it does not resolve
+// a thumbprint or KMS identifier; it returns an error if it does not resolve
 // to a pending key.
 func (p *Provider) Activate(kid string) error {
 	ctx, cancel := p.operationContext()
 	defer cancel()
-	canonical, err := p.canonicalKid(ctx, kid)
+	canonical, err := p.resolveKMSID(ctx, kid)
 	if err != nil {
 		return err
 	}
@@ -527,12 +544,13 @@ func (p *Provider) Activate(kid string) error {
 }
 
 // Supersede removes a retained key after a completed rotation, implementing
-// [dnsid.KeyProvider]. The kid must be the canonical form reported by
+// [dnsid.KeyProvider]. The kid must be an identifier from
 // [Provider.State] or [Provider.ListKeyIds]; if it does not name a retained
 // key, Supersede returns an argument error. Removal follows the rules
 // documented on [Provider.Purge].
 func (p *Provider) Supersede(kid string) error {
 	p.mu.RLock()
+	kid = p.kmsIDLocked(kid)
 	retained := contains(p.state.RetainedKeyIDs, kid)
 	p.mu.RUnlock()
 	if !retained {
@@ -542,13 +560,14 @@ func (p *Provider) Supersede(kid string) error {
 }
 
 // Purge removes a pending or retained key, implementing [dnsid.KeyProvider].
-// The kid must be the canonical form reported by [Provider.State]; the active
+// The kid may be a thumbprint or an identifier from [Provider.State]; the active
 // key cannot be purged. When Config.ScheduleDeletionOnPurge is set, the
 // underlying KMS key is scheduled for deletion after
 // Config.DeletionWindowInDays days; if scheduling fails, the key is restored
 // to its previous list and the error is returned.
 func (p *Provider) Purge(kid string) error {
 	p.mu.Lock()
+	kid = p.kmsIDLocked(kid)
 	if kid == p.state.ActiveKeyID {
 		p.mu.Unlock()
 		return fmt.Errorf("dnsid/awskms: cannot purge active key")
@@ -566,6 +585,7 @@ func (p *Provider) Purge(kid string) error {
 	}
 	schedule := p.cfg.ScheduleDeletionOnPurge
 	window := p.cfg.DeletionWindowInDays
+	key := p.cache[kid]
 	delete(p.cache, kid)
 	p.mu.Unlock()
 
@@ -577,6 +597,7 @@ func (p *Provider) Purge(kid string) error {
 	if err := p.client.ScheduleKeyDeletion(ctx, ScheduleKeyDeletionInput{KeyID: kid, PendingWindowInDays: window}); err != nil {
 		p.mu.Lock()
 		if kid != p.state.ActiveKeyID && !contains(p.state.RetainedKeyIDs, kid) && !contains(p.state.PendingKeyIDs, kid) {
+			p.cache[kid] = key
 			if retainedIdx >= 0 {
 				p.state.RetainedKeyIDs = append(p.state.RetainedKeyIDs, kid)
 			} else {
@@ -590,19 +611,19 @@ func (p *Provider) Purge(kid string) error {
 }
 
 func (p *Provider) canonicalizeState(ctx context.Context) error {
-	active, err := p.canonicalKid(ctx, p.state.ActiveKeyID)
+	active, err := p.loadKey(ctx, p.state.ActiveKeyID)
 	if err != nil {
 		return err
 	}
 	p.state.ActiveKeyID = active
 	for i, kid := range p.state.RetainedKeyIDs {
-		p.state.RetainedKeyIDs[i], err = p.canonicalKid(ctx, kid)
+		p.state.RetainedKeyIDs[i], err = p.loadKey(ctx, kid)
 		if err != nil {
 			return err
 		}
 	}
 	for i, kid := range p.state.PendingKeyIDs {
-		p.state.PendingKeyIDs[i], err = p.canonicalKid(ctx, kid)
+		p.state.PendingKeyIDs[i], err = p.loadKey(ctx, kid)
 		if err != nil {
 			return err
 		}
@@ -610,58 +631,89 @@ func (p *Provider) canonicalizeState(ctx context.Context) error {
 	return nil
 }
 
-func (p *Provider) canonicalKid(ctx context.Context, kid string) (string, error) {
-	key, err := p.publicJWK(ctx, kid)
+func (p *Provider) loadKey(ctx context.Context, ref string) (string, error) {
+	id, key, err := p.fetchKey(ctx, ref)
 	if err != nil {
 		return "", err
 	}
-	canonical, _ := key.KeyID()
-	return canonical, nil
+	return id, p.cacheKeyLocked(id, key)
 }
 
-func (p *Provider) publicJWK(ctx context.Context, kid string) (jwk.Key, error) {
-	if kid == "" || containsHash(kid) {
-		return nil, fmt.Errorf("dnsid/awskms: invalid key ID %q", kid)
+// The cache contains only keys in rotation state, indexed by canonical KMS ID.
+func (p *Provider) cacheKeyLocked(id string, key jwk.Key) error {
+	kid, _ := key.KeyID()
+	if p.cache[id] != nil || p.kmsIDLocked(kid) != kid {
+		return dnsid.NewArgumentError("dnsid/awskms: duplicate signing key", nil)
 	}
-	p.mu.RLock()
-	if key := p.cache[kid]; key != nil {
-		p.mu.RUnlock()
-		return cloneJWK(key)
-	}
-	p.mu.RUnlock()
+	p.cache[id] = key
+	return nil
+}
 
+func (p *Provider) kidLocked(id string) string {
+	if key := p.cache[id]; key != nil {
+		kid, _ := key.KeyID()
+		return kid
+	}
+	return ""
+}
+
+func (p *Provider) kmsIDLocked(kid string) string {
+	for id, key := range p.cache {
+		if thumb, _ := key.KeyID(); thumb == kid {
+			return id
+		}
+	}
+	return kid
+}
+
+func (p *Provider) resolveKMSID(ctx context.Context, kid string) (string, error) {
+	p.mu.RLock()
+	id := p.kmsIDLocked(kid)
+	known := p.cache[id] != nil
+	p.mu.RUnlock()
+	if known {
+		return id, nil
+	}
+	// SignKey and Activate also accept KMS aliases.
+	id, _, err := p.fetchKey(ctx, kid)
+	return id, err
+}
+
+func (p *Provider) fetchKey(ctx context.Context, kid string) (string, jwk.Key, error) {
+	if kid == "" || containsHash(kid) {
+		return "", nil, fmt.Errorf("dnsid/awskms: invalid key ID %q", kid)
+	}
+	// An unknown or superseded thumbprint is not a KMS reference.
+	if len(kid) == base64.RawURLEncoding.EncodedLen(sha256.Size) {
+		if _, err := base64.RawURLEncoding.DecodeString(kid); err == nil {
+			return "", nil, dnsid.NewArgumentError("dnsid/awskms: unknown public key thumbprint", nil)
+		}
+	}
 	out, err := p.client.GetPublicKey(ctx, GetPublicKeyInput{KeyID: kid})
 	if err != nil {
-		return nil, err
+		return "", nil, err
 	}
 	if out.KeyUsage != types.KeyUsageTypeSignVerify {
-		return nil, fmt.Errorf("dnsid/awskms: key %s is not SIGN_VERIFY", kid)
+		return "", nil, fmt.Errorf("dnsid/awskms: key %s is not SIGN_VERIFY", kid)
 	}
 	if out.KeySpec != p.cfg.KeySpec {
-		return nil, fmt.Errorf("dnsid/awskms: key spec mismatch: expected %s, got %s", p.cfg.KeySpec, out.KeySpec)
+		return "", nil, fmt.Errorf("dnsid/awskms: key spec mismatch: expected %s, got %s", p.cfg.KeySpec, out.KeySpec)
 	}
 	if !containsAlg(out.SigningAlgorithms, p.cfg.Algorithm) {
-		return nil, fmt.Errorf("dnsid/awskms: key %s does not support %s", kid, p.cfg.Algorithm)
+		return "", nil, fmt.Errorf("dnsid/awskms: key %s does not support %s", kid, p.cfg.Algorithm)
 	}
 	canonical := out.KeyID
 	if canonical == "" {
 		canonical = kid
 	}
 	if containsHash(canonical) {
-		return nil, fmt.Errorf("dnsid/awskms: key ID must not contain '#'")
+		return "", nil, fmt.Errorf("dnsid/awskms: key ID must not contain '#'")
 	}
-	key, err := spkiToJWK(out.PublicKey, p.cfg.Algorithm, canonical)
-	if err != nil {
-		return nil, err
-	}
-	p.mu.Lock()
-	p.cache[kid] = key
-	p.cache[canonical] = key
-	p.mu.Unlock()
-	return cloneJWK(key)
+	key, err := spkiToJWK(out.PublicKey, p.cfg.Algorithm)
+	return canonical, key, err
 }
 
-func spkiToJWK(spki []byte, alg types.SigningAlgorithmSpec, kid string) (jwk.Key, error) {
+func spkiToJWK(spki []byte, alg types.SigningAlgorithmSpec) (jwk.Key, error) {
 	pub, err := x509.ParsePKIXPublicKey(spki)
 	if err != nil {
 		return nil, fmt.Errorf("dnsid/awskms: parsing public key: %w", err)
@@ -685,7 +737,9 @@ func spkiToJWK(spki []byte, alg types.SigningAlgorithmSpec, kid string) (jwk.Key
 	if err != nil {
 		return nil, err
 	}
-	_ = key.Set(jwk.KeyIDKey, kid)
+	if err := jwk.AssignKeyID(key); err != nil {
+		return nil, err
+	}
 	_ = key.Set(jwk.AlgorithmKey, jwaAlg)
 	_ = key.Set(jwk.KeyUsageKey, string(jwk.ForSignature))
 	return key, nil
