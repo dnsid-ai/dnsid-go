@@ -70,7 +70,7 @@ Copyright 2026 Known Systems AI, Inc.
 
 
 <a name="Client"></a>
-## type [Client](<https://github.com/dnsid-ai/dnsid-go/blob/main/key/aws/awskms.go#L88-L100>)
+## type [Client](<https://github.com/dnsid-ai/dnsid-go/blob/main/key/aws/awskms.go#L89-L101>)
 
 Client is the narrow AWS KMS surface a [Provider](<#Provider>) depends on. [SDKClient](<#SDKClient>) adapts the AWS SDK for Go v2 KMS client; test doubles can implement Client directly.
 
@@ -91,7 +91,7 @@ type Client interface {
 ```
 
 <a name="Config"></a>
-## type [Config](<https://github.com/dnsid-ai/dnsid-go/blob/main/key/aws/awskms.go#L47-L83>)
+## type [Config](<https://github.com/dnsid-ai/dnsid-go/blob/main/key/aws/awskms.go#L48-L84>)
 
 Config configures a [Provider](<#Provider>). The zero value is not usable on its own: Load requires State.ActiveKeyID to identify an existing KMS signing key. [Load](<#Load>) applies the defaults documented on each field.
 
@@ -136,7 +136,7 @@ type Config struct {
 ```
 
 <a name="CreateSigningKeyInput"></a>
-## type [CreateSigningKeyInput](<https://github.com/dnsid-ai/dnsid-go/blob/main/key/aws/awskms.go#L104-L108>)
+## type [CreateSigningKeyInput](<https://github.com/dnsid-ai/dnsid-go/blob/main/key/aws/awskms.go#L105-L109>)
 
 CreateSigningKeyInput carries the parameters for Client.CreateSigningKey: the KMS key spec plus the description and tags to apply to the new key.
 
@@ -149,7 +149,7 @@ type CreateSigningKeyInput struct {
 ```
 
 <a name="CreateSigningKeyOutput"></a>
-## type [CreateSigningKeyOutput](<https://github.com/dnsid-ai/dnsid-go/blob/main/key/aws/awskms.go#L112>)
+## type [CreateSigningKeyOutput](<https://github.com/dnsid-ai/dnsid-go/blob/main/key/aws/awskms.go#L113>)
 
 CreateSigningKeyOutput reports the ID — preferably the ARN — of a newly created KMS key.
 
@@ -158,7 +158,7 @@ type CreateSigningKeyOutput struct{ KeyID string }
 ```
 
 <a name="GetPublicKeyInput"></a>
-## type [GetPublicKeyInput](<https://github.com/dnsid-ai/dnsid-go/blob/main/key/aws/awskms.go#L115>)
+## type [GetPublicKeyInput](<https://github.com/dnsid-ai/dnsid-go/blob/main/key/aws/awskms.go#L116>)
 
 GetPublicKeyInput identifies the KMS key to fetch with Client.GetPublicKey.
 
@@ -167,7 +167,7 @@ type GetPublicKeyInput struct{ KeyID string }
 ```
 
 <a name="GetPublicKeyOutput"></a>
-## type [GetPublicKeyOutput](<https://github.com/dnsid-ai/dnsid-go/blob/main/key/aws/awskms.go#L120-L126>)
+## type [GetPublicKeyOutput](<https://github.com/dnsid-ai/dnsid-go/blob/main/key/aws/awskms.go#L121-L127>)
 
 GetPublicKeyOutput carries a KMS key's DER\-encoded \(PKIX\) public key and the metadata the provider validates: the canonical key ID, key spec, key usage, and supported signing algorithms.
 
@@ -213,7 +213,7 @@ func Load(ctx context.Context, client Client, cfg Config) (*Provider, error)
 Load constructs a [Provider](<#Provider>) from an existing rotation state. It applies the defaults documented on [Config](<#Config>), then canonicalizes every key ID in cfg.State against KMS, verifying that each key exists, is a SIGN\_VERIFY key of the configured key spec, and supports the configured signing algorithm. It returns an error if client is nil, cfg.State.ActiveKeyID is empty, the algorithm is unsupported, cfg.KeySpec does not match the algorithm, or any state key fails validation.
 
 <a name="New"></a>
-### func [New](<https://github.com/dnsid-ai/dnsid-go/blob/main/key/aws/awskms.go#L796>)
+### func [New](<https://github.com/dnsid-ai/dnsid-go/blob/main/key/aws/awskms.go#L850>)
 
 ```go
 func New(ctx context.Context, client Client, cfg Config) (*Provider, error)
@@ -222,7 +222,7 @@ func New(ctx context.Context, client Client, cfg Config) (*Provider, error)
 New constructs a [Provider](<#Provider>). It is equivalent to [Load](<#Load>).
 
 <a name="Provider.Activate"></a>
-### func \(\*Provider\) [Activate](<https://github.com/dnsid-ai/dnsid-go/blob/main/key/aws/awskms.go#L508>)
+### func \(\*Provider\) [Activate](<https://github.com/dnsid-ai/dnsid-go/blob/main/key/aws/awskms.go#L525>)
 
 ```go
 func (p *Provider) Activate(kid string) error
@@ -231,7 +231,7 @@ func (p *Provider) Activate(kid string) error
 Activate promotes a pending key to active and moves the previously active key to the retained list, implementing \[dnsid.KeyProvider\]. The kid may be a thumbprint or KMS identifier; it returns an error if it does not resolve to a pending key.
 
 <a name="Provider.GenerateKey"></a>
-### func \(\*Provider\) [GenerateKey](<https://github.com/dnsid-ai/dnsid-go/blob/main/key/aws/awskms.go#L454>)
+### func \(\*Provider\) [GenerateKey](<https://github.com/dnsid-ai/dnsid-go/blob/main/key/aws/awskms.go#L468>)
 
 ```go
 func (p *Provider) GenerateKey(alg dnsid.JoseAlg) (string, error)
@@ -258,7 +258,7 @@ func (p *Provider) JWKWithError(kidOpt ...string) (jwk.Key, error)
 JWKWithError is like [Provider.JWK](<#Provider.JWK>) but reports fetch failures. It returns \(nil, nil\) when the kid is not known to the provider, and \(nil, err\) when the key could not be fetched from KMS or failed validation. Fetched public keys are cached for the life of the provider.
 
 <a name="Provider.ListKeyIds"></a>
-### func \(\*Provider\) [ListKeyIds](<https://github.com/dnsid-ai/dnsid-go/blob/main/key/aws/awskms.go#L361>)
+### func \(\*Provider\) [ListKeyIds](<https://github.com/dnsid-ai/dnsid-go/blob/main/key/aws/awskms.go#L368>)
 
 ```go
 func (p *Provider) ListKeyIds() []string
@@ -267,7 +267,7 @@ func (p *Provider) ListKeyIds() []string
 ListKeyIds returns the active kid first, followed by retained kids, implementing \[dnsid.KeyProvider\]. Pending kids are not listed.
 
 <a name="Provider.Purge"></a>
-### func \(\*Provider\) [Purge](<https://github.com/dnsid-ai/dnsid-go/blob/main/key/aws/awskms.go#L550>)
+### func \(\*Provider\) [Purge](<https://github.com/dnsid-ai/dnsid-go/blob/main/key/aws/awskms.go#L568>)
 
 ```go
 func (p *Provider) Purge(kid string) error
@@ -276,7 +276,7 @@ func (p *Provider) Purge(kid string) error
 Purge removes a pending or retained key, implementing \[dnsid.KeyProvider\]. The kid may be a thumbprint or an identifier from [Provider.State](<#Provider.State>); the active key cannot be purged. When Config.ScheduleDeletionOnPurge is set, the underlying KMS key is scheduled for deletion after Config.DeletionWindowInDays days; if scheduling fails, the key is restored to its previous list and the error is returned.
 
 <a name="Provider.Sign"></a>
-### func \(\*Provider\) [Sign](<https://github.com/dnsid-ai/dnsid-go/blob/main/key/aws/awskms.go#L378>)
+### func \(\*Provider\) [Sign](<https://github.com/dnsid-ai/dnsid-go/blob/main/key/aws/awskms.go#L388>)
 
 ```go
 func (p *Provider) Sign(payload []byte) (*dnsid.KeySignature, error)
@@ -285,7 +285,7 @@ func (p *Provider) Sign(payload []byte) (*dnsid.KeySignature, error)
 Sign signs payload with the active key using the configured algorithm, implementing \[dnsid.KeyProvider\]. Payloads up to 4096 bytes are sent to KMS as RAW messages; larger payloads are hashed locally with SHA\-256 and sent as a DIGEST, which is only possible for ECDSA\_SHA\_256 — larger Ed25519 payloads return an error. ECDSA signatures are converted from KMS's ASN.1 DER encoding to the raw R||S form JOSE requires, so the returned KeySignature is always JOSE\-ready.
 
 <a name="Provider.SignKey"></a>
-### func \(\*Provider\) [SignKey](<https://github.com/dnsid-ai/dnsid-go/blob/main/key/aws/awskms.go#L390>)
+### func \(\*Provider\) [SignKey](<https://github.com/dnsid-ai/dnsid-go/blob/main/key/aws/awskms.go#L400>)
 
 ```go
 func (p *Provider) SignKey(kid string, payload []byte) (*dnsid.KeySignature, error)
@@ -303,7 +303,7 @@ func (p *Provider) State() State
 State returns a copy of the provider's current rotation state, with all key IDs in canonical \(KMS\-reported\) form. Persist it and supply it back through [Config.State](<#Config>) to reconstruct the provider later.
 
 <a name="Provider.Supersede"></a>
-### func \(\*Provider\) [Supersede](<https://github.com/dnsid-ai/dnsid-go/blob/main/key/aws/awskms.go#L534>)
+### func \(\*Provider\) [Supersede](<https://github.com/dnsid-ai/dnsid-go/blob/main/key/aws/awskms.go#L551>)
 
 ```go
 func (p *Provider) Supersede(kid string) error
@@ -312,7 +312,7 @@ func (p *Provider) Supersede(kid string) error
 Supersede removes a retained key after a completed rotation, implementing \[dnsid.KeyProvider\]. The kid must be an identifier from [Provider.State](<#Provider.State>) or [Provider.ListKeyIds](<#Provider.ListKeyIds>); if it does not name a retained key, Supersede returns an argument error. Removal follows the rules documented on [Provider.Purge](<#Provider.Purge>).
 
 <a name="SDKClient"></a>
-## type [SDKClient](<https://github.com/dnsid-ai/dnsid-go/blob/main/key/aws/awskms.go#L154>)
+## type [SDKClient](<https://github.com/dnsid-ai/dnsid-go/blob/main/key/aws/awskms.go#L155>)
 
 SDKClient adapts an AWS SDK for Go v2 \*kms.Client to the [Client](<#Client>) interface.
 
@@ -321,7 +321,7 @@ type SDKClient struct{ Client *kms.Client }
 ```
 
 <a name="SDKClient.CreateSigningKey"></a>
-### func \(SDKClient\) [CreateSigningKey](<https://github.com/dnsid-ai/dnsid-go/blob/main/key/aws/awskms.go#L159>)
+### func \(SDKClient\) [CreateSigningKey](<https://github.com/dnsid-ai/dnsid-go/blob/main/key/aws/awskms.go#L160>)
 
 ```go
 func (c SDKClient) CreateSigningKey(ctx context.Context, in CreateSigningKeyInput) (CreateSigningKeyOutput, error)
@@ -330,7 +330,7 @@ func (c SDKClient) CreateSigningKey(ctx context.Context, in CreateSigningKeyInpu
 CreateSigningKey creates a SIGN\_VERIFY KMS key with the requested key spec, description, and tags. It returns the new key's ARN when KMS reports one, and the bare key ID otherwise.
 
 <a name="SDKClient.GetPublicKey"></a>
-### func \(SDKClient\) [GetPublicKey](<https://github.com/dnsid-ai/dnsid-go/blob/main/key/aws/awskms.go#L180>)
+### func \(SDKClient\) [GetPublicKey](<https://github.com/dnsid-ai/dnsid-go/blob/main/key/aws/awskms.go#L181>)
 
 ```go
 func (c SDKClient) GetPublicKey(ctx context.Context, in GetPublicKeyInput) (GetPublicKeyOutput, error)
@@ -339,7 +339,7 @@ func (c SDKClient) GetPublicKey(ctx context.Context, in GetPublicKeyInput) (GetP
 GetPublicKey fetches the public key and metadata of the KMS key named by in.KeyID.
 
 <a name="SDKClient.ScheduleKeyDeletion"></a>
-### func \(SDKClient\) [ScheduleKeyDeletion](<https://github.com/dnsid-ai/dnsid-go/blob/main/key/aws/awskms.go#L204>)
+### func \(SDKClient\) [ScheduleKeyDeletion](<https://github.com/dnsid-ai/dnsid-go/blob/main/key/aws/awskms.go#L205>)
 
 ```go
 func (c SDKClient) ScheduleKeyDeletion(ctx context.Context, in ScheduleKeyDeletionInput) error
@@ -348,7 +348,7 @@ func (c SDKClient) ScheduleKeyDeletion(ctx context.Context, in ScheduleKeyDeleti
 ScheduleKeyDeletion schedules the KMS key named by in.KeyID for deletion after in.PendingWindowInDays days.
 
 <a name="SDKClient.Sign"></a>
-### func \(SDKClient\) [Sign](<https://github.com/dnsid-ai/dnsid-go/blob/main/key/aws/awskms.go#L190>)
+### func \(SDKClient\) [Sign](<https://github.com/dnsid-ai/dnsid-go/blob/main/key/aws/awskms.go#L191>)
 
 ```go
 func (c SDKClient) Sign(ctx context.Context, in SignInput) (SignOutput, error)
@@ -357,7 +357,7 @@ func (c SDKClient) Sign(ctx context.Context, in SignInput) (SignOutput, error)
 Sign asks KMS to sign in.Message with in.KeyID, sending it as a RAW message or, when in.Digest is true, as a precomputed DIGEST.
 
 <a name="ScheduleKeyDeletionInput"></a>
-## type [ScheduleKeyDeletionInput](<https://github.com/dnsid-ai/dnsid-go/blob/main/key/aws/awskms.go#L148-L151>)
+## type [ScheduleKeyDeletionInput](<https://github.com/dnsid-ai/dnsid-go/blob/main/key/aws/awskms.go#L149-L152>)
 
 ScheduleKeyDeletionInput carries the parameters for Client.ScheduleKeyDeletion: the key to delete and the KMS pending\-deletion window in days.
 
@@ -369,7 +369,7 @@ type ScheduleKeyDeletionInput struct {
 ```
 
 <a name="SignInput"></a>
-## type [SignInput](<https://github.com/dnsid-ai/dnsid-go/blob/main/key/aws/awskms.go#L130-L135>)
+## type [SignInput](<https://github.com/dnsid-ai/dnsid-go/blob/main/key/aws/awskms.go#L131-L136>)
 
 SignInput carries the parameters for Client.Sign. When Digest is true, Message is a precomputed digest rather than the raw payload.
 
@@ -383,7 +383,7 @@ type SignInput struct {
 ```
 
 <a name="SignOutput"></a>
-## type [SignOutput](<https://github.com/dnsid-ai/dnsid-go/blob/main/key/aws/awskms.go#L139-L143>)
+## type [SignOutput](<https://github.com/dnsid-ai/dnsid-go/blob/main/key/aws/awskms.go#L140-L144>)
 
 SignOutput carries a KMS signature together with the key ID and signing algorithm KMS reports having used.
 
@@ -396,7 +396,7 @@ type SignOutput struct {
 ```
 
 <a name="State"></a>
-## type [State](<https://github.com/dnsid-ai/dnsid-go/blob/main/key/aws/awskms.go#L32-L42>)
+## type [State](<https://github.com/dnsid-ai/dnsid-go/blob/main/key/aws/awskms.go#L33-L43>)
 
 State records the key rotation state of a [Provider](<#Provider>): which KMS key is active, which retained keys remain published for verification, and which pending keys await activation. The provider does not persist state itself; capture it with [Provider.State](<#Provider.State>) and supply it back through [Config.State](<#Config>) when reconstructing the provider.
 
