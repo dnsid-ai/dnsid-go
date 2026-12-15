@@ -2,7 +2,7 @@
 
 This subpackage implements Known Foundry named caller-key Live creation, not
 generic DNSid registration. It remains gated until the server's named-Live
-requirements are released. There is no sandbox fallback, replacement flow, or
+requirements are released. There is no sandbox fallback or
 extra capability probe. Foundry requires the `v1` management contract, including
 for injected clients. Injected clients must retain `RegistryTarget()` through
 wrappers. Recovery documents save and validate `registryApi: "v1"` alongside
