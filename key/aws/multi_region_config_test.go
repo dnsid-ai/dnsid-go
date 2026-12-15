@@ -11,21 +11,52 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/kms/types"
 	dnsid "github.com/dnsid-ai/dnsid-go"
 	"github.com/dnsid-ai/dnsid-go/config"
+	"github.com/lestrrat-go/jwx/v3/jwk"
 )
 
-// Regional configuration preserves exact ARN binding. Mode: real-capable (AWS=loopback fake); mismatched response: fake-only.
+type legacyKidProvider struct {
+	dnsid.KeyProvider
+	legacyKid string
+}
+
+func (p legacyKidProvider) JWK(kid ...string) jwk.Key {
+	if len(kid) > 0 && kid[0] != p.legacyKid {
+		return nil
+	}
+	k := p.KeyProvider.JWK()
+	if k == nil {
+		return nil
+	}
+	_ = k.Set(jwk.KeyIDKey, p.legacyKid)
+	return k
+}
+
+func (p legacyKidProvider) ListKeyIds() []string { return []string{p.legacyKid} }
+
+func (p legacyKidProvider) Sign(payload []byte) (*dnsid.KeySignature, error) {
+	sig, err := p.KeyProvider.Sign(payload)
+	if err != nil {
+		return nil, err
+	}
+	sig.Kid = p.legacyKid
+	return sig, nil
+}
+
+// Regional configuration preserves exact ARN binding while exposing RFC 7638 thumbprint kids.
+// Mode: real-capable (AWS=loopback fake); mismatched response: fake-only.
 func TestConfigFactory_RegionalEd25519Binding(t *testing.T) {
 	for _, region := range []string{"us-east-1", "us-west-2"} {
 		reference := "arn:aws:kms:" + region + ":123456789012:key/mrk-0123456789abcdef0123456789abcdef"
 		for _, test := range []struct {
-			name             string
-			mismatch         bool
-			otherPublication bool
+			name              string
+			mismatch          bool
+			legacyPublication bool
+			otherRegionPub    bool
 		}{
-
-			{"EdDSA", false, false},
-			{"different ARN", true, false},
-			{"same public different publication ARN", false, true},
+			{"EdDSA", false, false, false},
+			{"different ARN", true, false, false},
+			{"same public legacy ARN publication", false, true, false},
+			{"same public regional thumbprint publication", false, false, true},
 		} {
 			t.Run(region+"/"+test.name, func(t *testing.T) {
 				// Mode: fake-only for AWS (official client, loopback GetPublicKey);
@@ -35,6 +66,7 @@ func TestConfigFactory_RegionalEd25519Binding(t *testing.T) {
 					t.Fatal(err)
 				}
 				private := ed25519.NewKeyFromSeed(seed)
+				wantThumb := independentThumb(t, private)
 				fake := &regionalFakeKMS{t, reference, private}
 				wantAlgorithm := dnsid.JoseAlgEdDSA
 				public, err := fake.GetPublicKey(context.Background(), GetPublicKeyInput{KeyID: reference})
@@ -48,18 +80,26 @@ func TestConfigFactory_RegionalEd25519Binding(t *testing.T) {
 				// Establish publication before configuration startup with the independent
 				// fixture provider. Startup itself still opens the official AWS client.
 				algorithm := types.SigningAlgorithmSpecEd25519Sha512
-				fixtureProvider, err := New(context.Background(), fake, Config{State: State{ActiveKeyID: reference}, Algorithm: algorithm})
+				baseFixture, err := New(context.Background(), fake, Config{State: State{ActiveKeyID: reference}, Algorithm: algorithm})
 				if err != nil {
 					t.Fatal(err)
 				}
-				if test.otherPublication {
+				var fixtureProvider dnsid.KeyProvider = baseFixture
+				if test.legacyPublication || test.otherRegionPub {
 					otherRegion := "us-east-1"
 					if region == otherRegion {
 						otherRegion = "us-west-2"
 					}
 					otherReference := strings.Replace(reference, region, otherRegion, 1)
 					published := openRegionalProvider(t, otherReference, private)
-					selectedKey, publishedKey := fixtureProvider.JWK(), published.JWK()
+					if published.State().ActiveKeyID != otherReference || baseFixture.State().ActiveKeyID != reference {
+						t.Fatal("regional fixtures must retain distinct regional KMS ARNs in State")
+					}
+					var pubProvider dnsid.KeyProvider = published
+					if test.legacyPublication {
+						pubProvider = legacyKidProvider{KeyProvider: published, legacyKid: otherReference}
+					}
+					selectedKey, publishedKey := baseFixture.JWK(), pubProvider.JWK()
 					selectedJSON, err := json.Marshal(selectedKey)
 					if err != nil {
 						t.Fatal(err)
@@ -80,10 +120,14 @@ func TestConfigFactory_RegionalEd25519Binding(t *testing.T) {
 							t.Fatalf("same-public fixture %s differs", member)
 						}
 					}
-					if selectedMaterial["kid"] != reference || publishedMaterial["kid"] != otherReference {
-						t.Fatal("fixture must expose distinct regional ARN kids")
+					if test.legacyPublication {
+						if selectedMaterial["kid"] != wantThumb || publishedMaterial["kid"] != otherReference {
+							t.Fatalf("legacy fixture kids = %v / %v, want %s / %s", selectedMaterial["kid"], publishedMaterial["kid"], wantThumb, otherReference)
+						}
+					} else if selectedMaterial["kid"] != wantThumb || publishedMaterial["kid"] != wantThumb {
+						t.Fatalf("regional thumbprint kids = %v / %v, want %s", selectedMaterial["kid"], publishedMaterial["kid"], wantThumb)
 					}
-					fixtureProvider = published
+					fixtureProvider = pubProvider
 				}
 				loaded, deps, calls := awsConfigFixture(t, source, public, fixtureProvider)
 				// The factory boundary has no publication input: a downstream binding
@@ -105,9 +149,9 @@ func TestConfigFactory_RegionalEd25519Binding(t *testing.T) {
 					if err == nil || provider != nil {
 						t.Fatal("factory accepted another immutable key reference")
 					}
-				} else if test.otherPublication {
+				} else if test.legacyPublication {
 					if err == nil || provider != nil || !strings.Contains(err.Error(), "configured operational key does not match verified local publication") {
-						t.Fatalf("same public material with different regional kid must reject publication binding: %v", err)
+						t.Fatalf("same public material with legacy ARN kid must reject publication binding: %v", err)
 					}
 				} else {
 					if err != nil {
@@ -116,8 +160,12 @@ func TestConfigFactory_RegionalEd25519Binding(t *testing.T) {
 					key := provider.JWK()
 					kid, _ := key.KeyID()
 					algorithm, _ := key.Algorithm()
-					if kid != reference || algorithm.String() != string(wantAlgorithm) {
-						t.Fatalf("loaded key = %s/%s", kid, algorithm)
+					if kid != wantThumb || kid == reference || algorithm.String() != string(wantAlgorithm) {
+						t.Fatalf("loaded key = %s/%s, want %s/%s", kid, algorithm, wantThumb, wantAlgorithm)
+					}
+					awsProvider, ok := provider.(*Provider)
+					if !ok || awsProvider.State().ActiveKeyID != reference {
+						t.Fatalf("loaded provider state = %v, want regional ARN %q", provider, reference)
 					}
 				}
 				wantCalls := int32(1)
@@ -129,6 +177,5 @@ func TestConfigFactory_RegionalEd25519Binding(t *testing.T) {
 				}
 			})
 		}
-
 	}
 }

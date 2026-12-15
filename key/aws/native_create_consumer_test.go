@@ -150,7 +150,8 @@ func TestCreate_NativeConsumer(t *testing.T) {
 				t.Fatalf("not canonical pending handoff: %+v", state)
 			}
 			// Caller action uses the returned handoff, not the fixture's expected ID.
-			kid := state.PendingKeyIDs[0]
+			ref := state.PendingKeyIDs[0]
+			wantKid := firstThumb(public)
 			if provider.JWK() != nil || len(provider.ListKeyIds()) != 0 {
 				t.Fatal("native create implicitly activated key")
 			}
@@ -160,10 +161,10 @@ func TestCreate_NativeConsumer(t *testing.T) {
 			if signs.Load() != 0 {
 				t.Fatal("pending application signing reached KMS")
 			}
-			firstJWK(t, provider.JWK(kid), firstARN, public)
-			sig, err := provider.SignKey(kid, payload)
-			firstSignature(t, sig, err, firstARN, payload, public)
-			if err := provider.Activate(kid); err != nil {
+			firstJWK(t, provider.JWK(ref), wantKid, public)
+			sig, err := provider.SignKey(ref, payload)
+			firstSignature(t, sig, err, wantKid, payload, public)
+			if err := provider.Activate(ref); err != nil {
 				t.Fatal(err)
 			}
 			manager, err := dnsid.NewIdentityManager(dnsid.Config{Identity: &dnsid.IdentityConfig{
@@ -182,9 +183,9 @@ func TestCreate_NativeConsumer(t *testing.T) {
 			if !ok {
 				t.Fatal("missing operational public key")
 			}
-			firstJWK(t, key, firstARN, public)
+			firstJWK(t, key, wantKid, public)
 			sig, err = manager.KeyProvider().Sign(payload)
-			firstSignature(t, sig, err, firstARN, payload, public)
+			firstSignature(t, sig, err, wantKid, payload, public)
 			if creates.Load() != 1 || reads.Load() != 1 || signs.Load() != 2 || unexpected.Load() != 0 {
 				t.Fatalf("success calls create/read/sign/unexpected = %d/%d/%d/%d", creates.Load(), reads.Load(), signs.Load(), unexpected.Load())
 			}

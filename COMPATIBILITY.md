@@ -48,6 +48,31 @@ expected to work. Cross a major version (e.g. `jwx/v3` → `v4`) only after it i
 Until the SDK reaches v1.0.0, breaking public API changes increment the minor version. Features
 increment the minor version and backward-compatible fixes increment the patch version.
 
+### AWS KMS RFC 7638 thumbprint key IDs
+
+`key/aws` now reports the RFC 7638 SHA-256 JWK thumbprint as `kid` on public JWKs
+(`JWK`, `JWKWithError`), `ListKeyIds`, `GenerateKey`, and `KeySignature.Kid`
+(matching `key/gcp`, `LocalKeyProvider`, and Foundry's Live signing-key contract).
+`awskms.State` (`ActiveKeyID`, `RetainedKeyIDs`, `PendingKeyIDs`) and
+`config.KeySource.KeyRef` continue to hold canonical AWS KMS key IDs/ARNs, so
+persisted `State` snapshots reload unchanged across restarts. Lookup and
+lifecycle methods (`JWK`, `JWKWithError`, `SignKey`, `Activate`, `Supersede`,
+and `Purge`) accept either the RFC 7638 thumbprint or the canonical KMS key ID
+tracked in `State`; `SignKey` and `Activate` no longer call KMS `GetPublicKey`
+to resolve arbitrary untracked aliases or bare key IDs and instead fail closed
+with `*dnsid.ArgumentError`. Loading duplicate canonical keys in `State` or
+loading/generating two distinct KMS keys with the same public key also fails
+closed. On post-creation validation failure, `GenerateKey` continues to return
+the created KMS key ID (not a thumbprint) alongside the error for operator
+reconciliation.
+
+**Caller migration:** older versions of `key/aws` published KMS key ARNs/IDs as
+JWK `kid` values. The same KMS key now publishes its RFC 7638 thumbprint instead,
+and `config.Construct` rejects a mismatch between the provider's `kid` and the
+verified `ku` JWKS. For an existing identity that published an ARN `kid`, arrange
+approved key-binding continuity or key rotation before upgrading its signer
+rather than silently replacing the published identifier.
+
 ### C2SP trust catalogs and advertised-log trust
 
 Replace `VerificationRegistryConfig.TrustProfile` with `TrustProfiles` and

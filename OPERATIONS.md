@@ -347,29 +347,27 @@ replacing an established signer.
 payloads fail. Do not hash them and substitute Ed25519ph/DIGEST: that is not the
 same signature scheme. See [AWS Sign limits](https://docs.aws.amazon.com/kms/latest/APIReference/API_Sign.html).
 
-Go and TypeScript AWS providers retain canonical native KMS identifiers as
-JWK `kid` values. The two regional ARNs above therefore produce **different
-kids even when their public key material and RFC 7638 thumbprints are identical**.
-Python AWS instead uses public-key thumbprint kids while retaining native
-references separately; do not assume the same identity-binding behavior across SDKs.
+Go, TypeScript, and Python AWS providers use RFC 7638 SHA-256 public-key
+thumbprints as JWK `kid` values while retaining regional canonical KMS ARNs in
+`State` and enforcing exact regional ARN binding against `GetPublicKey`. Related
+multi-Region keys share public key material and therefore produce the **same
+RFC 7638 thumbprint `kid`** while keeping distinct regional ARN references in
+`State` and independent regional IAM policies, grants, and enabled state.
 
-**Identity-bound configuration limitation:** `config.Construct` checks the
+**Identity-bound configuration binding:** `config.Construct` checks the
 configuration-selected signing key against the verified publication by **kid,
-algorithm and thumbprint**, not public material alone. A publication made with
-region A's ARN cannot be reused by configuration selecting region B's ARN:
-construction rejects the different kid. Each identity-bound setup needs a
-verified publication matching its selected regional kid; these fragments do not
-provide two regional signers for one unchanged published identity. Any change to
-an established signer must follow authorized publication/key-rotation procedures,
-not just a regional configuration switch.
+algorithm and thumbprint**, not public material alone. Older Go `key/aws`
+releases published regional KMS ARNs as `kid`; a publication using a legacy ARN
+`kid` fails closed until rotated or migrated through authorized publication
+procedures. Changing `keyRef` does not authorize replacing an established signer
+or imply automatic regional failover or fleet coordination.
 
 Standalone provider opens and raw signature cross-verification remain supported
 for the two regional references, independently of identity-manager construction.
-They demonstrate cryptographic key equality, not shared published-identity
-compatibility or automatic failover. Injecting a provider is not a documented
-workaround: the owning workflow still has identity-binding responsibilities, and
-signature `kid` values must match the published identity's expectations. This
-setup does not normalize regional kids or solve that shared-identity limitation.
+They demonstrate cryptographic key equality, not automatic failover. Injecting a
+provider is not a documented workaround: the owning workflow still has
+identity-binding responsibilities, and signature `kid` values must match the
+published identity's expectations.
 
 For cryptographic equality, require public JWK `kty=OKP`, `crv=Ed25519`,
 `alg=EdDSA`, equal `x`, and no private `d`. Independently compute RFC 7638 SHA-256

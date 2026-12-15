@@ -2,11 +2,13 @@ package awskms
 
 import (
 	"context"
+	"crypto"
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/sha256"
 	"crypto/x509"
+	"encoding/base64"
 	"fmt"
 	"strings"
 	"sync"
@@ -26,18 +28,20 @@ const rawSignLimit = 4096
 
 // State records the key rotation state of a [Provider]: which KMS key is
 // active, which retained keys remain published for verification, and which
-// pending keys await activation. The provider does not persist state itself;
-// capture it with [Provider.State] and supply it back through [Config.State]
-// when reconstructing the provider.
+// pending keys await activation. The fields hold canonical AWS KMS key IDs
+// (typically key ARNs), not the RFC 7638 JWK thumbprints exposed on public
+// JWKs and [dnsid.KeyProvider] methods. The provider does not persist state
+// itself; capture it with [Provider.State] and supply it back through
+// [Config.State] when reconstructing the provider.
 type State struct {
 	// ActiveKeyID identifies the KMS key used by Sign. Required by Load; empty after Create until activation.
 	ActiveKeyID string
 
-	// RetainedKeyIDs identify previously active keys that are still
+	// RetainedKeyIDs identify previously active KMS keys that are still
 	// published for verification.
 	RetainedKeyIDs []string
 
-	// PendingKeyIDs identify generated keys that have not been activated.
+	// PendingKeyIDs identify generated KMS keys that have not been activated.
 	PendingKeyIDs []string
 }
 
@@ -210,26 +214,32 @@ func (c SDKClient) ScheduleKeyDeletion(ctx context.Context, in ScheduleKeyDeleti
 // Private key material stays in KMS: the provider fetches and caches public
 // keys as JWKs and delegates every signing operation to the KMS Sign API.
 //
-// Key IDs (kids) are the canonical identifiers reported by KMS — normally key
-// ARNs. Any KMS key identifier is accepted where a kid parameter allows it,
-// but [State], [Provider.ListKeyIds], and [dnsid.KeySignature] always carry
-// the canonical form. Rotation state is held in memory only; persist it with
-// [Provider.State]. Provider is safe for concurrent use.
+// Public JWK kid values, [Provider.ListKeyIds], [Provider.GenerateKey]
+// results, and [dnsid.KeySignature.Kid] use RFC 7638 SHA-256 public-key
+// thumbprints. [State] and KMS API calls retain canonical KMS key identifiers
+// (typically key ARNs). Lookup and lifecycle methods ([Provider.JWK],
+// [Provider.JWKWithError], [Provider.SignKey], [Provider.Activate],
+// [Provider.Supersede], and [Provider.Purge]) accept either the RFC 7638
+// thumbprint or the canonical KMS key ID tracked in [State]. Rotation state is
+// held in memory only; persist it with [Provider.State]. Provider is safe for
+// concurrent use.
 type Provider struct {
-	mu     sync.RWMutex
-	client Client
-	state  State
-	cfg    Config
-	cache  map[string]jwk.Key
+	mu         sync.RWMutex
+	client     Client
+	state      State
+	cfg        Config
+	cache      map[string]jwk.Key
+	kmsKeyIDs  map[string]string
+	thumbByKMS map[string]string
 }
 
 // Load constructs a [Provider] from an existing rotation state. It applies
 // the defaults documented on [Config], then canonicalizes every key ID in
 // cfg.State against KMS, verifying that each key exists, is a SIGN_VERIFY key
-// of the configured key spec, and supports the configured signing algorithm.
-// It returns an error if client is nil, cfg.State.ActiveKeyID is empty, the
-// algorithm is unsupported, cfg.KeySpec does not match the algorithm, or any
-// state key fails validation.
+// of the configured key spec, supports the configured signing algorithm, and
+// has a distinct public key. It returns an error if client is nil,
+// cfg.State.ActiveKeyID is empty, the algorithm is unsupported, cfg.KeySpec
+// does not match the algorithm, or any state key fails validation.
 func Load(ctx context.Context, client Client, cfg Config) (*Provider, error) {
 	if client == nil {
 		return nil, fmt.Errorf("dnsid/awskms: nil client")
@@ -242,7 +252,14 @@ func Load(ctx context.Context, client Client, cfg Config) (*Provider, error) {
 	if err != nil {
 		return nil, err
 	}
-	p := &Provider{client: client, cfg: cfg, state: cloneState(cfg.State), cache: map[string]jwk.Key{}}
+	p := &Provider{
+		client:     client,
+		cfg:        cfg,
+		state:      cloneState(cfg.State),
+		cache:      map[string]jwk.Key{},
+		kmsKeyIDs:  map[string]string{},
+		thumbByKMS: map[string]string{},
+	}
 	if err := p.canonicalizeState(ctx); err != nil {
 		return nil, err
 	}
@@ -275,11 +292,12 @@ func normalizeConfig(cfg Config) (Config, error) {
 }
 
 // Create explicitly creates the first signing key inside KMS. Config.State must
-// be empty. The validated canonical reference is available in State.PendingKeyIDs;
-// Activate is required before ordinary signing or manager injection. No state is
-// persisted. Failure never retries creation or deletes the remote key, even when
-// ScheduleDeletionOnPurge is configured; reconciliation is operator-owned.
-// The supplied client remains caller-owned. Load and New remain open-only.
+// be empty. The validated canonical KMS key ARN is available in
+// State.PendingKeyIDs; Activate is required before ordinary signing or manager
+// injection. No state is persisted. Failure never retries creation or deletes
+// the remote key, even when ScheduleDeletionOnPurge is configured;
+// reconciliation is operator-owned. The supplied client remains caller-owned.
+// Load and New remain open-only.
 func Create(ctx context.Context, client Client, cfg Config) (*Provider, error) {
 	if client == nil {
 		return nil, fmt.Errorf("dnsid/awskms: nil client")
@@ -291,7 +309,13 @@ func Create(ctx context.Context, client Client, cfg Config) (*Provider, error) {
 	if err != nil {
 		return nil, err
 	}
-	p := &Provider{client: client, cfg: cfg, cache: map[string]jwk.Key{}}
+	p := &Provider{
+		client:     client,
+		cfg:        cfg,
+		cache:      map[string]jwk.Key{},
+		kmsKeyIDs:  map[string]string{},
+		thumbByKMS: map[string]string{},
+	}
 	if cfg.OperationTimeout > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, cfg.OperationTimeout)
@@ -300,13 +324,13 @@ func Create(ctx context.Context, client Client, cfg Config) (*Provider, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	kid, err := p.createKey(ctx, false)
+	canonical, _, err := p.createKey(ctx, false)
 	if err != nil {
 		return nil, err
 	}
-	reference, err := arn.Parse(kid)
-	if err != nil || reference.Service != "kms" || reference.Partition == "" || reference.Region == "" || reference.AccountID == "" || !strings.HasPrefix(reference.Resource, "key/") || len(reference.Resource) <= len("key/") || strings.ContainsAny(kid, " \t\r\n#") {
-		return nil, fmt.Errorf("dnsid/awskms: created key %q has no immutable KMS key ARN", kid)
+	reference, err := arn.Parse(canonical)
+	if err != nil || reference.Service != "kms" || reference.Partition == "" || reference.Region == "" || reference.AccountID == "" || !strings.HasPrefix(reference.Resource, "key/") || len(reference.Resource) <= len("key/") || strings.ContainsAny(canonical, " \t\r\n#") {
+		return nil, fmt.Errorf("dnsid/awskms: created key %q has no immutable KMS key ARN", canonical)
 	}
 	return p, nil
 }
@@ -320,12 +344,13 @@ func (p *Provider) State() State {
 	return cloneState(p.state)
 }
 
-// JWK returns one public JWK, implementing [dnsid.KeyProvider]. With no kid
-// it returns the active key. It returns nil when the kid is not the active
-// key or among the retained or pending keys, and also when fetching the
-// public key from KMS fails; use [Provider.JWKWithError] to distinguish the
-// two. The returned key is a clone, so mutating it does not affect the
-// provider.
+// JWK returns one public JWK whose kid is its RFC 7638 SHA-256 thumbprint,
+// implementing [dnsid.KeyProvider]. With no kid it returns the active key.
+// Otherwise kid may be the RFC 7638 thumbprint or the canonical KMS key ID of
+// an active, retained, or pending key. It returns nil when the kid is unknown
+// or fetching the public key from KMS fails; use [Provider.JWKWithError] to
+// distinguish the two. The returned key is a clone, so mutating it does not
+// affect the provider.
 func (p *Provider) JWK(kidOpt ...string) jwk.Key {
 	key, _ := p.JWKWithError(kidOpt...)
 	return key
@@ -336,16 +361,26 @@ func (p *Provider) JWK(kidOpt ...string) jwk.Key {
 // the key could not be fetched from KMS or failed validation. Fetched public
 // keys are cached for the life of the provider.
 func (p *Provider) JWKWithError(kidOpt ...string) (jwk.Key, error) {
-	p.mu.RLock()
-	kid := p.state.ActiveKeyID
-	if len(kidOpt) > 0 {
-		kid = kidOpt[0]
+	if len(kidOpt) > 1 {
+		return nil, nil
 	}
-	if kid == "" || (kid != p.state.ActiveKeyID && !contains(p.state.RetainedKeyIDs, kid) && !contains(p.state.PendingKeyIDs, kid)) {
+	p.mu.RLock()
+	var canonical string
+	if len(kidOpt) == 0 {
+		canonical = p.state.ActiveKeyID
+	} else {
+		var ok bool
+		canonical, _, ok = p.resolveKnownLocked(kidOpt[0])
+		if !ok {
+			p.mu.RUnlock()
+			return nil, nil
+		}
+	}
+	if canonical == "" {
 		p.mu.RUnlock()
 		return nil, nil
 	}
-	if key := p.cache[kid]; key != nil {
+	if key := p.cache[canonical]; key != nil {
 		p.mu.RUnlock()
 		return cloneJWK(key)
 	}
@@ -353,19 +388,27 @@ func (p *Provider) JWKWithError(kidOpt ...string) (jwk.Key, error) {
 
 	ctx, cancel := p.operationContext()
 	defer cancel()
-	return p.publicJWK(ctx, kid)
+	return p.refreshPublicJWK(ctx, canonical)
 }
 
-// ListKeyIds returns the active kid first, followed by retained kids,
-// implementing [dnsid.KeyProvider]. Pending kids are not listed.
+// ListKeyIds returns the RFC 7638 thumbprint of the active key first, followed
+// by retained key thumbprints, implementing [dnsid.KeyProvider]. Pending keys
+// are not listed.
 func (p *Provider) ListKeyIds() []string {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
 	ids := make([]string, 0, 1+len(p.state.RetainedKeyIDs))
 	if p.state.ActiveKeyID != "" {
-		ids = append(ids, p.state.ActiveKeyID)
+		if thumb := p.thumbByKMS[p.state.ActiveKeyID]; thumb != "" {
+			ids = append(ids, thumb)
+		}
 	}
-	return append(ids, p.state.RetainedKeyIDs...)
+	for _, ref := range p.state.RetainedKeyIDs {
+		if thumb := p.thumbByKMS[ref]; thumb != "" {
+			ids = append(ids, thumb)
+		}
+	}
+	return ids
 }
 
 // Sign signs payload with the active key using the configured algorithm,
@@ -374,37 +417,37 @@ func (p *Provider) ListKeyIds() []string {
 // as a DIGEST, which is only possible for ECDSA_SHA_256 — larger Ed25519
 // payloads return an error. ECDSA signatures are converted from KMS's ASN.1
 // DER encoding to the raw R||S form JOSE requires, so the returned
-// KeySignature is always JOSE-ready.
+// KeySignature is always JOSE-ready, with Kid set to the key's RFC 7638
+// thumbprint.
 func (p *Provider) Sign(payload []byte) (*dnsid.KeySignature, error) {
 	p.mu.RLock()
-	kid := p.state.ActiveKeyID
+	canonical := p.state.ActiveKeyID
+	thumb := p.thumbByKMS[canonical]
 	p.mu.RUnlock()
-	return p.signKey(kid, payload)
+	if canonical == "" || thumb == "" {
+		return nil, dnsid.NewArgumentError("dnsid/awskms: no active key", nil)
+	}
+	return p.signKey(canonical, thumb, payload)
 }
 
 // SignKey signs payload with a specific key, implementing
-// [dnsid.KeyProvider]. The kid may be any KMS identifier for the key; it must
-// resolve to the active key or a pending key. Signing with a retained key
-// returns an argument error, and signature encoding follows the rules
-// documented on [Provider.Sign].
+// [dnsid.KeyProvider]. The kid may be the RFC 7638 thumbprint or canonical KMS
+// key ID of the active key or a pending key. Retained and unknown keys fail
+// with an argument error before any KMS API call. Signature encoding and
+// returned KeySignature.Kid follow the rules documented on [Provider.Sign].
 func (p *Provider) SignKey(kid string, payload []byte) (*dnsid.KeySignature, error) {
-	ctx, cancel := p.operationContext()
-	canonical, err := p.canonicalKid(ctx, kid)
-	cancel()
-	if err != nil {
-		return nil, err
-	}
 	p.mu.RLock()
-	allowed := canonical == p.state.ActiveKeyID || contains(p.state.PendingKeyIDs, canonical)
+	canonical, thumb, ok := p.resolveKnownLocked(kid)
+	allowed := ok && (canonical == p.state.ActiveKeyID || contains(p.state.PendingKeyIDs, canonical))
 	p.mu.RUnlock()
 	if !allowed {
 		return nil, dnsid.NewArgumentError(fmt.Sprintf("dnsid/awskms: key %q is not active or pending for signing", kid), nil)
 	}
-	return p.signKey(canonical, payload)
+	return p.signKey(canonical, thumb, payload)
 }
 
-func (p *Provider) signKey(kid string, payload []byte) (*dnsid.KeySignature, error) {
-	if kid == "" {
+func (p *Provider) signKey(canonical, thumb string, payload []byte) (*dnsid.KeySignature, error) {
+	if canonical == "" || thumb == "" {
 		return nil, dnsid.NewArgumentError("dnsid/awskms: no active key", nil)
 	}
 	p.mu.RLock()
@@ -417,20 +460,20 @@ func (p *Provider) signKey(kid string, payload []byte) (*dnsid.KeySignature, err
 	}
 	ctx, cancel := p.operationContext()
 	defer cancel()
-	out, err := p.client.Sign(ctx, SignInput{KeyID: kid, Message: msg, Algorithm: alg, Digest: digest})
+	out, err := p.client.Sign(ctx, SignInput{KeyID: canonical, Message: msg, Algorithm: alg, Digest: digest})
 	if err != nil {
 		return nil, err
 	}
 	if out.Algorithm != "" && out.Algorithm != alg {
 		return nil, fmt.Errorf("dnsid/awskms: signing algorithm mismatch: expected %s, got %s", alg, out.Algorithm)
 	}
-	if out.KeyID != "" {
-		signed, err := p.canonicalKid(ctx, out.KeyID)
+	if out.KeyID != "" && out.KeyID != canonical {
+		signedCanonical, signedThumb, _, err := p.fetchPublicKey(ctx, out.KeyID)
 		if err != nil {
 			return nil, err
 		}
-		if signed != kid {
-			return nil, fmt.Errorf("dnsid/awskms: signed with unexpected key: expected %s, got %s", kid, out.KeyID)
+		if signedCanonical != canonical || signedThumb != thumb {
+			return nil, fmt.Errorf("dnsid/awskms: signed with unexpected key: expected %s, got %s", canonical, out.KeyID)
 		}
 	}
 	sig, err := signatureForJOSE(alg, out.Signature)
@@ -441,16 +484,17 @@ func (p *Provider) signKey(kid string, payload []byte) (*dnsid.KeySignature, err
 	if err != nil {
 		return nil, err
 	}
-	return &dnsid.KeySignature{Kid: kid, Alg: jose, Signature: sig}, nil
+	return &dnsid.KeySignature{Kid: thumb, Alg: jose, Signature: sig}, nil
 }
 
-// GenerateKey creates a new KMS signing key and records it as pending,
-// implementing [dnsid.KeyProvider]. alg must match the JOSE algorithm the
-// provider is configured for (ES256 for ECDSA_SHA_256, EdDSA for
-// ED25519_SHA_512). On success it returns the canonical kid of the new key.
-// If the new key fails post-creation validation, the KMS key ID is returned
-// alongside the error and, when Config.ScheduleDeletionOnPurge is set,
-// deletion of the orphaned key is scheduled.
+// GenerateKey creates a new KMS signing key and records its canonical KMS key
+// ID as pending in [State], implementing [dnsid.KeyProvider]. alg must match
+// the JOSE algorithm the provider is configured for (ES256 for ECDSA_SHA_256,
+// EdDSA for ED25519_SHA_512). On success it returns the RFC 7638 thumbprint
+// kid of the new key. If the new key fails post-creation validation, the
+// created KMS key ID is returned alongside the error and, when
+// Config.ScheduleDeletionOnPurge is set, deletion of the orphaned key is
+// scheduled.
 func (p *Provider) GenerateKey(alg dnsid.JoseAlg) (string, error) {
 	configuredAlg, err := joseAlg(p.cfg.Algorithm)
 	if err != nil {
@@ -461,23 +505,27 @@ func (p *Provider) GenerateKey(alg dnsid.JoseAlg) (string, error) {
 	}
 	ctx, cancel := p.operationContext()
 	defer cancel()
-	return p.createKey(ctx, p.cfg.ScheduleDeletionOnPurge)
+	createdID, thumb, err := p.createKey(ctx, p.cfg.ScheduleDeletionOnPurge)
+	if err != nil {
+		return createdID, err
+	}
+	return thumb, nil
 }
 
-func (p *Provider) createKey(ctx context.Context, cleanup bool) (string, error) {
+func (p *Provider) createKey(ctx context.Context, cleanup bool) (string, string, error) {
 	out, err := p.client.CreateSigningKey(ctx, CreateSigningKeyInput{KeySpec: p.cfg.KeySpec, Description: p.cfg.Description, Tags: p.cfg.Tags})
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	if out.KeyID == "" {
-		return "", fmt.Errorf("dnsid/awskms: CreateSigningKey returned no key ID")
+		return "", "", fmt.Errorf("dnsid/awskms: CreateSigningKey returned no key ID")
 	}
-	kid, err := p.canonicalKid(ctx, out.KeyID)
-	if err == nil && kid != out.KeyID {
+	canonical, thumb, key, err := p.fetchPublicKey(ctx, out.KeyID)
+	if err == nil && canonical != out.KeyID {
 		// Native creation may return a bare key ID rather than its ARN.
 		// Canonicalization must preserve that exact resource, not adopt a
 		// different key merely because its public metadata is valid.
-		reference, parseErr := arn.Parse(kid)
+		reference, parseErr := arn.Parse(canonical)
 		if strings.HasPrefix(out.KeyID, "arn:") || parseErr != nil || reference.Service != "kms" || reference.Resource != "key/"+out.KeyID {
 			err = fmt.Errorf("dnsid/awskms: created key binding mismatch")
 		}
@@ -485,38 +533,53 @@ func (p *Provider) createKey(ctx context.Context, cleanup bool) (string, error) 
 	if err == nil {
 		err = ctx.Err()
 	}
+	if err == nil {
+		p.mu.Lock()
+		if existing, exists := p.kmsKeyIDs[thumb]; exists && existing != canonical {
+			err = dnsid.NewArgumentError("dnsid/awskms: public key is already bound to a different KMS key ID", nil)
+		} else if p.inStateLocked(canonical) {
+			cleanup = false
+			err = fmt.Errorf("dnsid/awskms: created key %q duplicates an existing key", canonical)
+		} else {
+			p.cache[canonical] = key
+			p.kmsKeyIDs[thumb] = canonical
+			p.thumbByKMS[canonical] = thumb
+			p.state.PendingKeyIDs = append(p.state.PendingKeyIDs, canonical)
+		}
+		p.mu.Unlock()
+	}
 	if err != nil {
 		if cleanup {
-			deleteCtx, deleteCancel := p.operationContext()
-			defer deleteCancel()
-			if deleteErr := p.client.ScheduleKeyDeletion(deleteCtx, ScheduleKeyDeletionInput{KeyID: out.KeyID, PendingWindowInDays: p.cfg.DeletionWindowInDays}); deleteErr != nil {
-				return out.KeyID, fmt.Errorf("dnsid/awskms: created key %q but validation and scheduled deletion failed: %w; deletion: %w", out.KeyID, err, deleteErr)
+			p.mu.RLock()
+			tracked := p.tracksKeyLocked(out.KeyID) || (canonical != "" && p.inStateLocked(canonical))
+			p.mu.RUnlock()
+			if !tracked {
+				deleteCtx, deleteCancel := p.operationContext()
+				defer deleteCancel()
+				if deleteErr := p.client.ScheduleKeyDeletion(deleteCtx, ScheduleKeyDeletionInput{KeyID: out.KeyID, PendingWindowInDays: p.cfg.DeletionWindowInDays}); deleteErr != nil {
+					return out.KeyID, "", fmt.Errorf("dnsid/awskms: created key %q but validation and scheduled deletion failed: %w; deletion: %w", out.KeyID, err, deleteErr)
+				}
 			}
 		}
-		return out.KeyID, fmt.Errorf("dnsid/awskms: created key %q but validation failed: %w", out.KeyID, err)
+		return out.KeyID, "", fmt.Errorf("dnsid/awskms: created key %q but validation failed: %w", out.KeyID, err)
 	}
-	p.mu.Lock()
-	p.state.PendingKeyIDs = append(p.state.PendingKeyIDs, kid)
-	p.mu.Unlock()
-	return kid, nil
+	return canonical, thumb, nil
 }
 
 // Activate promotes a pending key to active and moves the previously active
 // key to the retained list, implementing [dnsid.KeyProvider]. The kid may be
-// any KMS identifier for the key; it returns an error if it does not resolve
-// to a pending key.
+// the pending key's RFC 7638 thumbprint or its canonical KMS key ID from
+// [State]; it returns an argument error if it does not match a pending key.
 func (p *Provider) Activate(kid string) error {
-	ctx, cancel := p.operationContext()
-	defer cancel()
-	canonical, err := p.canonicalKid(ctx, kid)
-	if err != nil {
-		return err
-	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	canonical, _, ok := p.resolveKnownLocked(kid)
+	if !ok {
+		return dnsid.NewArgumentError(fmt.Sprintf("dnsid/awskms: no pending key %q", kid), nil)
+	}
 	idx := indexOf(p.state.PendingKeyIDs, canonical)
 	if idx < 0 {
-		return fmt.Errorf("dnsid/awskms: no pending key %q", kid)
+		return dnsid.NewArgumentError(fmt.Sprintf("dnsid/awskms: no pending key %q", kid), nil)
 	}
 	p.state.PendingKeyIDs = append(p.state.PendingKeyIDs[:idx], p.state.PendingKeyIDs[idx+1:]...)
 	if p.state.ActiveKeyID != "" {
@@ -527,37 +590,43 @@ func (p *Provider) Activate(kid string) error {
 }
 
 // Supersede removes a retained key after a completed rotation, implementing
-// [dnsid.KeyProvider]. The kid must be the canonical form reported by
-// [Provider.State] or [Provider.ListKeyIds]; if it does not name a retained
-// key, Supersede returns an argument error. Removal follows the rules
-// documented on [Provider.Purge].
+// [dnsid.KeyProvider]. The kid may be the retained key's RFC 7638 thumbprint
+// (reported by [Provider.ListKeyIds]) or its canonical KMS key ID (reported by
+// [Provider.State]); if it does not name a retained key, Supersede returns an
+// argument error. Removal follows the rules documented on [Provider.Purge].
 func (p *Provider) Supersede(kid string) error {
 	p.mu.RLock()
-	retained := contains(p.state.RetainedKeyIDs, kid)
+	canonical, _, ok := p.resolveKnownLocked(kid)
+	retained := ok && contains(p.state.RetainedKeyIDs, canonical)
 	p.mu.RUnlock()
 	if !retained {
 		return dnsid.NewArgumentError(fmt.Sprintf("dnsid/awskms: no retained key %q", kid), nil)
 	}
-	return p.Purge(kid)
+	return p.Purge(canonical)
 }
 
 // Purge removes a pending or retained key, implementing [dnsid.KeyProvider].
-// The kid must be the canonical form reported by [Provider.State]; the active
-// key cannot be purged. When Config.ScheduleDeletionOnPurge is set, the
-// underlying KMS key is scheduled for deletion after
-// Config.DeletionWindowInDays days; if scheduling fails, the key is restored
-// to its previous list and the error is returned.
+// The kid may be the key's RFC 7638 thumbprint or its canonical KMS key ID
+// from [State]; the active key cannot be purged. When
+// Config.ScheduleDeletionOnPurge is set, the underlying KMS key is scheduled
+// for deletion after Config.DeletionWindowInDays days; if scheduling fails,
+// the key is restored to its previous list and the error is returned.
 func (p *Provider) Purge(kid string) error {
 	p.mu.Lock()
-	if kid == p.state.ActiveKeyID {
+	canonical, thumb, ok := p.resolveKnownLocked(kid)
+	if !ok {
 		p.mu.Unlock()
-		return fmt.Errorf("dnsid/awskms: cannot purge active key")
+		return dnsid.NewArgumentError(fmt.Sprintf("dnsid/awskms: no pending or retained key %q", kid), nil)
 	}
-	retainedIdx := indexOf(p.state.RetainedKeyIDs, kid)
-	pendingIdx := indexOf(p.state.PendingKeyIDs, kid)
+	if canonical == p.state.ActiveKeyID {
+		p.mu.Unlock()
+		return dnsid.NewArgumentError("dnsid/awskms: cannot purge active key", nil)
+	}
+	retainedIdx := indexOf(p.state.RetainedKeyIDs, canonical)
+	pendingIdx := indexOf(p.state.PendingKeyIDs, canonical)
 	if retainedIdx < 0 && pendingIdx < 0 {
 		p.mu.Unlock()
-		return fmt.Errorf("dnsid/awskms: no pending or retained key %q", kid)
+		return dnsid.NewArgumentError(fmt.Sprintf("dnsid/awskms: no pending or retained key %q", kid), nil)
 	}
 	if retainedIdx >= 0 {
 		p.state.RetainedKeyIDs = append(p.state.RetainedKeyIDs[:retainedIdx], p.state.RetainedKeyIDs[retainedIdx+1:]...)
@@ -566,7 +635,10 @@ func (p *Provider) Purge(kid string) error {
 	}
 	schedule := p.cfg.ScheduleDeletionOnPurge
 	window := p.cfg.DeletionWindowInDays
-	delete(p.cache, kid)
+	cached := p.cache[canonical]
+	delete(p.cache, canonical)
+	delete(p.kmsKeyIDs, thumb)
+	delete(p.thumbByKMS, canonical)
 	p.mu.Unlock()
 
 	if !schedule {
@@ -574,13 +646,22 @@ func (p *Provider) Purge(kid string) error {
 	}
 	ctx, cancel := p.operationContext()
 	defer cancel()
-	if err := p.client.ScheduleKeyDeletion(ctx, ScheduleKeyDeletionInput{KeyID: kid, PendingWindowInDays: window}); err != nil {
+	if err := p.client.ScheduleKeyDeletion(ctx, ScheduleKeyDeletionInput{KeyID: canonical, PendingWindowInDays: window}); err != nil {
 		p.mu.Lock()
-		if kid != p.state.ActiveKeyID && !contains(p.state.RetainedKeyIDs, kid) && !contains(p.state.PendingKeyIDs, kid) {
+		if !p.inStateLocked(canonical) {
 			if retainedIdx >= 0 {
-				p.state.RetainedKeyIDs = append(p.state.RetainedKeyIDs, kid)
+				p.state.RetainedKeyIDs = append(p.state.RetainedKeyIDs, canonical)
 			} else {
-				p.state.PendingKeyIDs = append(p.state.PendingKeyIDs, kid)
+				p.state.PendingKeyIDs = append(p.state.PendingKeyIDs, canonical)
+			}
+			if cached != nil {
+				p.cache[canonical] = cached
+			}
+			if thumb != "" {
+				if existing, exists := p.kmsKeyIDs[thumb]; !exists || existing == canonical {
+					p.kmsKeyIDs[thumb] = canonical
+				}
+				p.thumbByKMS[canonical] = thumb
 			}
 		}
 		p.mu.Unlock()
@@ -590,19 +671,19 @@ func (p *Provider) Purge(kid string) error {
 }
 
 func (p *Provider) canonicalizeState(ctx context.Context) error {
-	active, err := p.canonicalKid(ctx, p.state.ActiveKeyID)
+	active, err := p.loadKey(ctx, p.state.ActiveKeyID)
 	if err != nil {
 		return err
 	}
 	p.state.ActiveKeyID = active
-	for i, kid := range p.state.RetainedKeyIDs {
-		p.state.RetainedKeyIDs[i], err = p.canonicalKid(ctx, kid)
+	for i, ref := range p.state.RetainedKeyIDs {
+		p.state.RetainedKeyIDs[i], err = p.loadKey(ctx, ref)
 		if err != nil {
 			return err
 		}
 	}
-	for i, kid := range p.state.PendingKeyIDs {
-		p.state.PendingKeyIDs[i], err = p.canonicalKid(ctx, kid)
+	for i, ref := range p.state.PendingKeyIDs {
+		p.state.PendingKeyIDs[i], err = p.loadKey(ctx, ref)
 		if err != nil {
 			return err
 		}
@@ -610,85 +691,168 @@ func (p *Provider) canonicalizeState(ctx context.Context) error {
 	return nil
 }
 
-func (p *Provider) canonicalKid(ctx context.Context, kid string) (string, error) {
-	key, err := p.publicJWK(ctx, kid)
+func (p *Provider) loadKey(ctx context.Context, ref string) (string, error) {
+	canonical, thumb, key, err := p.fetchPublicKey(ctx, ref)
 	if err != nil {
 		return "", err
 	}
-	canonical, _ := key.KeyID()
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if existing, exists := p.kmsKeyIDs[thumb]; exists {
+		if existing != canonical {
+			return "", dnsid.NewArgumentError("dnsid/awskms: public key is already bound to a different KMS key ID", nil)
+		}
+		return "", dnsid.NewArgumentError(fmt.Sprintf("dnsid/awskms: duplicate KMS key %q in state", canonical), nil)
+	}
+	if _, exists := p.thumbByKMS[canonical]; exists {
+		return "", dnsid.NewArgumentError(fmt.Sprintf("dnsid/awskms: duplicate KMS key %q in state", canonical), nil)
+	}
+	p.cache[canonical] = key
+	p.kmsKeyIDs[thumb] = canonical
+	p.thumbByKMS[canonical] = thumb
 	return canonical, nil
 }
 
-func (p *Provider) publicJWK(ctx context.Context, kid string) (jwk.Key, error) {
-	if kid == "" || containsHash(kid) {
-		return nil, fmt.Errorf("dnsid/awskms: invalid key ID %q", kid)
-	}
-	p.mu.RLock()
-	if key := p.cache[kid]; key != nil {
-		p.mu.RUnlock()
-		return cloneJWK(key)
-	}
-	p.mu.RUnlock()
-
-	out, err := p.client.GetPublicKey(ctx, GetPublicKeyInput{KeyID: kid})
+func (p *Provider) refreshPublicJWK(ctx context.Context, canonical string) (jwk.Key, error) {
+	fetchedCanonical, thumb, key, err := p.fetchPublicKey(ctx, canonical)
 	if err != nil {
 		return nil, err
 	}
-	if out.KeyUsage != types.KeyUsageTypeSignVerify {
-		return nil, fmt.Errorf("dnsid/awskms: key %s is not SIGN_VERIFY", kid)
-	}
-	if out.KeySpec != p.cfg.KeySpec {
-		return nil, fmt.Errorf("dnsid/awskms: key spec mismatch: expected %s, got %s", p.cfg.KeySpec, out.KeySpec)
-	}
-	if !containsAlg(out.SigningAlgorithms, p.cfg.Algorithm) {
-		return nil, fmt.Errorf("dnsid/awskms: key %s does not support %s", kid, p.cfg.Algorithm)
-	}
-	canonical := out.KeyID
-	if canonical == "" {
-		canonical = kid
-	}
-	if containsHash(canonical) {
-		return nil, fmt.Errorf("dnsid/awskms: key ID must not contain '#'")
-	}
-	key, err := spkiToJWK(out.PublicKey, p.cfg.Algorithm, canonical)
-	if err != nil {
-		return nil, err
+	if fetchedCanonical != canonical {
+		return nil, fmt.Errorf("dnsid/awskms: public key reference mismatch: expected %s, got %s", canonical, fetchedCanonical)
 	}
 	p.mu.Lock()
-	p.cache[kid] = key
-	p.cache[canonical] = key
-	p.mu.Unlock()
+	defer p.mu.Unlock()
+	if prevThumb, exists := p.thumbByKMS[canonical]; exists && prevThumb != thumb {
+		return nil, fmt.Errorf("dnsid/awskms: public key changed for KMS key %s", canonical)
+	}
+	if existing, exists := p.kmsKeyIDs[thumb]; exists && existing != canonical {
+		return nil, dnsid.NewArgumentError("dnsid/awskms: public key is already bound to a different KMS key ID", nil)
+	}
+	if p.inStateLocked(canonical) {
+		p.cache[canonical] = key
+		p.kmsKeyIDs[thumb] = canonical
+		p.thumbByKMS[canonical] = thumb
+	}
 	return cloneJWK(key)
 }
 
-func spkiToJWK(spki []byte, alg types.SigningAlgorithmSpec, kid string) (jwk.Key, error) {
+func (p *Provider) resolveKnownLocked(id string) (string, string, bool) {
+	if id == "" {
+		return "", "", false
+	}
+	if canonical, exists := p.kmsKeyIDs[id]; exists && p.inStateLocked(canonical) {
+		return canonical, id, true
+	}
+	if thumb, exists := p.thumbByKMS[id]; exists && p.inStateLocked(id) {
+		return id, thumb, true
+	}
+	return "", "", false
+}
+
+func (p *Provider) inStateLocked(canonical string) bool {
+	return canonical != "" && (canonical == p.state.ActiveKeyID || contains(p.state.RetainedKeyIDs, canonical) || contains(p.state.PendingKeyIDs, canonical))
+}
+
+func (p *Provider) tracksKeyLocked(id string) bool {
+	if p.inStateLocked(id) {
+		return true
+	}
+	if id == "" || strings.HasPrefix(id, "arn:") {
+		return false
+	}
+	wantResource := "key/" + id
+	check := func(tracked string) bool {
+		ref, err := arn.Parse(tracked)
+		return err == nil && ref.Service == "kms" && ref.Resource == wantResource
+	}
+	if check(p.state.ActiveKeyID) {
+		return true
+	}
+	for _, tracked := range p.state.RetainedKeyIDs {
+		if check(tracked) {
+			return true
+		}
+	}
+	for _, tracked := range p.state.PendingKeyIDs {
+		if check(tracked) {
+			return true
+		}
+	}
+	return false
+}
+
+func (p *Provider) fetchPublicKey(ctx context.Context, ref string) (string, string, jwk.Key, error) {
+	if ref == "" || containsHash(ref) {
+		return "", "", nil, fmt.Errorf("dnsid/awskms: invalid key ID %q", ref)
+	}
+	out, err := p.client.GetPublicKey(ctx, GetPublicKeyInput{KeyID: ref})
+	if err != nil {
+		return "", "", nil, err
+	}
+	if out.KeyUsage != types.KeyUsageTypeSignVerify {
+		return "", "", nil, fmt.Errorf("dnsid/awskms: key %s is not SIGN_VERIFY", ref)
+	}
+	if out.KeySpec != p.cfg.KeySpec {
+		return "", "", nil, fmt.Errorf("dnsid/awskms: key spec mismatch: expected %s, got %s", p.cfg.KeySpec, out.KeySpec)
+	}
+	if !containsAlg(out.SigningAlgorithms, p.cfg.Algorithm) {
+		return "", "", nil, fmt.Errorf("dnsid/awskms: key %s does not support %s", ref, p.cfg.Algorithm)
+	}
+	canonical := out.KeyID
+	if canonical == "" {
+		canonical = ref
+	}
+	if containsHash(canonical) {
+		return "", "", nil, fmt.Errorf("dnsid/awskms: key ID must not contain '#'")
+	}
+	key, thumb, err := spkiToJWK(out.PublicKey, p.cfg.Algorithm)
+	if err != nil {
+		return "", "", nil, err
+	}
+	return canonical, thumb, key, nil
+}
+
+func spkiToJWK(spki []byte, alg types.SigningAlgorithmSpec) (jwk.Key, string, error) {
 	pub, err := x509.ParsePKIXPublicKey(spki)
 	if err != nil {
-		return nil, fmt.Errorf("dnsid/awskms: parsing public key: %w", err)
+		return nil, "", fmt.Errorf("dnsid/awskms: parsing public key: %w", err)
 	}
 	switch alg {
 	case types.SigningAlgorithmSpecEd25519Sha512:
-		if _, ok := pub.(ed25519.PublicKey); !ok {
-			return nil, fmt.Errorf("dnsid/awskms: expected Ed25519 public key, got %T", pub)
+		ed, ok := pub.(ed25519.PublicKey)
+		if !ok || len(ed) != ed25519.PublicKeySize {
+			return nil, "", fmt.Errorf("dnsid/awskms: expected Ed25519 public key, got %T", pub)
 		}
 	case types.SigningAlgorithmSpecEcdsaSha256:
 		ec, ok := pub.(*ecdsa.PublicKey)
 		if !ok || ec.Curve != elliptic.P256() {
-			return nil, fmt.Errorf("dnsid/awskms: expected ECDSA P-256 public key, got %T", pub)
+			return nil, "", fmt.Errorf("dnsid/awskms: expected ECDSA P-256 public key, got %T", pub)
 		}
 	}
 	key, err := jwk.Import(pub)
 	if err != nil {
-		return nil, fmt.Errorf("dnsid/awskms: importing JWK: %w", err)
+		return nil, "", fmt.Errorf("dnsid/awskms: importing JWK: %w", err)
 	}
+	thumb, err := key.Thumbprint(crypto.SHA256)
+	if err != nil {
+		return nil, "", fmt.Errorf("dnsid/awskms: computing JWK thumbprint: %w", err)
+	}
+	kid := base64.RawURLEncoding.EncodeToString(thumb)
 	jwaAlg, err := jwaAlg(alg)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	_ = key.Set(jwk.KeyIDKey, kid)
-	_ = key.Set(jwk.AlgorithmKey, jwaAlg)
-	_ = key.Set(jwk.KeyUsageKey, string(jwk.ForSignature))
-	return key, nil
+	if err := key.Set(jwk.KeyIDKey, kid); err != nil {
+		return nil, "", fmt.Errorf("dnsid/awskms: setting kid: %w", err)
+	}
+	if err := key.Set(jwk.AlgorithmKey, jwaAlg); err != nil {
+		return nil, "", fmt.Errorf("dnsid/awskms: setting alg: %w", err)
+	}
+	if err := key.Set(jwk.KeyUsageKey, string(jwk.ForSignature)); err != nil {
+		return nil, "", fmt.Errorf("dnsid/awskms: setting use: %w", err)
+	}
+	return key, kid, nil
 }
 
 func signingMessage(payload []byte, alg types.SigningAlgorithmSpec) ([]byte, bool, error) {

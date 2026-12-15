@@ -19,7 +19,7 @@ import (
 func regionalKeyReferences() [][2]string {
 	return [][2]string{{"arn:aws:kms:us-east-1:123456789012:key/mrk-0123456789abcdef0123456789abcdef", "arn:aws:kms:us-west-2:123456789012:key/mrk-0123456789abcdef0123456789abcdef"}}
 }
-func expectedNativeKeyID(ref, thumb string) string { return ref }
+func expectedNativeKeyID(ref, thumb string) string { return thumb }
 
 type regionalFakeKMS struct {
 	t       *testing.T
@@ -110,7 +110,10 @@ func TestProvider_RegionalKeysPreservePublicBinding(t *testing.T) {
 					}
 					wantKid := expectedNativeKeyID(ref, thumb)
 					if j["kid"] != wantKid {
-						t.Fatalf("native kid=%v want %s", j["kid"], wantKid)
+						t.Fatalf("thumbprint kid=%v want %s", j["kid"], wantKid)
+					}
+					if state := p.State(); state.ActiveKeyID != ref {
+						t.Fatalf("state ActiveKeyID=%q want regional ARN %q", state.ActiveKeyID, ref)
 					}
 					ids := p.ListKeyIds()
 					if len(ids) != 1 || ids[0] != wantKid {
@@ -118,7 +121,7 @@ func TestProvider_RegionalKeysPreservePublicBinding(t *testing.T) {
 					}
 					resolved := p.JWK(wantKid)
 					if resolved == nil {
-						t.Fatal("native kid does not resolve")
+						t.Fatal("thumbprint kid does not resolve")
 					}
 					resolvedJSON, _ := json.Marshal(resolved)
 					var r map[string]any
@@ -177,6 +180,9 @@ func TestProvider_SignEd25519RawLimit(t *testing.T) {
 			// Given a pre-existing Ed25519 key and a fake that can sign either size.
 			seed, _ := hex.DecodeString("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60")
 			public, _ := hex.DecodeString("d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a")
+			x := base64.RawURLEncoding.EncodeToString(public)
+			digest := sha256.Sum256([]byte(`{"crv":"Ed25519","kty":"OKP","x":"` + x + `"}`))
+			thumb := base64.RawURLEncoding.EncodeToString(digest[:])
 			ref := regionalKeyReferences()[0][0]
 			client := &rawLimitKMS{regionalFakeKMS: &regionalFakeKMS{t, ref, ed25519.NewKeyFromSeed(seed)}}
 			p, err := Load(context.Background(), client, Config{State: State{ActiveKeyID: ref}, Algorithm: types.SigningAlgorithmSpecEd25519Sha512})
@@ -189,7 +195,7 @@ func TestProvider_SignEd25519RawLimit(t *testing.T) {
 				before := client.signs
 				var sig *dnsid.KeySignature
 				if named {
-					sig, err = p.SignKey(ref, payload)
+					sig, err = p.SignKey(thumb, payload)
 				} else {
 					sig, err = p.Sign(payload)
 				}
@@ -198,7 +204,7 @@ func TestProvider_SignEd25519RawLimit(t *testing.T) {
 					if err != nil || sig == nil {
 						t.Fatalf("4096 bytes must sign: %v", err)
 					}
-					if client.signs != before+1 || sig.Kid != ref || string(sig.Alg) != "EdDSA" || !ed25519.Verify(public, payload, sig.Signature) {
+					if client.signs != before+1 || sig.Kid != thumb || string(sig.Alg) != "EdDSA" || !ed25519.Verify(public, payload, sig.Signature) {
 						t.Fatal("4096-byte native signature/binding failed")
 					}
 				} else if err == nil || sig != nil || client.signs != before {

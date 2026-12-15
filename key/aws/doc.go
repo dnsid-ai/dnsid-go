@@ -21,6 +21,9 @@
 // A Provider signs with a single configured algorithm. Two KMS signing
 // algorithms are supported: ECDSA_SHA_256 with an ECC_NIST_P256 key (JOSE
 // ES256) and ED25519_SHA_512 with an ECC_NIST_EDWARDS25519 key (JOSE EdDSA).
+// Public JWKs, [Provider.ListKeyIds], [Provider.GenerateKey], and
+// [dnsid.KeySignature.Kid] report RFC 7638 SHA-256 public-key thumbprints,
+// while [State] retains canonical KMS key identifiers (typically ARNs).
 // Rotation state is held in memory; persist it across restarts with
 // [Provider.State] and restore it through [Config.State].
 //

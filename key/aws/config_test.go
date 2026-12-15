@@ -147,8 +147,13 @@ func TestConfigFactory_OpensExistingKeys(t *testing.T) {
 				key := provider.JWK()
 				kid, _ := key.KeyID()
 				algorithm, _ := key.Algorithm()
-				if kid != reference || algorithm.String() != string(wantAlgorithm) {
-					t.Fatalf("loaded key = %s/%s", kid, algorithm)
+				wantKid := fake.thumb(t, reference)
+				if kid != wantKid || kid == reference || algorithm.String() != string(wantAlgorithm) {
+					t.Fatalf("loaded key = %s/%s, want %s/%s", kid, algorithm, wantKid, wantAlgorithm)
+				}
+				awsProvider, ok := provider.(*Provider)
+				if !ok || awsProvider.State().ActiveKeyID != reference {
+					t.Fatalf("loaded provider state = %v, want active KMS ARN %q", provider, reference)
 				}
 			}
 			if calls.Load() != 1 {

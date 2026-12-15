@@ -198,27 +198,34 @@ func TestCreate_FirstKeyPendingActivateReopen(t *testing.T) {
 	if _, err := p.Sign([]byte("before activation")); err == nil {
 		t.Fatal("pending key signed as active")
 	}
-	firstJWK(t, p.JWK(firstARN), firstARN, pub)
+	wantKid := firstThumb(pub)
+	firstJWK(t, p.JWK(firstARN), wantKid, pub)
+	firstJWK(t, p.JWK(wantKid), wantKid, pub)
 	payload := []byte("KMS-first raw message\x00not a digest")
-	sig, err := p.SignKey(firstARN, payload)
-	firstSignature(t, sig, err, firstARN, payload, pub)
-	if err := p.Activate(firstARN); err != nil {
+	sig, err := p.SignKey(wantKid, payload)
+	firstSignature(t, sig, err, wantKid, payload, pub)
+	sig, err = p.SignKey(firstARN, payload)
+	firstSignature(t, sig, err, wantKid, payload, pub)
+	if err := p.Activate(wantKid); err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(p.ListKeyIds(), []string{firstARN}) {
-		t.Fatal("activation did not expose exactly new key")
+	if !reflect.DeepEqual(p.ListKeyIds(), []string{wantKid}) {
+		t.Fatal("activation did not expose exactly new key thumbprint")
+	}
+	if state := p.State(); state.ActiveKeyID != firstARN || len(state.PendingKeyIDs) != 0 {
+		t.Fatalf("activation state = %+v, want active %q", state, firstARN)
 	}
 	sig, err = p.Sign(payload)
-	firstSignature(t, sig, err, firstARN, payload, pub)
+	firstSignature(t, sig, err, wantKid, payload, pub)
 	cfg := firstConfig()
 	cfg.State = p.State()
 	reopened, err := awskms.Load(context.Background(), f, cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
-	firstJWK(t, reopened.JWK(), firstARN, pub)
+	firstJWK(t, reopened.JWK(), wantKid, pub)
 	sig, err = reopened.Sign(payload)
-	firstSignature(t, sig, err, firstARN, payload, pub)
+	firstSignature(t, sig, err, wantKid, payload, pub)
 	if f.creates != 1 || f.deletes != 0 {
 		t.Fatalf("creates=%d deletions=%d", f.creates, f.deletes)
 	}
@@ -263,7 +270,13 @@ func TestCreate_JWKWithErrorBeforeActivation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	firstJWK(t, key, firstARN, pub)
+	wantKid := firstThumb(pub)
+	firstJWK(t, key, wantKid, pub)
+	keyByThumb, err := p.JWKWithError(wantKid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	firstJWK(t, keyByThumb, wantKid, pub)
 	if !reflect.DeepEqual(p.State(), before) || before.ActiveKeyID != "" || !reflect.DeepEqual(before.PendingKeyIDs, []string{firstARN}) || len(p.ListKeyIds()) != 0 {
 		t.Fatal("public lookup changed pending/active state or listing")
 	}

@@ -116,12 +116,14 @@ func TestAWSDeployment_ConstructAndSign(t *testing.T) {
 	encode := func(n *big.Int) string {
 		return base64.RawURLEncoding.EncodeToString(n.FillBytes(make([]byte, 32)))
 	}
+	thumbDigest := sha256.Sum256([]byte(`{"crv":"P-256","kty":"EC","x":"` + encode(key.X) + `","y":"` + encode(key.Y) + `"}`))
+	wantKid := base64.RawURLEncoding.EncodeToString(thumbDigest[:])
 	privateBytes, err := key.Bytes()
 	if err != nil {
 		t.Fatal(err)
 	}
 	fixtureBytes, err := json.Marshal(map[string]string{
-		"kty": "EC", "crv": "P-256", "kid": arn, "alg": string(dnsid.JoseAlgES256),
+		"kty": "EC", "crv": "P-256", "kid": wantKid, "alg": string(dnsid.JoseAlgES256),
 		"x": encode(key.X), "y": encode(key.Y), "d": base64.RawURLEncoding.EncodeToString(privateBytes),
 	})
 	if err != nil {
@@ -142,7 +144,7 @@ func TestAWSDeployment_ConstructAndSign(t *testing.T) {
 		t.Fatal(err)
 	}
 	current, err := manager.GetKeySet().CurrentOperationalSigningKey(dnsid.DefaultPublishProfile)
-	if err != nil || current.Kid() != arn || current.Alg() != dnsid.JoseAlgES256 {
+	if err != nil || current.Kid() != wantKid || current.Kid() == arn || current.Alg() != dnsid.JoseAlgES256 {
 		t.Fatalf("loaded operational key = %v, error = %v", current, err)
 	}
 	message := []byte("deployment example signing check")
@@ -151,7 +153,7 @@ func TestAWSDeployment_ConstructAndSign(t *testing.T) {
 		t.Fatal(err)
 	}
 	digest := sha256.Sum256(message)
-	if signature.Kid != arn || signature.Alg != dnsid.JoseAlgES256 || len(signature.Signature) != 64 {
+	if signature.Kid != wantKid || signature.Alg != dnsid.JoseAlgES256 || len(signature.Signature) != 64 {
 		t.Fatal("unexpected ES256 signature metadata or encoding")
 	}
 	if !ecdsa.Verify(&key.PublicKey, digest[:], new(big.Int).SetBytes(signature.Signature[:32]), new(big.Int).SetBytes(signature.Signature[32:])) {

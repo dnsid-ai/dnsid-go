@@ -227,7 +227,7 @@ func setupSet(t *testing.T, set *dnsid.JWKS, pub ed25519.PublicKey) {
 		t.Fatalf("JWKS must expose exactly one public key: %s", raw)
 	}
 	k := parsed.Keys[0]
-	if k["x"] != base64.RawURLEncoding.EncodeToString(pub) || k["kty"] != "OKP" || k["crv"] != "Ed25519" {
+	if k["x"] != base64.RawURLEncoding.EncodeToString(pub) || k["kty"] != "OKP" || k["crv"] != "Ed25519" || k["kid"] != firstThumb(pub) {
 		t.Fatalf("wrong published input: %s", raw)
 	}
 	if _, ok := k["d"]; ok {
@@ -261,7 +261,7 @@ func TestPrepareFirstSetup_ConsumerSuccess(t *testing.T) {
 	}
 	payload := []byte("consumer immutable reopen")
 	sig, err := reopened.Sign(payload)
-	firstSignature(t, sig, err, firstARN, payload, pub)
+	firstSignature(t, sig, err, firstThumb(pub), payload, pub)
 	again, err := dnsid.NewIdentityManager(setupConfig(), reopened, dnsid.WithEntityKeyProvider(entity))
 	if err != nil {
 		t.Fatal(err)

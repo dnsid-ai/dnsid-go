@@ -2,12 +2,16 @@ package awskms_test
 
 import (
 	"context"
+	"crypto/ed25519"
+	"crypto/sha256"
+	"crypto/x509"
 	"errors"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/aws/aws-sdk-go-v2/service/kms/types"
 	dnsid "github.com/dnsid-ai/dnsid-go"
 	awskms "github.com/dnsid-ai/dnsid-go/key/aws"
 )
@@ -85,10 +89,12 @@ func TestCreate_BareIDCanonicalResourceBinding(t *testing.T) {
 					t.Fatalf("matching key not canonical pending: %+v", state)
 				}
 				_, pub := firstFixture(t)
-				firstJWK(t, p.JWK(firstARN), firstARN, pub)
+				wantKid := firstThumb(pub)
+				firstJWK(t, p.JWK(firstARN), wantKid, pub)
+				firstJWK(t, p.JWK(wantKid), wantKid, pub)
 				payload := []byte("legitimate matching bare resource")
-				sig, e := p.SignKey(firstARN, payload)
-				firstSignature(t, sig, e, firstARN, payload, pub)
+				sig, e := p.SignKey(wantKid, payload)
+				firstSignature(t, sig, e, wantKid, payload, pub)
 			}
 			if f.creates != 1 || f.deletes != 0 {
 				t.Fatalf("creates=%d deletions=%d", f.creates, f.deletes)
@@ -106,9 +112,20 @@ type generateBindingService struct {
 
 func (f *generateBindingService) GetPublicKey(ctx context.Context, in awskms.GetPublicKeyInput) (awskms.GetPublicKeyOutput, error) {
 	if in.KeyID == "active" || in.KeyID == "retained" || in.KeyID == "pending" {
-		out, err := f.firstService.GetPublicKey(ctx, awskms.GetPublicKeyInput{KeyID: firstARN})
-		out.KeyID = in.KeyID
-		return out, err
+		seed := sha256.Sum256([]byte("awskms-binding-fixture:" + in.KeyID))
+		priv := ed25519.NewKeyFromSeed(seed[:])
+		der, err := x509.MarshalPKIXPublicKey(priv.Public())
+		if err != nil {
+			return awskms.GetPublicKeyOutput{}, err
+		}
+		f.reads++
+		return awskms.GetPublicKeyOutput{
+			KeyID:             in.KeyID,
+			PublicKey:         der,
+			KeySpec:           types.KeySpecEccNistEdwards25519,
+			KeyUsage:          types.KeyUsageTypeSignVerify,
+			SigningAlgorithms: []types.SigningAlgorithmSpec{types.SigningAlgorithmSpecEd25519Sha512},
+		}, nil
 	}
 	return f.createBindingService.GetPublicKey(ctx, in)
 }
