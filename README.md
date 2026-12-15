@@ -85,9 +85,48 @@ the Go module release; the two versions are intentionally separate.
 | Import | What it does |
 |---|---|
 | `github.com/dnsid-ai/dnsid-go` | Core SDK: `IdentityManager`, domain verification, TXT record parse/create, JWKS/JWK, key providers, typed errors. |
-| `.../dnsid-go/jose` | DNSid JOSE profile — create and verify DNSid JWTs and compact JWS. |
-| `.../dnsid-go/oidc` | Mint and verify DNSid OIDC tokens. |
+| `.../dnsid-go/jose` | Create and verify DNSid JWTs, compact JWS, and RFC 9449 DPoP proofs. |
+| `.../dnsid-go/oidc` | Exchange assertions for Bearer or DPoP tokens and verify Bearer tokens. |
 | `.../dnsid-go/httpsig` · `.../webbotauth` | RFC 9421 HTTP Message Signatures and the Web Bot Auth profile. |
+
+## DPoP (RFC 9449)
+
+Use a dedicated, persistent Ed25519 or P-256 key for DPoP. The OIDC profile
+still signs the grant assertion with the agent's operational key. Exchange
+requires Bearer unless you supply `DPoP`:
+
+```go
+signer := jose.DPoPSigner{KeyProvider: proofKey}
+token, err := profile.GetOIDCToken(ctx, oidc.OIDCTokenExchangeOptions{
+    Issuer: issuer, Audience: audience,
+    DPoP: &oidc.OIDCDPoPOptions{Signer: signer},
+})
+if err != nil {
+    return err
+}
+signer.ExpectedJKT = token.DPoPJKT
+signed, err := jose.AttachDPoPProof(req, signer, token.AccessToken, resourceState)
+if err != nil {
+    return err
+}
+```
+
+Keep the thumbprint with the credentials across restarts. Key rotation does
+not rebind them. Send `signed` once over HTTPS with redirects and retries
+disabled. Call `jose.ReadDPoPResourceResponse` even on success and keep the
+returned state per resource server (initially nil). Pass issuer nonces from
+`TokenExchangeError` or `OIDCTokenResponse` only to that issuer. For a
+`use_dpop_nonce` challenge, check that the request is safe to repeat and
+create a new proof within the original deadline.
+
+On the server, call `jose.VerifyDPoPProof` with the configured purpose, the
+original headers and the actual path under a trusted external HTTPS origin.
+Do not take the origin from untrusted forwarding headers. Supply an atomic
+replay store shared by all replicas and require the nonce once issued. For
+resource requests, validate the exact access token and its permissions in
+`ValidateToken`. Return its authenticated `cnf.jkt` and expiry. The Bearer
+verifier rejects tokens with `cnf`. A standalone proof establishes key
+possession only. DPoP does not cover the query, body, or other headers.
 
 ## Negotiated signed responses
 

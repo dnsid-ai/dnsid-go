@@ -45,6 +45,8 @@ subject, err := profile.VerifyOIDCToken(ctx, token.AccessToken, oidc.VerifyOIDCT
 
 All issuer traffic uses SSRF\-safe transport, never follows redirects, caps response sizes, and requires HTTPS issuers whose discovery endpoints are same\-origin with the issuer \(Config.AllowHTTPLoopbackIssuer relaxes the HTTPS requirement for loopback issuers during local development\).
 
+OIDCTokenExchangeOptions.DPoP requires an HTTPS issuer and a DPoP token response. Keep the proof key available until all bound credentials expire. VerifyOIDCToken accepts bearer tokens only. For a bound access token, use jose.VerifyDPoPProof with a trusted token validator or introspection.
+
 See https://docs.dnsid.ai for protocol guides and account setup.
 
 ## Index
@@ -53,9 +55,11 @@ See https://docs.dnsid.ai for protocol guides and account setup.
   - [func \(c Config\) WithAssertionLifetime\(d time.Duration\) Config](<#Config.WithAssertionLifetime>)
   - [func \(c Config\) WithClockSkew\(skew time.Duration\) Config](<#Config.WithClockSkew>)
   - [func \(c Config\) WithMaxAssertionLifetime\(d time.Duration\) Config](<#Config.WithMaxAssertionLifetime>)
+- [type DPoPNonce](<#DPoPNonce>)
 - [type DiscoveryDocument](<#DiscoveryDocument>)
 - [type OIDCAssertionOptions](<#OIDCAssertionOptions>)
   - [func \(o OIDCAssertionOptions\) WithExpiry\(d time.Duration\) OIDCAssertionOptions](<#OIDCAssertionOptions.WithExpiry>)
+- [type OIDCDPoPOptions](<#OIDCDPoPOptions>)
 - [type OIDCTokenExchangeOptions](<#OIDCTokenExchangeOptions>)
 - [type OIDCTokenResponse](<#OIDCTokenResponse>)
 - [type Profile](<#Profile>)
@@ -76,7 +80,7 @@ See https://docs.dnsid.ai for protocol guides and account setup.
 
 
 <a name="Config"></a>
-## type [Config](<https://github.com/dnsid-ai/dnsid-go/blob/main/oidc/oidc.go#L34-L71>)
+## type [Config](<https://github.com/dnsid-ai/dnsid-go/blob/main/oidc/oidc.go#L36-L73>)
 
 Config contains OIDC federation profile policy. The zero value applies the documented defaults, requires HTTPS issuers, and allows no issuers for token verification.
 
@@ -120,7 +124,7 @@ type Config struct {
 ```
 
 <a name="Config.WithAssertionLifetime"></a>
-### func \(Config\) [WithAssertionLifetime](<https://github.com/dnsid-ai/dnsid-go/blob/main/oidc/oidc.go#L81>)
+### func \(Config\) [WithAssertionLifetime](<https://github.com/dnsid-ai/dnsid-go/blob/main/oidc/oidc.go#L83>)
 
 ```go
 func (c Config) WithAssertionLifetime(d time.Duration) Config
@@ -129,7 +133,7 @@ func (c Config) WithAssertionLifetime(d time.Duration) Config
 WithAssertionLifetime specifies a positive default assertion lifetime.
 
 <a name="Config.WithClockSkew"></a>
-### func \(Config\) [WithClockSkew](<https://github.com/dnsid-ai/dnsid-go/blob/main/oidc/oidc.go#L74>)
+### func \(Config\) [WithClockSkew](<https://github.com/dnsid-ai/dnsid-go/blob/main/oidc/oidc.go#L76>)
 
 ```go
 func (c Config) WithClockSkew(skew time.Duration) Config
@@ -138,7 +142,7 @@ func (c Config) WithClockSkew(skew time.Duration) Config
 WithClockSkew specifies tolerance, including explicit zero.
 
 <a name="Config.WithMaxAssertionLifetime"></a>
-### func \(Config\) [WithMaxAssertionLifetime](<https://github.com/dnsid-ai/dnsid-go/blob/main/oidc/oidc.go#L88>)
+### func \(Config\) [WithMaxAssertionLifetime](<https://github.com/dnsid-ai/dnsid-go/blob/main/oidc/oidc.go#L90>)
 
 ```go
 func (c Config) WithMaxAssertionLifetime(d time.Duration) Config
@@ -146,21 +150,33 @@ func (c Config) WithMaxAssertionLifetime(d time.Duration) Config
 
 WithMaxAssertionLifetime specifies a positive maximum assertion lifetime.
 
+<a name="DPoPNonce"></a>
+## type [DPoPNonce](<https://github.com/dnsid-ai/dnsid-go/blob/main/oidc/oidc.go#L223-L225>)
+
+DPoPNonce is scoped to the authorization server that issued it.
+
+```go
+type DPoPNonce struct {
+    Issuer, Value string
+}
+```
+
 <a name="DiscoveryDocument"></a>
-## type [DiscoveryDocument](<https://github.com/dnsid-ai/dnsid-go/blob/main/oidc/oidc.go#L280-L284>)
+## type [DiscoveryDocument](<https://github.com/dnsid-ai/dnsid-go/blob/main/oidc/oidc.go#L302-L307>)
 
 DiscoveryDocument is the subset of OIDC discovery metadata \(/.well\-known/openid\-configuration\) this profile uses.
 
 ```go
 type DiscoveryDocument struct {
-    Issuer        string `json:"issuer"`
-    TokenEndpoint string `json:"token_endpoint"`
-    JWKSURI       string `json:"jwks_uri"`
+    DPoPSigningAlgValuesSupported json.RawMessage `json:"dpop_signing_alg_values_supported,omitempty"`
+    Issuer                        string          `json:"issuer"`
+    TokenEndpoint                 string          `json:"token_endpoint"`
+    JWKSURI                       string          `json:"jwks_uri"`
 }
 ```
 
 <a name="OIDCAssertionOptions"></a>
-## type [OIDCAssertionOptions](<https://github.com/dnsid-ai/dnsid-go/blob/main/oidc/oidc.go#L167-L182>)
+## type [OIDCAssertionOptions](<https://github.com/dnsid-ai/dnsid-go/blob/main/oidc/oidc.go#L169-L184>)
 
 OIDCAssertionOptions configures CreateOIDCAssertion.
 
@@ -184,7 +200,7 @@ type OIDCAssertionOptions struct {
 ```
 
 <a name="OIDCAssertionOptions.WithExpiry"></a>
-### func \(OIDCAssertionOptions\) [WithExpiry](<https://github.com/dnsid-ai/dnsid-go/blob/main/oidc/oidc.go#L185>)
+### func \(OIDCAssertionOptions\) [WithExpiry](<https://github.com/dnsid-ai/dnsid-go/blob/main/oidc/oidc.go#L187>)
 
 ```go
 func (o OIDCAssertionOptions) WithExpiry(d time.Duration) OIDCAssertionOptions
@@ -192,13 +208,28 @@ func (o OIDCAssertionOptions) WithExpiry(d time.Duration) OIDCAssertionOptions
 
 WithExpiry specifies an explicit positive assertion lifetime.
 
+<a name="OIDCDPoPOptions"></a>
+## type [OIDCDPoPOptions](<https://github.com/dnsid-ai/dnsid-go/blob/main/oidc/oidc.go#L217-L220>)
+
+OIDCDPoPOptions keeps authorization\-server nonces separate from resource and ID\-token nonces. Use the same signer and pin its JKT on retries.
+
+```go
+type OIDCDPoPOptions struct {
+    Signer jose.DPoPSigner
+    Nonce  *DPoPNonce
+}
+```
+
 <a name="OIDCTokenExchangeOptions"></a>
-## type [OIDCTokenExchangeOptions](<https://github.com/dnsid-ai/dnsid-go/blob/main/oidc/oidc.go#L192-L208>)
+## type [OIDCTokenExchangeOptions](<https://github.com/dnsid-ai/dnsid-go/blob/main/oidc/oidc.go#L194-L213>)
 
 OIDCTokenExchangeOptions configures ExchangeOIDCToken and GetOIDCToken.
 
 ```go
 type OIDCTokenExchangeOptions struct {
+    // DPoP opts in to a sender-constrained token. Nil requires Bearer.
+    DPoP *OIDCDPoPOptions
+
     // Issuer is the OIDC issuer URL to exchange the assertion with.
     // Required.
     Issuer string
@@ -218,17 +249,20 @@ type OIDCTokenExchangeOptions struct {
 ```
 
 <a name="OIDCTokenResponse"></a>
-## type [OIDCTokenResponse](<https://github.com/dnsid-ai/dnsid-go/blob/main/oidc/oidc.go#L233-L243>)
+## type [OIDCTokenResponse](<https://github.com/dnsid-ai/dnsid-go/blob/main/oidc/oidc.go#L252-L265>)
 
 OIDCTokenResponse is a successful response from an OIDC token endpoint.
 
 ```go
 type OIDCTokenResponse struct {
-    AccessToken string `json:"access_token"`
-    IDToken     string `json:"id_token,omitempty"`
-    TokenType   string `json:"token_type"`
-    ExpiresIn   int64  `json:"expires_in,omitempty"`
-    Scope       string `json:"scope,omitempty"`
+    // Persist DPoPJKT with the credentials. DPoPNonce is for this issuer only.
+    DPoPJKT     string     `json:"-"`
+    DPoPNonce   *DPoPNonce `json:"-"`
+    AccessToken string     `json:"access_token"`
+    IDToken     string     `json:"id_token,omitempty"`
+    TokenType   string     `json:"token_type"`
+    ExpiresIn   int64      `json:"expires_in,omitempty"`
+    Scope       string     `json:"scope,omitempty"`
 
     // Raw is the full decoded JSON response body, including fields not
     // mapped above. It is excluded when the response is re-serialized.
@@ -237,7 +271,7 @@ type OIDCTokenResponse struct {
 ```
 
 <a name="Profile"></a>
-## type [Profile](<https://github.com/dnsid-ai/dnsid-go/blob/main/oidc/oidc.go#L101-L107>)
+## type [Profile](<https://github.com/dnsid-ai/dnsid-go/blob/main/oidc/oidc.go#L103-L109>)
 
 Profile implements OIDC federation helpers on top of DNSid identity verification.
 
@@ -248,7 +282,7 @@ type Profile struct {
 ```
 
 <a name="New"></a>
-### func [New](<https://github.com/dnsid-ai/dnsid-go/blob/main/oidc/oidc.go#L123>)
+### func [New](<https://github.com/dnsid-ai/dnsid-go/blob/main/oidc/oidc.go#L125>)
 
 ```go
 func New(resolver dnsid.IdentityResolver, localDomain string, kp dnsid.KeyProvider, cfg Config) *Profile
@@ -257,7 +291,7 @@ func New(resolver dnsid.IdentityResolver, localDomain string, kp dnsid.KeyProvid
 New constructs an OIDC federation profile. localDomain and kp are required for CreateOIDCAssertion and token exchange; resolver is required by VerifyOIDCToken when it verifies the token subject as a DNSid domain. localDomain is normalized to a canonical FQDN when possible.
 
 <a name="NewFromIdentityManager"></a>
-### func [NewFromIdentityManager](<https://github.com/dnsid-ai/dnsid-go/blob/main/oidc/oidc.go#L135>)
+### func [NewFromIdentityManager](<https://github.com/dnsid-ai/dnsid-go/blob/main/oidc/oidc.go#L137>)
 
 ```go
 func NewFromIdentityManager(manager identityManager, kp dnsid.KeyProvider, cfg Config) *Profile
@@ -266,7 +300,7 @@ func NewFromIdentityManager(manager identityManager, kp dnsid.KeyProvider, cfg C
 NewFromIdentityManager constructs an OIDC profile from an IdentityManager\-like core manager, using the manager as the resolver and its Domain as the local domain. kp supplies the signing key.
 
 <a name="NewFromIdentityManagerKeyProvider"></a>
-### func [NewFromIdentityManagerKeyProvider](<https://github.com/dnsid-ai/dnsid-go/blob/main/oidc/oidc.go#L146>)
+### func [NewFromIdentityManagerKeyProvider](<https://github.com/dnsid-ai/dnsid-go/blob/main/oidc/oidc.go#L148>)
 
 ```go
 func NewFromIdentityManagerKeyProvider(manager identityManagerWithKeyProvider, cfg Config) *Profile
@@ -275,7 +309,7 @@ func NewFromIdentityManagerKeyProvider(manager identityManagerWithKeyProvider, c
 NewFromIdentityManagerKeyProvider constructs an OIDC profile from a manager that exposes its KeyProvider, such as one loaded with config.IdentityManagerFromDnsid.
 
 <a name="Profile.CreateOIDCAssertion"></a>
-### func \(\*Profile\) [CreateOIDCAssertion](<https://github.com/dnsid-ai/dnsid-go/blob/main/oidc/oidc.go#L293>)
+### func \(\*Profile\) [CreateOIDCAssertion](<https://github.com/dnsid-ai/dnsid-go/blob/main/oidc/oidc.go#L316>)
 
 ```go
 func (p *Profile) CreateOIDCAssertion(opts OIDCAssertionOptions) (string, error)
@@ -284,7 +318,7 @@ func (p *Profile) CreateOIDCAssertion(opts OIDCAssertionOptions) (string, error)
 CreateOIDCAssertion signs a JWT\-bearer assertion with the profile's active operational key. The assertion's iss, sub, and fqdn claims are the profile's local domain, its sole audience is the issuer, and it carries iat, exp, and a random jti. It returns an error if the profile has no local identity or KeyProvider, the issuer is invalid, the requested lifetime exceeds Config.MaxAssertionLifetime, or AdditionalClaims override a reserved claim or are not JSON\-serializable.
 
 <a name="Profile.DiscoverOIDCIssuer"></a>
-### func \(\*Profile\) [DiscoverOIDCIssuer](<https://github.com/dnsid-ai/dnsid-go/blob/main/oidc/oidc.go#L343>)
+### func \(\*Profile\) [DiscoverOIDCIssuer](<https://github.com/dnsid-ai/dnsid-go/blob/main/oidc/oidc.go#L366>)
 
 ```go
 func (p *Profile) DiscoverOIDCIssuer(ctx context.Context, issuer string) (*DiscoveryDocument, error)
@@ -293,16 +327,16 @@ func (p *Profile) DiscoverOIDCIssuer(ctx context.Context, issuer string) (*Disco
 DiscoverOIDCIssuer fetches the issuer's OIDC discovery document from issuer \+ "/.well\-known/openid\-configuration". It returns an error unless the document's issuer exactly matches the requested issuer and both token\_endpoint and jwks\_uri are same\-origin with it. Redirects are rejected and responses are capped at 1 MiB.
 
 <a name="Profile.ExchangeOIDCToken"></a>
-### func \(\*Profile\) [ExchangeOIDCToken](<https://github.com/dnsid-ai/dnsid-go/blob/main/oidc/oidc.go#L370>)
+### func \(\*Profile\) [ExchangeOIDCToken](<https://github.com/dnsid-ai/dnsid-go/blob/main/oidc/oidc.go#L394>)
 
 ```go
 func (p *Profile) ExchangeOIDCToken(ctx context.Context, opts OIDCTokenExchangeOptions) (*OIDCTokenResponse, error)
 ```
 
-ExchangeOIDCToken performs an OAuth 2.0 JWT\-bearer grant \(urn:ietf:params:oauth:grant\-type:jwt\-bearer\) against the issuer's token endpoint. When opts.Assertion is empty it mints one with CreateOIDCAssertion; otherwise the pre\-built assertion must be a valid JWT whose sole audience is exactly the discovered issuer. The response must contain an access\_token with token\_type Bearer. opts.Audience is required.
+ExchangeOIDCToken performs an OAuth 2.0 JWT\-bearer grant \(urn:ietf:params:oauth:grant\-type:jwt\-bearer\) against the issuer's token endpoint. When opts.Assertion is empty it mints one with CreateOIDCAssertion; otherwise the pre\-built assertion must be a valid JWT whose sole audience is exactly the discovered issuer. The response must contain an access\_token with token\_type Bearer, or DPoP on explicit opt\-in. opts.Audience is required. Nonce challenges are returned without retrying.
 
 <a name="Profile.GetOIDCToken"></a>
-### func \(\*Profile\) [GetOIDCToken](<https://github.com/dnsid-ai/dnsid-go/blob/main/oidc/oidc.go#L447>)
+### func \(\*Profile\) [GetOIDCToken](<https://github.com/dnsid-ai/dnsid-go/blob/main/oidc/oidc.go#L543>)
 
 ```go
 func (p *Profile) GetOIDCToken(ctx context.Context, opts OIDCTokenExchangeOptions) (*OIDCTokenResponse, error)
@@ -361,7 +395,7 @@ func main() {
 </details>
 
 <a name="Profile.SetHTTPClient"></a>
-### func \(\*Profile\) [SetHTTPClient](<https://github.com/dnsid-ai/dnsid-go/blob/main/oidc/oidc.go#L157>)
+### func \(\*Profile\) [SetHTTPClient](<https://github.com/dnsid-ai/dnsid-go/blob/main/oidc/oidc.go#L159>)
 
 ```go
 func (p *Profile) SetHTTPClient(c *http.Client)
@@ -370,7 +404,7 @@ func (p *Profile) SetHTTPClient(c *http.Client)
 SetHTTPClient replaces the profile's HTTP client with a copy of c hardened for issuer traffic: the transport is wrapped with SSRF and DNS\-rebinding protection, and redirects are never followed. Passing nil installs the default safe client.
 
 <a name="Profile.SetUnsafeHTTPClientForTesting"></a>
-### func \(\*Profile\) [SetUnsafeHTTPClientForTesting](<https://github.com/dnsid-ai/dnsid-go/blob/main/oidc/oidc.go#L164>)
+### func \(\*Profile\) [SetUnsafeHTTPClientForTesting](<https://github.com/dnsid-ai/dnsid-go/blob/main/oidc/oidc.go#L166>)
 
 ```go
 func (p *Profile) SetUnsafeHTTPClientForTesting(c *http.Client)
@@ -379,21 +413,23 @@ func (p *Profile) SetUnsafeHTTPClientForTesting(c *http.Client)
 SetUnsafeHTTPClientForTesting installs a copy of c without SSRF protection; redirects are still never followed. It is intended only for tests against local servers — production code should use SetHTTPClient.
 
 <a name="Profile.VerifyOIDCToken"></a>
-### func \(\*Profile\) [VerifyOIDCToken](<https://github.com/dnsid-ai/dnsid-go/blob/main/oidc/oidc.go#L464>)
+### func \(\*Profile\) [VerifyOIDCToken](<https://github.com/dnsid-ai/dnsid-go/blob/main/oidc/oidc.go#L560>)
 
 ```go
 func (p *Profile) VerifyOIDCToken(ctx context.Context, token string, opts VerifyOIDCTokenOptions) (*VerifiedOIDCSubject, error)
 ```
 
-VerifyOIDCToken verifies an OIDC token issued to this relying party. The issuer must appear in Config.AllowedIssuers and match the token's iss claim, and the token must carry exactly the single audience opts.Audience. The signature is verified against the issuer's discovered JWKS: the JWS header may contain only alg, kid, and typ, the algorithm must be allowed by Config.AllowedTokenAlgorithms \(RS256 is the only implemented algorithm\), and the kid must select exactly one signature\-eligible RSA key of at least 2048 bits. Time claims are checked within Config.ClockSkew. Unless opts.VerifyDnsidSubject is explicitly false, the token's sub claim is then verified as a DNSid domain through the profile's resolver, and the result is returned in VerifiedOIDCSubject.VerifiedDomain. Errors carry dnsid verification codes describing the first failed check.
+VerifyOIDCToken verifies a bearer token and rejects any cnf claim. The issuer must appear in Config.AllowedIssuers and match the token's iss claim, and the token must carry exactly the single audience opts.Audience. The signature is verified against the issuer's discovered JWKS: the JWS header may contain only alg, kid, and typ, the algorithm must be allowed by Config.AllowedTokenAlgorithms \(RS256 is the only implemented algorithm\), and the kid must select exactly one signature\-eligible RSA key of at least 2048 bits. Time claims are checked within Config.ClockSkew. Unless opts.VerifyDnsidSubject is explicitly false, the token's sub claim is then verified as a DNSid domain through the profile's resolver, and the result is returned in VerifiedOIDCSubject.VerifiedDomain. Errors carry dnsid verification codes describing the first failed check.
 
 <a name="TokenExchangeError"></a>
-## type [TokenExchangeError](<https://github.com/dnsid-ai/dnsid-go/blob/main/oidc/oidc.go#L215-L219>)
+## type [TokenExchangeError](<https://github.com/dnsid-ai/dnsid-go/blob/main/oidc/oidc.go#L232-L238>)
 
 TokenExchangeError is the issuer's refusal of a token exchange: the token endpoint answered, with a non\-200 status and \(usually\) an RFC 6749 error body. It is distinct from not reaching the endpoint at all, which surfaces as a transport error, so callers can tell "the issuer said no" from "the exchange did not happen" with errors.As.
 
 ```go
 type TokenExchangeError struct {
+    DPoPNonce   *DPoPNonce
+    DPoPJKT     string
     StatusCode  int    // HTTP status from the token endpoint
     Code        string // RFC 6749 "error", e.g. invalid_grant; empty if the body had none
     Description string // RFC 6749 "error_description", if any
@@ -401,7 +437,7 @@ type TokenExchangeError struct {
 ```
 
 <a name="TokenExchangeError.Error"></a>
-### func \(\*TokenExchangeError\) [Error](<https://github.com/dnsid-ai/dnsid-go/blob/main/oidc/oidc.go#L221>)
+### func \(\*TokenExchangeError\) [Error](<https://github.com/dnsid-ai/dnsid-go/blob/main/oidc/oidc.go#L240>)
 
 ```go
 func (e *TokenExchangeError) Error() string
@@ -410,7 +446,7 @@ func (e *TokenExchangeError) Error() string
 
 
 <a name="VerifiedOIDCSubject"></a>
-## type [VerifiedOIDCSubject](<https://github.com/dnsid-ai/dnsid-go/blob/main/oidc/oidc.go#L264-L276>)
+## type [VerifiedOIDCSubject](<https://github.com/dnsid-ai/dnsid-go/blob/main/oidc/oidc.go#L286-L298>)
 
 VerifiedOIDCSubject is the result of a successful VerifyOIDCToken call.
 
@@ -431,7 +467,7 @@ type VerifiedOIDCSubject struct {
 ```
 
 <a name="VerifyOIDCTokenOptions"></a>
-## type [VerifyOIDCTokenOptions](<https://github.com/dnsid-ai/dnsid-go/blob/main/oidc/oidc.go#L246-L261>)
+## type [VerifyOIDCTokenOptions](<https://github.com/dnsid-ai/dnsid-go/blob/main/oidc/oidc.go#L268-L283>)
 
 VerifyOIDCTokenOptions configures VerifyOIDCToken.
 

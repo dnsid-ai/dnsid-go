@@ -2,11 +2,10 @@ package webbotauth
 
 import (
 	"net/url"
-	"strconv"
-	"strings"
 	"time"
 
 	"github.com/dnsid-ai/dnsid-go"
+	"github.com/dnsid-ai/dnsid-go/internal/httputil"
 )
 
 // normalizedIdentifier applies RFC 3986 syntax normalization without query/fragment.
@@ -15,28 +14,7 @@ func normalizedIdentifier(raw string) string {
 	if err != nil {
 		return ""
 	}
-	u.Scheme, u.Host = strings.ToLower(u.Scheme), strings.TrimSuffix(strings.ToLower(u.Host), ":443")
-	u.RawQuery, u.Fragment, u.RawFragment, u.ForceQuery = "", "", "", false
-	path := u.EscapedPath()
-	for i := 0; i+2 < len(path); i++ {
-		if path[i] != '%' {
-			continue
-		}
-		v, _ := strconv.ParseUint(path[i+1:i+3], 16, 8)
-		c := byte(v)
-		if c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || strings.ContainsRune("-._~", rune(c)) {
-			path = path[:i] + string(c) + path[i+3:]
-		} else {
-			path = path[:i+1] + strings.ToUpper(path[i+1:i+3]) + path[i+3:]
-			i += 2
-		}
-	}
-	if path == "" {
-		path = "/"
-	}
-	u.Path, _ = url.PathUnescape(path)
-	u.RawPath = path
-	return u.ResolveReference(&url.URL{Path: u.Path, RawPath: u.RawPath}).String()
+	return httputil.NormalizedTarget(u)
 }
 
 func currentKeyMatches(vd *dnsid.VerifiedDomain, domain, endpoint, keyID string) (bool, error) {
