@@ -9,6 +9,7 @@ description: "Typed errors and verification codes returned across the SDK."
 
 Part of the root package `github.com/dnsid-ai/dnsid-go` — see [Core: IdentityManager](https://docs.dnsid.ai/reference/go/dnsid) for the package overview.
 
+<a name="MissingRequiredField"></a>
 ## func [MissingRequiredField](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_record.go#L141>)
 
 ```go
@@ -17,7 +18,7 @@ func MissingRequiredField(rec *TXTRecord) string
 
 MissingRequiredField returns the first missing required non\-signature DNSid TXT tag name, or "" if the unsigned record has all required signing inputs.
 
-<a name="NormalizeDNSName"></a>
+<a name="AgentError"></a>
 ## type [AgentError](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L241-L246>)
 
 AgentError matches the OpenAPI AgentError schema.
@@ -31,7 +32,7 @@ type AgentError struct {
 }
 ```
 
-<a name="AgentEvent"></a>
+<a name="ArgumentError"></a>
 ## type [ArgumentError](<https://github.com/dnsid-ai/dnsid-go/blob/main/errors.go#L167>)
 
 ArgumentError is the shared SDK ArgumentError category.
@@ -49,7 +50,7 @@ func NewArgumentError(msg string, cause error) *ArgumentError
 
 NewArgumentError creates an argument error with an optional underlying cause.
 
-<a name="CanonicalRecordContentResponse"></a>
+<a name="ParseError"></a>
 ## type [ParseError](<https://github.com/dnsid-ai/dnsid-go/blob/main/errors.go#L117>)
 
 ParseError is the shared SDK ParseError category.
@@ -67,7 +68,7 @@ func NewParseError(msg string, cause error) *ParseError
 
 NewParseError creates a parse error with an optional underlying cause.
 
-<a name="PolicyFlag"></a>
+<a name="RegistrationError"></a>
 ## type [RegistrationError](<https://github.com/dnsid-ai/dnsid-go/blob/main/registration.go#L13-L20>)
 
 RegistrationError retains recovery data after a creation attempt. Failure does not prove that no identity exists. Cause preserves registry errors. Persist RegistryURL and RegistryAPI with the request and known creation facts. An idempotency key provides replay only under the original registry contract.
@@ -101,7 +102,7 @@ func (e *RegistrationError) Unwrap() error
 
 
 
-<a name="RegistryAPI"></a>
+<a name="RegistryAPIError"></a>
 ## type [RegistryAPIError](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L1467-L1479>)
 
 RegistryAPIError represents a registry transport failure, non\-2xx API response, or submission\-recovery failure. The registry error schema uses fields "error" and "message".
@@ -167,7 +168,7 @@ func (e *RegistryAPIError) Unwrap() error
 
 Unwrap returns the underlying transport failure, if any.
 
-<a name="RegistryChainHead"></a>
+<a name="RegistryWorkflowError"></a>
 ## type [RegistryWorkflowError](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L1760-L1764>)
 
 RegistryWorkflowError reports a terminal or interrupted registry workflow.
@@ -198,7 +199,7 @@ func (e *RegistryWorkflowError) Unwrap() error
 
 Unwrap returns the cancellation or timeout that interrupted the workflow.
 
-<a name="RetireAgentRequest"></a>
+<a name="UnsupportedRegistry"></a>
 ## type [UnsupportedRegistry](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry_api.go#L74-L78>)
 
 UnsupportedRegistry reports an operation the selected contract cannot perform safely. The client sends no request.
@@ -365,7 +366,7 @@ const (
 )
 ```
 
-<a name="VerificationConfig"></a>
+<a name="VerificationError"></a>
 ## type [VerificationError](<https://github.com/dnsid-ai/dnsid-go/blob/main/errors.go#L184-L194>)
 
 VerificationError is returned when runtime verification fails: signature mismatch, JWKS fetch failure, status check failure, key not found, revoked agent, expired/invalid token, etc. The Code classifies the failure; Transient indicates whether retrying might succeed.
@@ -512,5 +513,3 @@ func WithVerifiedIdentity(governanceID, entityKeyThumbprint string) Verification
 ```
 
 WithVerifiedIdentity records the observed verified governance ID and record\-signing key thumbprint on a counterparty acceptance denial. It never carries configured allowlist or pin values.
-
-<a name="VerifiedDomain"></a>

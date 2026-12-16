@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.54.0] - 2026-12-16
+
+### Features
+
+- feat: expose Ed25519 key checks and provider signature verification ([#217](https://github.com/dnsid-ai/dnsid-go/pull/217))
+
 ## [0.53.0] - 2026-12-16
 
 ### Features

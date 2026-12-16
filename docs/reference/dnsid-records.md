@@ -9,6 +9,7 @@ description: "TXT identity records, JWKS and JWK types, policy flags, and record
 
 Part of the root package `github.com/dnsid-ai/dnsid-go` — see [Core: IdentityManager](https://docs.dnsid.ai/reference/go/dnsid) for the package overview.
 
+<a name="ParseJWKSet"></a>
 ## func [ParseJWKSet](<https://github.com/dnsid-ai/dnsid-go/blob/main/jwks_wrapper.go#L38>)
 
 ```go
@@ -26,7 +27,7 @@ func ParseLogRef(lr string) (method, entryRef string, err error)
 
 ParseLogRef splits an lr= log reference of the form "method:entryRef" into its method and entry\-reference parts. It returns a \*ParseError for malformed references or invalid method names.
 
-<a name="RegistrantDomain"></a>
+<a name="DNSRecord"></a>
 ## type [DNSRecord](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L298-L303>)
 
 DNSRecord matches the OpenAPI DNSRecord schema.
@@ -40,7 +41,7 @@ type DNSRecord struct {
 }
 ```
 
-<a name="DNSResolver"></a>
+<a name="JWK"></a>
 ## type [JWK](<https://github.com/dnsid-ai/dnsid-go/blob/main/jwks_wrapper.go#L18-L20>)
 
 JWK is a typed wrapper over a single JWK with SDK\-level helpers.
@@ -242,7 +243,7 @@ func (a JoseAlg) Valid() bool
 
 Valid reports whether a is in the DNSid JOSE algorithm allowlist.
 
-<a name="KeyAge"></a>
+<a name="PolicyFlag"></a>
 ## type [PolicyFlag](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L29>)
 
 PolicyFlag is a DNSid TXT\-record policy flag.
@@ -260,7 +261,7 @@ const (
 )
 ```
 
-<a name="PreparedRegistryEvent"></a>
+<a name="TXTRecord"></a>
 ## type [TXTRecord](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_record.go#L103-L117>)
 
 TXTRecord represents a parsed \_dnsid TXT record.
@@ -383,5 +384,3 @@ type TXTRecordRData struct {
     TTL   time.Duration
 }
 ```
-
-<a name="TransportConfig"></a>

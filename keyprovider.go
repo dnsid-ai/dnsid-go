@@ -25,6 +25,36 @@ type KeySignature struct {
 	Signature []byte
 }
 
+// VerifyKeySignature checks a provider's result against an independently
+// trusted public JWK and the original payload. The nonempty kid must match,
+// as must the JWK's alg if present. Supported signatures are Ed25519 (EdDSA)
+// and raw 64-byte P-256 r || s (ES256). Do not prehash the payload.
+func VerifyKeySignature(key jwk.Key, payload []byte, result *KeySignature) bool {
+	if key == nil || result == nil || result.Kid == "" || !signingKeyEligible(key) {
+		return false
+	}
+	if kid, ok := key.KeyID(); !ok || kid != result.Kid {
+		return false
+	}
+	if alg, ok := jwkAlg(key); ok && alg != result.Alg {
+		return false
+	}
+	return verifyKeySignature(key, result.Alg, payload, result.Signature)
+}
+
+func verifyKeySignature(key jwk.Key, alg JoseAlg, payload, signature []byte) bool {
+	switch alg {
+	case JoseAlgEdDSA:
+		pub, err := exportEd25519PublicKey(key)
+		return err == nil && verifyEd25519(pub, payload, signature)
+	case JoseAlgES256:
+		pub, err := exportES256PublicKey(key)
+		return err == nil && verifyES256(pub, payload, signature)
+	default:
+		return false
+	}
+}
+
 // KeyProvider abstracts key storage for the SDK.
 type KeyProvider interface {
 	// JWK returns one public JWK. With no kid it returns the active key.

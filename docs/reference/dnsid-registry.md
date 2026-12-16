@@ -9,6 +9,7 @@ description: "HTTPRegistryClient, publication workflows, and registry request/re
 
 Part of the root package `github.com/dnsid-ai/dnsid-go` — see [Core: IdentityManager](https://docs.dnsid.ai/reference/go/dnsid) for the package overview.
 
+<a name="AgentDetail"></a>
 ## type [AgentDetail](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L249-L276>)
 
 AgentDetail matches the OpenAPI AgentDetail schema.
@@ -53,7 +54,7 @@ func WaitForRegistryStatus(ctx context.Context, client RegistryStatusReader, fqd
 
 WaitForRegistryStatus polls client until the agent at fqdn reaches one of targetStatuses \(compared case\-insensitively\) and returns that AgentDetail. It returns an error when a terminal registry status is reached first, when polling fails, or when ctx \(bounded by opts.Timeout, if set\) is done. A nil opts polls every second with no timeout beyond ctx's own.
 
-<a name="AgentError"></a>
+<a name="AgentEvent"></a>
 ## type [AgentEvent](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L361-L368>)
 
 AgentEvent matches the OpenAPI AgentEvent schema.
@@ -143,7 +144,7 @@ type AgentRegistrationInput struct {
 }
 ```
 
-<a name="AgentState"></a>
+<a name="CanonicalRecordContentResponse"></a>
 ## type [CanonicalRecordContentResponse](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L44-L48>)
 
 CanonicalRecordContentResponse is registry\-prepared unsigned canonical TXT content.
@@ -156,7 +157,7 @@ type CanonicalRecordContentResponse struct {
 }
 ```
 
-<a name="Config"></a>
+<a name="CreateAgentRequest"></a>
 ## type [CreateAgentRequest](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L154-L167>)
 
 CreateAgentRequest matches the OpenAPI CreateAgentRequest schema.
@@ -199,7 +200,7 @@ type CreateAgentResponse struct {
 }
 ```
 
-<a name="DNSRecord"></a>
+<a name="EventListOptions"></a>
 ## type [EventListOptions](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L420-L423>)
 
 EventListOptions contains optional parameters for GetAgentEvents.
@@ -223,7 +224,7 @@ type EventListResponse struct {
 }
 ```
 
-<a name="FetchOptions"></a>
+<a name="HTTPRegistryClient"></a>
 ## type [HTTPRegistryClient](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L513-L520>)
 
 HTTPRegistryClient implements registry management transport. The default is the original /api/v1 contract; WithRegistryAPI selects the alternate /v2 contract.
@@ -531,7 +532,7 @@ func (c *HTTPRegistryClient) WaitForStatus(ctx context.Context, fqdn string, tar
 
 WaitForStatus polls the registry until the agent at fqdn reaches one of targetStatuses. It is shorthand for WaitForRegistryStatus with this client.
 
-<a name="HTTPSFetcher"></a>
+<a name="IdentityRecordRequest"></a>
 ## type [IdentityRecordRequest](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L279-L281>)
 
 IdentityRecordRequest matches the OpenAPI IdentityRecordRequest schema.
@@ -557,7 +558,7 @@ type IdentityRecordResponse struct {
 }
 ```
 
-<a name="IdentityResolver"></a>
+<a name="KeyRotationPreparationRequest"></a>
 ## type [KeyRotationPreparationRequest](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L51-L54>)
 
 KeyRotationPreparationRequest requests a prepared operational\-key rotation.
@@ -569,7 +570,7 @@ type KeyRotationPreparationRequest struct {
 }
 ```
 
-<a name="KeySignature"></a>
+<a name="LifecycleResponse"></a>
 ## type [LifecycleResponse](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L354-L358>)
 
 LifecycleResponse matches the OpenAPI LifecycleResponse schema.
@@ -628,7 +629,7 @@ type LiveProvisioningResponse struct {
 }
 ```
 
-<a name="LocalKeyProvider"></a>
+<a name="OperationsAgent"></a>
 ## type [OperationsAgent](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L377-L388>)
 
 OperationsAgent matches the OpenAPI OperationsAgent schema.
@@ -692,7 +693,7 @@ func (r *OrganizationOnboardingResponse) UnmarshalJSON(data []byte) error
 
 UnmarshalJSON retains required\-field presence while ignoring server extensions.
 
-<a name="ParseError"></a>
+<a name="PreparedRegistryEvent"></a>
 ## type [PreparedRegistryEvent](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L60-L62>)
 
 PreparedRegistryEvent contains only the untrusted exact response bytes from a registry preparation endpoint. Before signing, parse and validate EntryBytes with the selected log binding against the signed lr for issuance or the identity's verified log reference for later events.
@@ -756,7 +757,7 @@ type PublishedRecord struct {
 }
 ```
 
-<a name="RedirectPolicy"></a>
+<a name="RegistryAPI"></a>
 ## type [RegistryAPI](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry_api.go#L7>)
 
 RegistryAPI selects a management contract, not public document or log URLs. The zero value selects the original registry.
@@ -786,7 +787,7 @@ func (api RegistryAPI) Validate() error
 
 Validate rejects unknown management contracts.
 
-<a name="RegistryAPIError"></a>
+<a name="RegistryChainHead"></a>
 ## type [RegistryChainHead](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry_api.go#L106-L113>)
 
 RegistryChainHead locates the most recently finished lifecycle entry. Its exact\-byte hash can reconcile a management operation; protocol verification still requires the log binding.
@@ -899,7 +900,7 @@ func WithRegistryHTTPClient(client *http.Client) RegistryClientOption
 
 WithRegistryHTTPClient sets a custom HTTP client for the registry client.
 
-<a name="RegistryConfig"></a>
+<a name="RegistryPendingEntry"></a>
 ## type [RegistryPendingEntry](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry_api.go#L98-L101>)
 
 RegistryPendingEntry identifies bytes held by the server for append.
@@ -994,7 +995,7 @@ type RegistryStatusReader interface {
 }
 ```
 
-<a name="RegistryWorkflowError"></a>
+<a name="RetireAgentRequest"></a>
 ## type [RetireAgentRequest](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L349-L351>)
 
 RetireAgentRequest matches the OpenAPI RetireRequest schema.
@@ -1017,7 +1018,7 @@ type RevokeAgentRequest struct {
 }
 ```
 
-<a name="SDKConformanceMetadata"></a>
+<a name="SignatureRequest"></a>
 ## type [SignatureRequest](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L293-L295>)
 
 SignatureRequest matches the OpenAPI SignatureRequest schema.
@@ -1090,7 +1091,7 @@ const (
 )
 ```
 
-<a name="TXTRecord"></a>
+<a name="VerifyDomainRequest"></a>
 ## type [VerifyDomainRequest](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L396-L398>)
 
 VerifyDomainRequest matches the OpenAPI VerifyDomainRequest schema.

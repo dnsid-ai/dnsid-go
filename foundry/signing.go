@@ -10,8 +10,6 @@ import (
 	"sync"
 
 	dnsid "github.com/dnsid-ai/dnsid-go"
-	"github.com/dnsid-ai/dnsid-go/internal/cryptoutil"
-	"github.com/dnsid-ai/dnsid-go/internal/joseutil"
 	"github.com/lestrrat-go/jwx/v3/jwk"
 )
 
@@ -65,7 +63,7 @@ func (s *signingController) checked(result *dnsid.KeySignature, err error, data 
 	if err != nil {
 		return nil, err
 	}
-	if result == nil || result.Kid != s.kid || !joseutil.VerifySignature(joseutil.ProtectedHeader{Alg: result.Alg}, joseutil.SignatureParts{SigningInput: data, Signature: result.Signature}, []jwk.Key{s.public}) {
+	if result == nil || result.Kid != s.kid || !dnsid.VerifyKeySignature(s.public, data, result) {
 		s.paused = true
 		s.reason = "provider signing key changed"
 		return nil, s.pausedError(s.reason)
@@ -148,7 +146,7 @@ func validateProviderKey(ctx context.Context, provider dnsid.KeyProvider, live b
 	}
 	alg, ok := key.Algorithm()
 	var pub ed25519.PublicKey
-	if !ok || alg.String() != string(dnsid.JoseAlgEdDSA) || jwk.Export(key, &pub) != nil || !cryptoutil.ValidEd25519PublicKey(pub) {
+	if !ok || alg.String() != string(dnsid.JoseAlgEdDSA) || jwk.Export(key, &pub) != nil || !dnsid.ValidEd25519PublicKey(pub) {
 		return failure(UnsupportedAlgorithm, nil, fmt.Errorf("live registration requires an Ed25519 public signing key with alg=EdDSA"))
 	}
 	thumb, err := keyThumb(key)

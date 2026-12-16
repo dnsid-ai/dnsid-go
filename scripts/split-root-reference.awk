@@ -40,6 +40,12 @@ FNR == NR {
     if (cur == "") { missing[sym] = 1; cur = "dnsid" }
 }
 
+# gomarkdoc emits the anchor before its heading, sometimes just after the index.
+/^<a name="[A-Za-z0-9_]+"><\/a>$/ {
+    split($0, parts, /"/)
+    if (parts[2] in pagefor) { cur = pagefor[parts[2]]; skipping = 0 }
+}
+
 skipping { next }
 
 {
@@ -87,6 +93,7 @@ END {
     for (i = 1; i <= npages; i++) {
         page = order[i]
         file = outdir "/body-" page ".md"
+        while (n[page] > 0 && buf[page, n[page]] == "") n[page]--
         for (j = 1; j <= n[page]; j++)
             print rewrite(buf[page, j], page) > file
         close(file)
