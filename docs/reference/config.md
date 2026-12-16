@@ -243,7 +243,7 @@ Scalar zero values are absent: overlays cannot clear loaded Identity strings, Ve
 <a name="LogTrust"></a>
 ## type [LogTrust](<https://github.com/dnsid-ai/dnsid-go/blob/main/config/config.go#L46-L59>)
 
-LogTrust selects the lifecycle\-log trust used to build a LogRegistry when the caller does not inject one. Exactly one variant must be set when the section is present. Managed may be combined with Profiles.
+LogTrust selects the lifecycle\-log trust used to build a LogRegistry when the caller does not inject one. Set one field or combine Managed with Profiles. No other combination is valid.
 
 ```go
 type LogTrust struct {
