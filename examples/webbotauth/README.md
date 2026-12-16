@@ -1,10 +1,22 @@
 # Web Bot Auth example
 
-Signs an HTTP request with the Web Bot Auth profile derived from `config.IdentityManagerFromDnsid`, then prints the signed request headers and signed key directory response.
+Signs an HTTP request and a key directory response, then prints both without
+sending the request. Web Bot Auth requires an Ed25519 operational key.
+
+For a READY DNSid Local agent (see [local issuance](../registry-publish/#local)):
+
+```sh
+dnsid local run my-agent -- go run ./examples/webbotauth
+```
+
+For the current hosted CLI identity:
 
 ```sh
 go run ./examples/webbotauth
 ```
 
-Uses the current identity selected by `~/.dnsid/config.json` and its
-`~/.dnsid/<fqdn>/private.jwk`. Web Bot Auth requires that operational key to be Ed25519.
+The [shared loader](../internal/identity/identity.go) reads `DNSID_CONFIG_DIR`
+(default `~/.dnsid`) and applies the environment settings. DNSid Local supplies
+its DNS server, CA bundle, and log policy. Without an explicit policy or trust
+profile, the example uses the SDK's managed log catalog. `config.Construct`
+verifies that the published operational key matches the selected key before signing.

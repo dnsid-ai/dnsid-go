@@ -14,10 +14,23 @@ alternate issuance first; its client-controlled signature publication is unsuppo
 
 ## Local
 
+For a new agent, run the first command once to countersign ISSUANCE. If the
+agent is already READY, run only the second command.
+
 ```sh
-dnsid local up
+dnsid local run my-agent -- dnsid log issue --domain my-agent.test
 dnsid local run my-agent -- go run ./examples/registry-publish
 ```
+
+For registry-managed publication, if neither `ek_url` nor `DNSID_EK_URL` is set,
+the example expects `https://dnsid.<governance_id>/.well-known/dnsid-ek.json`.
+DNSid Local omits this URL. The SDK checks the expected configuration against
+both the registration and the verified DNS record. For a different entity key
+URL, set `DNSID_EK_URL` from the original registration.
+
+The example uses the SDK's managed log catalog unless the environment supplies
+a policy or trust profile. `dnsid local run` supplies the local policy, DNS
+server, and CA bundle.
 
 ## Hosted
 

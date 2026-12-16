@@ -9,6 +9,7 @@ import (
 
 	dnsid "github.com/dnsid-ai/dnsid-go"
 	"github.com/dnsid-ai/dnsid-go/config"
+	"github.com/dnsid-ai/dnsid-go/examples/internal/identity"
 )
 
 func main() {
@@ -26,22 +27,12 @@ func run() error {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 
-	// Sources in the fixed order: the CLI identity directory ($DNSID_CONFIG_DIR
-	// under `dnsid local run`, otherwise ~/.dnsid), then the environment.
-	env, err := config.LoadEnvironment(nil)
+	loaded, err := identity.Load()
 	if err != nil {
-		return fmt.Errorf("reading DNSID_* environment failed: %w", err)
+		return err
 	}
-	cli, err := config.LoadCliDirectory(env.KeySource.CliDirectory)
-	if err != nil {
-		return fmt.Errorf("reading DNSid identity directory failed: %w", err)
-	}
-	loaded := config.Merge(cli, env)
 	if err := loaded.Dnsid.Validate(); err != nil {
 		return fmt.Errorf("validating identity configuration failed: %w", err)
-	}
-	if loaded.Dnsid.Identity == nil {
-		return fmt.Errorf("publication setup requires a local identity")
 	}
 	// Initial publication opens an existing key explicitly: ordinary Construct
 	// requires established publication. This setup manager is not evidence of
@@ -53,20 +44,29 @@ func run() error {
 	if closer, ok := provider.(io.Closer); ok {
 		defer func() { _ = closer.Close() }()
 	}
-	idm, err := config.Construct(ctx, loaded, config.Dependencies{KeyProvider: provider})
-	if err != nil {
-		return fmt.Errorf("creating identity manager failed: %w", err)
-	}
-
 	client, err := config.RegistryClientFromEnvironment(nil)
 	if err != nil {
 		return fmt.Errorf("creating registry client failed: %w", err)
 	}
 
-	registration, err := client.GetRegistration(ctx, idm.Domain())
+	registration, err := client.GetRegistration(ctx, loaded.Dnsid.Identity.Domain)
 	if err != nil {
 		return fmt.Errorf("reading registration failed: %w", err)
 	}
+	// DNSid Local omits ek_url. Derive the expected URL independently of registry detail.
+	id := loaded.Dnsid.Identity
+	if registration.PublicationAuthority == dnsid.PublicationAuthorityRegistry && id.EntityKeyURL == "" {
+		gi, err := dnsid.NormalizeDNSName(id.GovernanceID)
+		if err != nil {
+			return fmt.Errorf("invalid governance domain: %w", err)
+		}
+		id.EntityKeyURL = "https://dnsid." + gi + "/.well-known/dnsid-ek.json"
+	}
+	idm, err := config.Construct(ctx, loaded, config.Dependencies{KeyProvider: provider})
+	if err != nil {
+		return fmt.Errorf("creating identity manager failed: %w", err)
+	}
+
 	fmt.Println("agent:", registration.Domain)
 	fmt.Println("publication authority:", registration.PublicationAuthority)
 	fmt.Println("registry status:", registration.RegistryStatus)
