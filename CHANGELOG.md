@@ -1,5 +1,43 @@
 # Changelog
 
+## [0.53.0] - 2026-12-16
+
+### Features
+
+- feat: expose config.LoadDocument for decoded deployment configuration ([#216](https://github.com/dnsid-ai/dnsid-go/pull/216))
+
+### Bug Fixes
+
+- fix: load log trust and complete registry publication settings in examples ([#213](https://github.com/dnsid-ai/dnsid-go/pull/213))
+
+### Documentation
+
+- docs: clarify valid LogTrust combinations ([#215](https://github.com/dnsid-ai/dnsid-go/pull/215))
+
+## [0.52.0] - 2026-12-15
+
+**[Upgrade guide](https://github.com/dnsid-ai/dnsid-go/blob/main/UPGRADING-0.52.0.md)** — Check AWS key IDs and finish pending rotations before upgrading.
+
+### Features
+
+- feat!: add C2SP trust catalogs and advertised-log discovery ([#200](https://github.com/dnsid-ai/dnsid-go/pull/200))
+- feat!: validate Live creation and named convergence, retire registration challenges ([#202](https://github.com/dnsid-ai/dnsid-go/pull/202))
+- feat: add RFC 9449 DPoP proofs and opt-in OIDC token binding ([#211](https://github.com/dnsid-ai/dnsid-go/pull/211))
+- feat(foundry): default to managed log trust when omitted ([#199](https://github.com/dnsid-ai/dnsid-go/pull/199))
+
+### Bug Fixes
+
+- fix(foundry): allow Create to replace revoked or retired identity ([#197](https://github.com/dnsid-ai/dnsid-go/pull/197))
+- fix(key-aws)!: use RFC 7638 thumbprints for AWS KMS public key IDs ([#209](https://github.com/dnsid-ai/dnsid-go/pull/209))
+
+### Documentation
+
+- docs: document safe upgrades to v0.52.0 and key recovery precautions ([#212](https://github.com/dnsid-ai/dnsid-go/pull/212))
+
+### Other
+
+- build(deps): update Go modules and group Dependabot updates ([#210](https://github.com/dnsid-ai/dnsid-go/pull/210))
+
 ## [0.51.0] - 2026-12-09
 
 ### Features

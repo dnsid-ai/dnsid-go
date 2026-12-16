@@ -19,7 +19,6 @@ import (
 func regionalKeyReferences() [][2]string {
 	return [][2]string{{"arn:aws:kms:us-east-1:123456789012:key/mrk-0123456789abcdef0123456789abcdef", "arn:aws:kms:us-west-2:123456789012:key/mrk-0123456789abcdef0123456789abcdef"}}
 }
-func expectedNativeKeyID(ref, thumb string) string { return ref }
 
 type regionalFakeKMS struct {
 	t       *testing.T
@@ -108,17 +107,17 @@ func TestProvider_RegionalKeysPreservePublicBinding(t *testing.T) {
 					if base64.RawURLEncoding.EncodeToString(gotDigest[:]) != thumb {
 						t.Fatal("thumbprint mismatch")
 					}
-					wantKid := expectedNativeKeyID(ref, thumb)
-					if j["kid"] != wantKid {
-						t.Fatalf("native kid=%v want %s", j["kid"], wantKid)
+
+					if j["kid"] != thumb {
+						t.Fatalf("kid=%v want %s", j["kid"], thumb)
 					}
 					ids := p.ListKeyIds()
-					if len(ids) != 1 || ids[0] != wantKid {
+					if len(ids) != 1 || ids[0] != thumb {
 						t.Fatalf("ids=%v", ids)
 					}
-					resolved := p.JWK(wantKid)
+					resolved := p.JWK(thumb)
 					if resolved == nil {
-						t.Fatal("native kid does not resolve")
+						t.Fatal("kid does not resolve")
 					}
 					resolvedJSON, _ := json.Marshal(resolved)
 					var r map[string]any
@@ -130,7 +129,7 @@ func TestProvider_RegionalKeysPreservePublicBinding(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-					if sig.Kid != wantKid || string(sig.Alg) != "EdDSA" {
+					if sig.Kid != thumb || string(sig.Alg) != "EdDSA" {
 						t.Fatalf("signature binding=%+v", sig)
 					}
 					decoded, err := base64.RawURLEncoding.DecodeString(j["x"].(string))
@@ -198,7 +197,7 @@ func TestProvider_SignEd25519RawLimit(t *testing.T) {
 					if err != nil || sig == nil {
 						t.Fatalf("4096 bytes must sign: %v", err)
 					}
-					if client.signs != before+1 || sig.Kid != ref || string(sig.Alg) != "EdDSA" || !ed25519.Verify(public, payload, sig.Signature) {
+					if client.signs != before+1 || sig.Kid != testThumbprint(t, p.JWK()) || string(sig.Alg) != "EdDSA" || !ed25519.Verify(public, payload, sig.Signature) {
 						t.Fatal("4096-byte native signature/binding failed")
 					}
 				} else if err == nil || sig != nil || client.signs != before {

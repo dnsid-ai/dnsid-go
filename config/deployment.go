@@ -22,6 +22,28 @@ func LoadDeploymentFile(path string) (Loaded, error) {
 	if err != nil {
 		return Loaded{}, dnsid.NewParseError("dnsid: reading deployment file", err)
 	}
+	return loadDeployment(data)
+}
+
+// LoadDocument validates a decoded JSON object using the same rules as
+// LoadDeploymentFile. The optional source label is only used in errors.
+// Check for duplicate members when decoding, before building the map.
+func LoadDocument(document map[string]any, source ...string) (Loaded, error) {
+	if len(source) > 1 {
+		return Loaded{}, dnsid.NewArgumentError("dnsid: expected at most one deployment source label", nil)
+	}
+	data, err := json.Marshal(document)
+	if err != nil {
+		return Loaded{}, dnsid.NewArgumentError("dnsid: invalid deployment JSON", err)
+	}
+	loaded, err := loadDeployment(data)
+	if err != nil && len(source) == 1 && source[0] != "" {
+		return Loaded{}, fmt.Errorf("%s: %w", source[0], err)
+	}
+	return loaded, err
+}
+
+func loadDeployment(data []byte) (Loaded, error) {
 	var file struct {
 		Dnsid struct {
 			Identity *struct {
@@ -108,6 +130,9 @@ func LoadDeploymentFile(path string) (Loaded, error) {
 		members, _ := object["logTrust"].(map[string]any)
 		if _, present := members["policyUrl"]; present && strings.TrimSpace(t.PolicyURL) == "" {
 			return Loaded{}, dnsid.NewArgumentError("dnsid: omit logTrust.policyUrl instead of supplying a blank URL", nil)
+		}
+		if t.Profiles != nil && len(t.Profiles) == 0 {
+			return Loaded{}, dnsid.NewArgumentError("dnsid: omit logTrust.profiles instead of supplying an empty list", nil)
 		}
 		documents, _ := members["profiles"].([]any)
 		for i, document := range documents {

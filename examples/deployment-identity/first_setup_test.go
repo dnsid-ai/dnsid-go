@@ -308,7 +308,7 @@ func TestPrepareFirstSetup_ConsumerSuccess(t *testing.T) {
 	}
 	payload := []byte("consumer immutable reopen")
 	sig, err := reopened.Sign(payload)
-	firstSignature(t, sig, err, firstARN, payload, pub)
+	firstSignature(t, sig, err, firstThumb(pub), payload, pub)
 	again, err := dnsid.NewIdentityManager(setupConfig(), reopened, dnsid.WithEntityKeyProvider(entity))
 	if err != nil {
 		t.Fatal(err)

@@ -13,6 +13,7 @@
 package config
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
@@ -40,8 +41,8 @@ type Loaded struct {
 }
 
 // LogTrust selects the lifecycle-log trust used to build a LogRegistry when
-// the caller does not inject one. Exactly one variant must be set when the
-// section is present. Managed may be combined with Profiles.
+// the caller does not inject one. Set one field or combine Managed with
+// Profiles. No other combination is valid.
 type LogTrust struct {
 	// Discovery explicitly trusts current roots from the authenticated lr's HTTPS
 	// endpoint. It admits verified unseen origins after mandatory checks and any
@@ -532,7 +533,7 @@ func LogRegistryFromTrust(ctx context.Context, t LogTrust, transport dnsid.Trans
 			variants++
 		}
 	}
-	if variants != 1 || (t.Profiles != nil && len(t.Profiles) == 0) {
+	if variants != 1 || (t.Profiles != nil && len(t.Profiles) == 0) || (t.PolicyDocument != nil && len(bytes.TrimSpace(t.PolicyDocument)) == 0) {
 		return nil, dnsid.NewArgumentError("dnsid: LogTrust must select Discovery, Managed with optional Profiles, Profiles, PolicyDocument, or PolicyURL", nil)
 	}
 	if t.Managed {

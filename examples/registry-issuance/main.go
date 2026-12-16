@@ -78,6 +78,9 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("creating registration (do not blindly retry an uncertain outcome): %w", err)
 	}
+	if agent.IssuanceIdempotencyKey != "" {
+		issuanceKey = agent.IssuanceIdempotencyKey
+	}
 	if err := saveJSON(filepath.Join(*state, "registration.json"), map[string]any{
 		"registry": client.RegistryTarget(), "agent": agent, "issuance_key": issuanceKey,
 	}); err != nil {
@@ -126,11 +129,16 @@ func run() error {
 		return err
 	}
 
-	raw, err := client.PrepareIssuance(ctx, domain, issuanceKey)
-	if err != nil {
-		return err
+	// V2 needs the countersignature during PROVISIONING, before DNS publication.
+	envelope := agent.IssuanceEntry
+	if len(envelope) == 0 {
+		raw, err := client.PrepareIssuance(ctx, domain, issuanceKey)
+		if err != nil {
+			return err
+		}
+		envelope = raw.EntryBytes
 	}
-	_, prepared, err := c2sptlog.ParsePreparedIssuance(raw.EntryBytes)
+	_, prepared, err := c2sptlog.ParsePreparedIssuance(envelope)
 	if err != nil {
 		return err
 	}

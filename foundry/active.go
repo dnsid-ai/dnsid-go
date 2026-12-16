@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 
 	dnsid "github.com/dnsid-ai/dnsid-go"
@@ -34,7 +35,7 @@ func validateTrust(trust config.LogTrust) error {
 		return err
 	}
 	u, err := url.Parse(trust.PolicyURL)
-	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Fragment != "" {
+	if err != nil || strings.TrimSpace(trust.PolicyURL) != trust.PolicyURL || u.Scheme != "https" || u.Opaque != "" || u.Hostname() == "" || u.User != nil || u.Fragment != "" || strings.Contains(trust.PolicyURL, "#") {
 		return dnsid.NewArgumentError("foundry: log policy URL must be HTTPS without userinfo or fragment", err)
 	}
 	return nil

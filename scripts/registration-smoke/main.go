@@ -5,7 +5,6 @@ package main
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"net"
@@ -32,8 +31,8 @@ func main() {
 }
 
 func run(ctx context.Context, args []string) error {
-	if len(args) != 4 || (args[0] != "create" && args[0] != "resume" && args[0] != "challenge") {
-		return fmt.Errorf("usage: registration-smoke <create|resume|challenge> <deployment.json> <state-dir> <name>")
+	if len(args) != 4 || (args[0] != "create" && args[0] != "resume" && args[0] != "sandbox") {
+		return fmt.Errorf("usage: registration-smoke <create|resume|sandbox> <deployment.json> <state-dir> <name>")
 	}
 	if os.Getenv("DNSID_SMOKE_ALLOW_CREATE") != "1" {
 		return fmt.Errorf("set DNSID_SMOKE_ALLOW_CREATE=1: this test creates Live and sandbox identities and retains their keys and recovery state")
@@ -74,12 +73,12 @@ func run(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	if mode == "challenge" {
-		err = challenge(ctx, client, directory, name)
-		return errors.Join(err, guard.check(1))
+	if mode == "sandbox" {
+		err = sandbox(ctx, client, directory, name)
+	} else {
+		err = live(ctx, client, loaded, store, name, mode == "resume")
 	}
-	err = live(ctx, client, loaded, store, name, mode == "resume")
-	return errors.Join(err, guard.check(0))
+	return errors.Join(err, guard.check())
 }
 
 func checkTarget(raw string) error {
@@ -97,34 +96,30 @@ func checkTarget(raw string) error {
 
 // Fail locally before a deprecated request can reach either server.
 type proofGuard struct {
-	base       http.RoundTripper
-	mu         sync.Mutex
-	rejected   int
-	challenges int
+	base     http.RoundTripper
+	mu       sync.Mutex
+	rejected int
 }
 
 func (g *proofGuard) RoundTrip(request *http.Request) (*http.Response, error) {
 	g.mu.Lock()
 	path := strings.TrimRight(request.URL.Path, "/")
-	forbidden := strings.HasSuffix(path, "/proof") || strings.HasSuffix(path, "/proof/reissue")
+	forbidden := strings.HasSuffix(path, "/proof") || strings.HasSuffix(path, "/proof/reissue") || strings.HasSuffix(path, "/challenge")
 	if forbidden {
 		g.rejected++
 	}
-	if strings.HasSuffix(path, "/challenge") {
-		g.challenges++
-	}
 	g.mu.Unlock()
 	if forbidden {
-		return nil, fmt.Errorf("FAIL: SDK attempted a retired Live proof endpoint")
+		return nil, fmt.Errorf("FAIL: SDK attempted a retired registration endpoint")
 	}
 	return g.base.RoundTrip(request)
 }
 
-func (g *proofGuard) check(challenges int) error {
+func (g *proofGuard) check() error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if g.rejected != 0 || g.challenges != challenges {
-		return fmt.Errorf("FAIL: observed %d retired proof attempts and %d ordinary challenges; want 0 and %d", g.rejected, g.challenges, challenges)
+	if g.rejected != 0 {
+		return fmt.Errorf("FAIL: observed %d retired registration requests", g.rejected)
 	}
 	return nil
 }
@@ -196,7 +191,7 @@ func live(ctx context.Context, registry *dnsid.HTTPRegistryClient, loaded config
 	return nil
 }
 
-func challenge(ctx context.Context, registry *dnsid.HTTPRegistryClient, directory, name string) error {
+func sandbox(ctx context.Context, registry *dnsid.HTTPRegistryClient, directory, name string) error {
 	provider, err := dnsid.LoadOrCreateLocalKeyProvider(filepath.Join(directory, "sandbox-key.json"), dnsid.JoseAlgEdDSA)
 	if err != nil {
 		return err
@@ -214,32 +209,9 @@ func challenge(ctx context.Context, registry *dnsid.HTTPRegistryClient, director
 	if err != nil {
 		return err
 	}
-	if before.ID != created.ID || before.Domain != created.Domain || before.Challenge == "" {
-		return fmt.Errorf("FAIL: non-Live registration did not return the same identity and a challenge")
+	if before.ID != created.ID || before.Domain != created.Domain {
+		return fmt.Errorf("FAIL: sandbox registration identity mismatch")
 	}
-	if before.ChallengeExpiresAt != nil && !time.Now().Before(*before.ChallengeExpiresAt) {
-		return fmt.Errorf("FAIL: non-Live challenge has expired")
-	}
-	nonce, err := base64.RawURLEncoding.Strict().DecodeString(before.Challenge)
-	if err != nil {
-		return fmt.Errorf("decode ordinary challenge: %w", err)
-	}
-	signature, err := provider.Sign(nonce)
-	if err != nil {
-		return err
-	}
-	if err := registry.SubmitChallenge(ctx, created.Domain, &dnsid.ChallengeRequest{
-		Nonce: before.Challenge, Signature: base64.RawURLEncoding.EncodeToString(signature.Signature),
-	}); err != nil {
-		return err
-	}
-	after, err := registry.GetAgentStatus(ctx, created.Domain)
-	if err != nil {
-		return err
-	}
-	if after.ID != before.ID || after.Domain != before.Domain {
-		return fmt.Errorf("FAIL: ordinary challenge changed the registration identity")
-	}
-	fmt.Printf("PASS ordinary non-Live SubmitChallenge: accepted for %s (not proof of domain control)\n", created.Domain)
+	fmt.Printf("PASS sandbox registration: %s\n", created.Domain)
 	return nil
 }

@@ -2,7 +2,7 @@
 
 This subpackage implements Known Foundry named caller-key Live creation, not
 generic DNSid registration. It remains gated until the server's named-Live
-requirements are released. There is no sandbox fallback, replacement flow, or
+requirements are released. There is no sandbox fallback or
 extra capability probe. Foundry requires the `v1` management contract, including
 for injected clients. Injected clients must retain `RegistryTarget()` through
 wrappers. Recovery documents save and validate `registryApi: "v1"` alongside
@@ -24,13 +24,18 @@ The tag enables development builds; it does not certify a deployed server.
 
 For an opt-in test against dev or a running local registry, see the
 [registration smoke test](../scripts/registration-smoke/README.md). It checks
-transcript-free Live create/recovery and ordinary non-Live challenge submission.
+Live creation and recovery, and sandbox identity checks.
 It creates identities and retains their keys and recovery state.
 
 `Create(ctx, name)` loads SDK environment configuration and the separate
 `DNSID_API_KEY` credential. File and code configuration use `New(loaded, deps)`
 and its `Create` method. Both use the same workflow. Injected providers and log
 registries displace loaded selection and must be supplied again on recovery.
+When neither `LogTrust` nor an injected `LogRegistry` is supplied to `New`
+(including through `Create`), Foundry defaults to DNSid-managed log trust
+(`LogTrust.Managed = true`) and persists `{"managed":true}` in recovery state.
+Explicit valid `LogTrust` selections are preserved; explicit empty or invalid
+`LogTrust` values fail with `ArgumentError` without falling back to the default.
 Neither core nor configuration loading imports this package.
 
 Foundry create rejects configuration with ordinary identity fields, including
@@ -44,6 +49,12 @@ and governance expectations come only from file or code, not environment variabl
 A CLI directory key source requires a root `private.jwk`; Foundry cannot use a
 per-domain subdirectory before the registry assigns the domain. Use `keyRef` to
 open an existing key at another path.
+
+Foundry saves the registration key before sending the request. HTTP 201 and
+202 must echo it. HTTP 200 can identify an existing agent without an echo if
+the exact name and operational key match and the domain is valid. Foundry
+keeps its own registration key and derives its issuance key from that key.
+It does not use preparation data returned by creation.
 
 Create stops after the identity ID and domain are saved, without waiting for
 public readiness.
@@ -73,8 +84,9 @@ terminal states remain terminal. `Active` refreshes the observation. Direct acce
 the pause is an application safety boundary, not a security boundary. The handle
 and its manager do not expose an application unpause method.
 
-The existing managed issuance coordinator owns preparation and exact-byte
-submission. History recovery runs after a documented server rejection or when
+Foundry reads authenticated status before issuance. At VERIFIED it prepares
+and submits ISSUANCE without waiting for DNS publication. At READY it resumes
+saved work or recovers the accepted entry. History recovery runs after a documented server rejection or when
 READY has no saved ISSUANCE. A replica using the current key after rotation
 recovers the earlier ISSUANCE through verified key continuity and signed `ku`;
 its frozen creation input and replay key still use the creation key. Saved

@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/ed25519"
 	"encoding/hex"
-	"encoding/json"
 	"strings"
 	"testing"
 
@@ -58,32 +57,7 @@ func TestConfigFactory_RegionalEd25519Binding(t *testing.T) {
 						otherRegion = "us-west-2"
 					}
 					otherReference := strings.Replace(reference, region, otherRegion, 1)
-					published := openRegionalProvider(t, otherReference, private)
-					selectedKey, publishedKey := fixtureProvider.JWK(), published.JWK()
-					selectedJSON, err := json.Marshal(selectedKey)
-					if err != nil {
-						t.Fatal(err)
-					}
-					publishedJSON, err := json.Marshal(publishedKey)
-					if err != nil {
-						t.Fatal(err)
-					}
-					var selectedMaterial, publishedMaterial map[string]any
-					if err := json.Unmarshal(selectedJSON, &selectedMaterial); err != nil {
-						t.Fatal(err)
-					}
-					if err := json.Unmarshal(publishedJSON, &publishedMaterial); err != nil {
-						t.Fatal(err)
-					}
-					for _, member := range []string{"kty", "crv", "x", "alg"} {
-						if selectedMaterial[member] == nil || selectedMaterial[member] != publishedMaterial[member] {
-							t.Fatalf("same-public fixture %s differs", member)
-						}
-					}
-					if selectedMaterial["kid"] != reference || publishedMaterial["kid"] != otherReference {
-						t.Fatal("fixture must expose distinct regional ARN kids")
-					}
-					fixtureProvider = published
+					fixtureProvider = openRegionalProvider(t, otherReference, private)
 				}
 				loaded, deps, calls := awsConfigFixture(t, source, public, fixtureProvider)
 				// The factory boundary has no publication input: a downstream binding
@@ -105,10 +79,6 @@ func TestConfigFactory_RegionalEd25519Binding(t *testing.T) {
 					if err == nil || provider != nil {
 						t.Fatal("factory accepted another immutable key reference")
 					}
-				} else if test.otherPublication {
-					if err == nil || provider != nil || !strings.Contains(err.Error(), "configured operational key does not match verified local publication") {
-						t.Fatalf("same public material with different regional kid must reject publication binding: %v", err)
-					}
 				} else {
 					if err != nil {
 						t.Fatal(err)
@@ -116,7 +86,7 @@ func TestConfigFactory_RegionalEd25519Binding(t *testing.T) {
 					key := provider.JWK()
 					kid, _ := key.KeyID()
 					algorithm, _ := key.Algorithm()
-					if kid != reference || algorithm.String() != string(wantAlgorithm) {
+					if kid != testThumbprint(t, key) || algorithm.String() != string(wantAlgorithm) {
 						t.Fatalf("loaded key = %s/%s", kid, algorithm)
 					}
 				}

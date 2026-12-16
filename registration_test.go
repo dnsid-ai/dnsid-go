@@ -98,7 +98,7 @@ func TestRegistration_InvalidInputDoesNotSend(t *testing.T) {
 }
 
 func TestRegistration_ResponseAndRecovery(t *testing.T) {
-	for _, scenario := range []string{"success", "detail failure", "unknown authority", "wrong instance", "wrong root", "wrong GI", "missing config", "unknown profile", "invalid URL", "invalid key age", "partial JSON", "wrong status", "AMBIGUOUS_ROOT", "GOVERNANCE_NOT_AUTHORIZED", "SERVICE_UNAVAILABLE", "MANAGED_GOVERNANCE_UNAVAILABLE", "IDEMPOTENCY_MISMATCH"} {
+	for _, scenario := range []string{"success", "detail failure", "unknown authority", "wrong instance", "wrong root", "wrong GI", "missing config", "unknown profile", "invalid URL", "invalid key age", "partial JSON", "wrong status", "wrong echo", "AMBIGUOUS_ROOT", "GOVERNANCE_NOT_AUTHORIZED", "SERVICE_UNAVAILABLE", "MANAGED_GOVERNANCE_UNAVAILABLE", "IDEMPOTENCY_MISMATCH"} {
 		t.Run(scenario, func(t *testing.T) {
 			calls := 0
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -128,8 +128,10 @@ func TestRegistration_ResponseAndRecovery(t *testing.T) {
 					json.NewEncoder(w).Encode(map[string]string{"error": scenario})
 					return
 				}
-				response := CreateAgentResponse{ID: "id-1", Domain: "agent.example.test", PublicationConfig: registrationTestConfig(), OIDCIssuerURL: "https://issuer.example.test"}
+				response := CreateAgentResponse{ID: "id-1", Domain: "agent.example.test", PublicationConfig: registrationTestConfig(), IssuanceEntry: []byte("exact bytes"), IssuanceIdempotencyKey: "submit", OIDCIssuerURL: "https://issuer.example.test"}
 				switch scenario {
+				case "wrong echo":
+					w.Header().Set("Idempotency-Key", "another-create")
 				case "wrong root":
 					response.Domain = "agent.notexample.test"
 				case "wrong GI":
@@ -161,7 +163,7 @@ func TestRegistration_ResponseAndRecovery(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if result.ID != "id-1" || result.PublicationAuthority != PublicationAuthorityRegistry || result.PublicationConfig.GovernanceID != "example.test" || result.OIDCIssuerURL != "https://issuer.example.test" {
+				if string(result.IssuanceEntry) != "exact bytes" || result.IssuanceIdempotencyKey != "submit" || result.ID != "id-1" || result.PublicationAuthority != PublicationAuthorityRegistry || result.PublicationConfig.GovernanceID != "example.test" || result.OIDCIssuerURL != "https://issuer.example.test" {
 					t.Fatalf("lost snapshot: %+v", result)
 				}
 				return

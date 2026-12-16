@@ -288,6 +288,7 @@ type fakeRegistry struct {
 	keys              []string
 	createErr         error
 	createResponseErr error
+	converged         bool
 	submitErr         error
 	competing         bool
 	acceptedEntry     []byte
@@ -315,6 +316,11 @@ func (r *fakeRegistry) CreateLiveAgent(_ context.Context, input *dnsid.LiveAgent
 		return nil, err
 	}
 	response := &dnsid.LiveProvisioningResponse{RequestID: key, AgentID: "agent-id", Status: r.status, Domain: r.responseDomain}
+	if r.converged {
+		response.RequestID = ""
+		response.IssuanceEntry = []byte("untrusted")
+		response.IssuanceIdempotencyKey = "not-the-durable-key"
+	}
 	return response, r.createResponseErr
 }
 func (r *fakeRegistry) GetAgentStatus(context.Context, string) (*dnsid.AgentDetail, error) {

@@ -7,17 +7,16 @@ import (
 	"net/http"
 	"os"
 
-	dnsid "github.com/dnsid-ai/dnsid-go"
-	"github.com/dnsid-ai/dnsid-go/config"
+	"github.com/dnsid-ai/dnsid-go/examples/internal/identity"
 	"github.com/dnsid-ai/dnsid-go/webbotauth"
 )
 
 func main() {
 	ctx := context.Background()
 
-	idm, err := config.IdentityManagerFromDnsid(ctx, "", dnsid.Config{}, config.Dependencies{})
+	idm, err := identity.SigningManager(ctx)
 	if err != nil {
-		die("creating identity manager from ~/.dnsid", err)
+		die("creating identity manager", err)
 	}
 
 	profile := webbotauth.NewFromIdentityManager(idm, webbotauth.Config{})

@@ -35,7 +35,7 @@ log references, verification trust, or OIDC issuers.
 | Preparation | Keyed `/tlog/{event}/prepare` | Unkeyed `/prepare/{event}` |
 | Submission | Keyed `/tlog/events` | Unkeyed `/events`; exact-byte deduplication |
 | Revoke, retire, cancel | Existing behavior | Saved `stream_id` query condition protects replacement registrations |
-| Client signature publication, unregister, Live/proofs, onboarding, verification | Existing behavior | `UnsupportedRegistry` before a request |
+| Client signature publication, unregister, Live, onboarding, verification | Existing behavior | `UnsupportedRegistry` before a request |
 | Foundry | Supported | `UnsupportedRegistry` before provisioning, including with an injected client |
 
 V2 rejects GI/root/zone/tier/environment selectors, metadata, and a creation
@@ -53,6 +53,13 @@ A v2 cancel deletes a registration whose ISSUANCE was never submitted; a retried
 cancel returning HTTP 404 with `error: not_found` is done. Revoke before submission
 is refused. V2 maps the existing revocation reasons to specification codes;
 `RegistryRevocationReasonSuperseded` is v2-only.
+
+For v1 Live, pass an empty key to `CreateLiveAgent` for a single attempt.
+Keyed 201/202 responses must echo the registration key. HTTP 200 identifies
+an existing named agent and does not prove keyed replay. Use authenticated
+status for progress. At VERIFIED, submit bilateral ISSUANCE; at READY, recover
+the accepted entry. V2 requires submission during PROVISIONING before DNS
+publication. Treat creation-time `IssuanceEntry` as untrusted preparation bytes.
 
 Creation is not automatically retried. `RegistrationError` retains the exact
 request, registry target, and any decoded creation facts. V1 recovery requires
@@ -340,29 +347,15 @@ replacing an established signer.
 payloads fail. Do not hash them and substitute Ed25519ph/DIGEST: that is not the
 same signature scheme. See [AWS Sign limits](https://docs.aws.amazon.com/kms/latest/APIReference/API_Sign.html).
 
-Go and TypeScript AWS providers retain canonical native KMS identifiers as
-JWK `kid` values. The two regional ARNs above therefore produce **different
-kids even when their public key material and RFC 7638 thumbprints are identical**.
-Python AWS instead uses public-key thumbprint kids while retaining native
-references separately; do not assume the same identity-binding behavior across SDKs.
+The Go AWS provider uses the RFC 7638 SHA-256 public-key thumbprint as the
+JWK and signature `kid`. Regional replicas with the same public key have the
+same `kid`. Each provider still uses its regional ARN for KMS calls and
+rotation state. Existing state files need no conversion.
 
-**Identity-bound configuration limitation:** `config.Construct` checks the
-configuration-selected signing key against the verified publication by **kid,
-algorithm and thumbprint**, not public material alone. A publication made with
-region A's ARN cannot be reused by configuration selecting region B's ARN:
-construction rejects the different kid. Each identity-bound setup needs a
-verified publication matching its selected regional kid; these fragments do not
-provide two regional signers for one unchanged published identity. Any change to
-an established signer must follow authorized publication/key-rotation procedures,
-not just a regional configuration switch.
-
-Standalone provider opens and raw signature cross-verification remain supported
-for the two regional references, independently of identity-manager construction.
-They demonstrate cryptographic key equality, not shared published-identity
-compatibility or automatic failover. Injecting a provider is not a documented
-workaround: the owning workflow still has identity-binding responsibilities, and
-signature `kid` values must match the published identity's expectations. This
-setup does not normalize regional kids or solve that shared-identity limitation.
+`config.Construct` checks the selected key's `kid`, algorithm and thumbprint
+against the verified publication. A publication with an ARN as its `kid`
+will not match. Update it through the authorized publication workflow before
+switching providers.
 
 For cryptographic equality, require public JWK `kty=OKP`, `crv=Ed25519`,
 `alg=EdDSA`, equal `x`, and no private `d`. Independently compute RFC 7638 SHA-256

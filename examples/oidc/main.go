@@ -6,8 +6,7 @@ import (
 	"os"
 	"time"
 
-	dnsid "github.com/dnsid-ai/dnsid-go"
-	"github.com/dnsid-ai/dnsid-go/config"
+	"github.com/dnsid-ai/dnsid-go/examples/internal/identity"
 	"github.com/dnsid-ai/dnsid-go/oidc"
 )
 
@@ -21,9 +20,9 @@ func main() {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
-	idm, err := config.IdentityManagerFromDnsid(ctx, "", dnsid.Config{}, config.Dependencies{})
+	idm, err := identity.SigningManager(ctx)
 	if err != nil {
-		die("creating identity manager from ~/.dnsid", err)
+		die("creating identity manager", err)
 	}
 
 	profile := oidc.NewFromIdentityManagerKeyProvider(idm, oidc.Config{})

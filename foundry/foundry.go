@@ -56,6 +56,9 @@ type Client struct {
 
 // New validates configuration without discovery, provisioning, or registration.
 // LoadDeploymentFile and Merge can supply file and code configuration explicitly.
+// When neither loaded.LogTrust nor deps.LogRegistry is set, New defaults to
+// DNSid-managed log trust (LogTrust.Managed = true) and persists that resolved
+// binding in recovery state.
 func New(loaded config.Loaded, deps Dependencies) (*Client, error) {
 	if err := loaded.Registry.API.Validate(); err != nil {
 		return nil, err
@@ -97,6 +100,9 @@ func New(loaded config.Loaded, deps Dependencies) (*Client, error) {
 		loaded.KeySource = config.KeySource{}
 	}
 	if deps.LogRegistry == nil {
+		if !hasTrust(loaded.LogTrust) {
+			loaded.LogTrust.Managed = true
+		}
 		if err := validateTrust(loaded.LogTrust); err != nil {
 			return nil, err
 		}
@@ -155,7 +161,9 @@ func hasTrust(t config.LogTrust) bool {
 }
 
 // Create loads environment configuration and the separate DNSID_API_KEY secret.
-// Applications with file configuration or injected dependencies use New(...).Create.
+// When no log-trust environment variable is set, New defaults to DNSid-managed
+// log trust. Applications with file configuration or injected dependencies use
+// New(...).Create.
 func Create(ctx context.Context, name string) (*FoundryIdentity, error) {
 	ctx, cancel := operationContext(ctx, createTimeout)
 	defer cancel()
@@ -354,29 +362,22 @@ func (c *Client) Create(ctx context.Context, name string) (identity *FoundryIden
 	if doc.IdentityID == "" || doc.Domain == "" {
 		input := &dnsid.LiveAgentRegistrationInput{Name: doc.CreationInput.Name, PublicKey: doc.CreationInput.PublicKey, Environment: doc.CreationInput.Environment, CapabilitiesURL: doc.CreationInput.CapabilitiesURL}
 		response, callErr := c.deps.RegistryClient.CreateLiveAgent(ctx, input, doc.RequestID)
-		if response != nil {
-			if response.RequestID != doc.RequestID || response.AgentID == "" || response.Status == "" {
-				return nil, failure(Integrity, doc, fmt.Errorf("invalid Live creation facts"))
-			}
-			if doc.IdentityID != "" && doc.IdentityID != response.AgentID {
-				return nil, failure(Integrity, doc, fmt.Errorf("replay changed identity ID"))
-			}
-			doc.IdentityID = response.AgentID
-			doc.RegistryStatus = response.Status
-			if callErr == nil {
-				if err := recordIdentity(doc, response); err != nil {
-					return nil, err
-				}
-			}
-			if err := lease.Save(ctx, doc); err != nil {
-				return nil, c.wrap(doc, errors.Join(callErr, err))
-			}
-		}
 		if callErr != nil {
 			return nil, c.wrap(doc, callErr)
 		}
-		if response == nil {
-			return nil, failure(Integrity, doc, fmt.Errorf("empty Live response"))
+		if response == nil || (response.RequestID != "" && response.RequestID != doc.RequestID) || response.AgentID == "" || response.Status == "" {
+			return nil, failure(Integrity, doc, fmt.Errorf("invalid Live creation facts"))
+		}
+		if doc.IdentityID != "" && doc.IdentityID != response.AgentID {
+			return nil, failure(Integrity, doc, fmt.Errorf("replay changed identity ID"))
+		}
+		if err := recordIdentity(doc, response); err != nil {
+			return nil, err
+		}
+		doc.IdentityID = response.AgentID
+		doc.RegistryStatus = response.Status
+		if err := lease.Save(ctx, doc); err != nil {
+			return nil, c.wrap(doc, err)
 		}
 		if err := registryOutcome(doc); err != nil {
 			return nil, err

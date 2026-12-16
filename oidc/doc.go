@@ -39,5 +39,10 @@
 // same-origin with the issuer (Config.AllowHTTPLoopbackIssuer relaxes the
 // HTTPS requirement for loopback issuers during local development).
 //
+// OIDCTokenExchangeOptions.DPoP requires an HTTPS issuer and a DPoP token
+// response. Keep the proof key available until all bound credentials expire.
+// VerifyOIDCToken accepts bearer tokens only. For a bound access token,
+// use jose.VerifyDPoPProof with a trusted token validator or introspection.
+//
 // See https://docs.dnsid.ai for protocol guides and account setup.
 package oidc

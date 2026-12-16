@@ -18,7 +18,9 @@ import (
 
 	"github.com/dnsid-ai/dnsid-go"
 	"github.com/dnsid-ai/dnsid-go/internal/joseutil"
+	"github.com/dnsid-ai/dnsid-go/internal/jsonutil"
 	"github.com/dnsid-ai/dnsid-go/internal/netguard"
+	"github.com/dnsid-ai/dnsid-go/jose"
 	"github.com/lestrrat-go/jwx/v3/jwa"
 	"github.com/lestrrat-go/jwx/v3/jwk"
 )
@@ -190,6 +192,9 @@ func (o OIDCAssertionOptions) WithExpiry(d time.Duration) OIDCAssertionOptions {
 
 // OIDCTokenExchangeOptions configures ExchangeOIDCToken and GetOIDCToken.
 type OIDCTokenExchangeOptions struct {
+	// DPoP opts in to a sender-constrained token. Nil requires Bearer.
+	DPoP *OIDCDPoPOptions
+
 	// Issuer is the OIDC issuer URL to exchange the assertion with.
 	// Required.
 	Issuer string
@@ -207,12 +212,26 @@ type OIDCTokenExchangeOptions struct {
 	Assertion string
 }
 
+// OIDCDPoPOptions keeps authorization-server nonces separate from resource
+// and ID-token nonces. Use the same signer and pin its JKT on retries.
+type OIDCDPoPOptions struct {
+	Signer jose.DPoPSigner
+	Nonce  *DPoPNonce
+}
+
+// DPoPNonce is scoped to the authorization server that issued it.
+type DPoPNonce struct {
+	Issuer, Value string
+}
+
 // TokenExchangeError is the issuer's refusal of a token exchange: the token
 // endpoint answered, with a non-200 status and (usually) an RFC 6749 error
 // body. It is distinct from not reaching the endpoint at all, which surfaces
 // as a transport error, so callers can tell "the issuer said no" from "the
 // exchange did not happen" with errors.As.
 type TokenExchangeError struct {
+	DPoPNonce   *DPoPNonce
+	DPoPJKT     string
 	StatusCode  int    // HTTP status from the token endpoint
 	Code        string // RFC 6749 "error", e.g. invalid_grant; empty if the body had none
 	Description string // RFC 6749 "error_description", if any
@@ -231,11 +250,14 @@ func (e *TokenExchangeError) Error() string {
 
 // OIDCTokenResponse is a successful response from an OIDC token endpoint.
 type OIDCTokenResponse struct {
-	AccessToken string `json:"access_token"`
-	IDToken     string `json:"id_token,omitempty"`
-	TokenType   string `json:"token_type"`
-	ExpiresIn   int64  `json:"expires_in,omitempty"`
-	Scope       string `json:"scope,omitempty"`
+	// Persist DPoPJKT with the credentials. DPoPNonce is for this issuer only.
+	DPoPJKT     string     `json:"-"`
+	DPoPNonce   *DPoPNonce `json:"-"`
+	AccessToken string     `json:"access_token"`
+	IDToken     string     `json:"id_token,omitempty"`
+	TokenType   string     `json:"token_type"`
+	ExpiresIn   int64      `json:"expires_in,omitempty"`
+	Scope       string     `json:"scope,omitempty"`
 
 	// Raw is the full decoded JSON response body, including fields not
 	// mapped above. It is excluded when the response is re-serialized.
@@ -278,9 +300,10 @@ type VerifiedOIDCSubject struct {
 // DiscoveryDocument is the subset of OIDC discovery metadata
 // (/.well-known/openid-configuration) this profile uses.
 type DiscoveryDocument struct {
-	Issuer        string `json:"issuer"`
-	TokenEndpoint string `json:"token_endpoint"`
-	JWKSURI       string `json:"jwks_uri"`
+	DPoPSigningAlgValuesSupported json.RawMessage `json:"dpop_signing_alg_values_supported,omitempty"`
+	Issuer                        string          `json:"issuer"`
+	TokenEndpoint                 string          `json:"token_endpoint"`
+	JWKSURI                       string          `json:"jwks_uri"`
 }
 
 // CreateOIDCAssertion signs a JWT-bearer assertion with the profile's active
@@ -366,10 +389,28 @@ func (p *Profile) DiscoverOIDCIssuer(ctx context.Context, issuer string) (*Disco
 // endpoint. When opts.Assertion is empty it mints one with
 // CreateOIDCAssertion; otherwise the pre-built assertion must be a valid JWT
 // whose sole audience is exactly the discovered issuer. The response must
-// contain an access_token with token_type Bearer. opts.Audience is required.
+// contain an access_token with token_type Bearer, or DPoP on explicit opt-in.
+// opts.Audience is required. Nonce challenges are returned without retrying.
 func (p *Profile) ExchangeOIDCToken(ctx context.Context, opts OIDCTokenExchangeOptions) (*OIDCTokenResponse, error) {
 	if opts.Audience == "" {
 		return nil, dnsid.NewArgumentError("dnsid: audience is required", nil)
+	}
+	if opts.DPoP != nil {
+		var cancel context.CancelFunc
+		ctx, cancel = dnsid.VerificationContext(ctx)
+		defer cancel()
+		dpop := *opts.DPoP
+		opts.DPoP = &dpop
+		if _, err := validateIssuerRoot(opts.Issuer, false); err != nil {
+			return nil, err
+		}
+		if n := dpop.Nonce; n != nil {
+			if n.Issuer != opts.Issuer || n.Value == "" {
+				return nil, dnsid.NewArgumentError("dnsid: invalid DPoP issuer nonce", nil)
+			}
+			snapshot := *n
+			opts.DPoP.Nonce = &snapshot
+		}
 	}
 	doc, err := p.DiscoverOIDCIssuer(ctx, opts.Issuer)
 	if err != nil {
@@ -403,6 +444,15 @@ func (p *Profile) ExchangeOIDCToken(ctx context.Context, opts OIDCTokenExchangeO
 		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	expectedType, jkt := "Bearer", ""
+	if dpop := opts.DPoP; dpop != nil {
+		proof, err := doc.tokenProof(ctx, *dpop)
+		if err != nil {
+			return nil, err
+		}
+		expectedType, jkt = "DPoP", proof.JKT
+		req.Header.Set("DPoP", proof.Compact)
+	}
 	resp, err := p.httpClientFor(req.URL).Do(req)
 	if err != nil {
 		return nil, err
@@ -415,29 +465,75 @@ func (p *Profile) ExchangeOIDCToken(ctx context.Context, opts OIDCTokenExchangeO
 	if err != nil {
 		return nil, err
 	}
+	var nonce *DPoPNonce
+	if opts.DPoP != nil {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		n, err := jose.ReadDPoPNonce(resp.Header)
+		if err != nil {
+			return nil, err
+		}
+		if n != "" {
+			nonce = &DPoPNonce{Issuer: doc.Issuer, Value: n}
+		}
+	}
 	if resp.StatusCode != http.StatusOK {
 		var oe struct {
 			Error            string `json:"error"`
 			ErrorDescription string `json:"error_description"`
 		}
 		_ = json.Unmarshal(body, &oe)
-		return nil, &TokenExchangeError{StatusCode: resp.StatusCode, Code: oe.Error, Description: oe.ErrorDescription}
+		if opts.DPoP != nil && oe.Error == "use_dpop_nonce" && (resp.StatusCode != http.StatusBadRequest || nonce == nil) {
+			return nil, verr(dnsid.VerificationCodeInvalidClaims, "dnsid: invalid DPoP nonce challenge", nil)
+		}
+		return nil, &TokenExchangeError{StatusCode: resp.StatusCode, Code: oe.Error, Description: oe.ErrorDescription, DPoPNonce: nonce, DPoPJKT: jkt}
 	}
 	var raw map[string]any
-	if err := json.Unmarshal(body, &raw); err != nil {
+	if opts.DPoP != nil {
+		raw, err = jsonutil.DecodeObject(body, false)
+		if err != nil {
+			return nil, verr(dnsid.VerificationCodeInvalidClaims, "dnsid: malformed DPoP token response", nil)
+		}
+	} else if err := json.Unmarshal(body, &raw); err != nil {
 		return nil, err
 	}
-	tr := &OIDCTokenResponse{AccessToken: asString(raw["access_token"]), IDToken: asString(raw["id_token"]), TokenType: asString(raw["token_type"]), Scope: asString(raw["scope"]), Raw: raw}
+	tr := &OIDCTokenResponse{
+		AccessToken: asString(raw["access_token"]), IDToken: asString(raw["id_token"]),
+		TokenType: asString(raw["token_type"]), Scope: asString(raw["scope"]), Raw: raw,
+		DPoPJKT: jkt, DPoPNonce: nonce,
+	}
 	if n, ok := raw["expires_in"].(float64); ok {
 		tr.ExpiresIn = int64(n)
 	}
-	if tr.AccessToken == "" {
+	if tr.AccessToken == "" || opts.DPoP != nil && !jose.ValidDPoPAccessToken(tr.AccessToken) {
 		return nil, verr(dnsid.VerificationCodeInvalidClaims, "dnsid: OIDC token response missing access_token", nil)
 	}
-	if !strings.EqualFold(tr.TokenType, "bearer") {
-		return nil, verr(dnsid.VerificationCodeInvalidClaims, "dnsid: OIDC token response token_type must be Bearer", nil)
+	if !strings.EqualFold(tr.TokenType, expectedType) {
+		return nil, verr(dnsid.VerificationCodeInvalidClaims, "dnsid: OIDC token response token_type must be "+expectedType, nil)
 	}
 	return tr, nil
+}
+
+func (doc *DiscoveryDocument) tokenProof(ctx context.Context, dpop OIDCDPoPOptions) (*jose.CreatedDPoPProof, error) {
+	opts := jose.CreateDPoPProofOptions{Purpose: jose.DPoPTokenEndpoint, Method: http.MethodPost, URI: doc.TokenEndpoint, Signer: dpop.Signer}
+	if dpop.Nonce != nil {
+		opts.Nonce = dpop.Nonce.Value
+	}
+	if raw := doc.DPoPSigningAlgValuesSupported; raw != nil {
+		var algorithms []any
+		if err := json.Unmarshal(raw, &algorithms); err != nil || len(algorithms) == 0 {
+			return nil, verr(dnsid.VerificationCodeInvalidClaims, "dnsid: invalid DPoP algorithms", nil)
+		}
+		for _, v := range algorithms {
+			alg, ok := v.(string)
+			if !ok || alg == "" {
+				return nil, verr(dnsid.VerificationCodeInvalidClaims, "dnsid: invalid DPoP algorithm", nil)
+			}
+			opts.AdvertisedAlgorithms = append(opts.AdvertisedAlgorithms, alg)
+		}
+	}
+	return jose.CreateDPoPProof(ctx, opts)
 }
 
 // GetOIDCToken mints a DNSid OIDC token: it signs a fresh JWT-bearer
@@ -449,7 +545,7 @@ func (p *Profile) GetOIDCToken(ctx context.Context, opts OIDCTokenExchangeOption
 	return p.ExchangeOIDCToken(ctx, opts)
 }
 
-// VerifyOIDCToken verifies an OIDC token issued to this relying party. The
+// VerifyOIDCToken verifies a bearer token and rejects any cnf claim. The
 // issuer must appear in Config.AllowedIssuers and match the token's iss
 // claim, and the token must carry exactly the single audience opts.Audience.
 // The signature is verified against the issuer's discovered JWKS: the JWS
@@ -480,6 +576,9 @@ func (p *Profile) VerifyOIDCToken(ctx context.Context, token string, opts Verify
 	header, claims, err := parseUnverifiedJWT(token)
 	if err != nil {
 		return nil, err
+	}
+	if _, bound := claims["cnf"]; bound {
+		return nil, verr(dnsid.VerificationCodeInvalidClaims, "dnsid: cnf requires proof of possession", nil)
 	}
 	if asString(claims["iss"]) != issuer {
 		return nil, verr(dnsid.VerificationCodeIssuerMismatch, "dnsid: OIDC issuer mismatch", nil)

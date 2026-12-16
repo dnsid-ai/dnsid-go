@@ -226,7 +226,7 @@ var Version = resolveVersion()
 ```
 
 <a name="CreateDnsidHTTPClient"></a>
-## func [CreateDnsidHTTPClient](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L640>)
+## func [CreateDnsidHTTPClient](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L641>)
 
 ```go
 func CreateDnsidHTTPClient(transportConfig TransportConfig) (*http.Client, error)
@@ -567,7 +567,7 @@ func NewVerifier(opts ...IdentityManagerOption) (*IdentityManager, error)
 NewVerifier constructs an IdentityManager for verification without local identity configuration or key material. It is shorthand for NewIdentityManager with a zero Config and nil KeyProvider; pass a Config with nil Identity to NewIdentityManager to set verification or transport settings.
 
 <a name="IdentityManager.AwaitRegistryManagedPublication"></a>
-### func \(\*IdentityManager\) [AwaitRegistryManagedPublication](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L1791>)
+### func \(\*IdentityManager\) [AwaitRegistryManagedPublication](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L1837>)
 
 ```go
 func (m *IdentityManager) AwaitRegistryManagedPublication(ctx context.Context, client RegistryRegistrationReader, opts *WaitForStatusOptions) (*PublishedRecord, error)
@@ -648,7 +648,7 @@ func (m *IdentityManager) EstablishEntityKeyChain() error
 EstablishEntityKeyChain establishes the signing\-key chain for this identity's entity key provider: the master key certifies the current active entity key as the chain root. It fails if a chain is already established. The chain root's master certificate is recorded by the ISSUANCE event \(whose timestamp equals the certificate's iat\), so establish the chain before generating ISSUANCE.
 
 <a name="IdentityManager.EvictDomain"></a>
-### func \(\*IdentityManager\) [EvictDomain](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L1924>)
+### func \(\*IdentityManager\) [EvictDomain](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L1925>)
 
 ```go
 func (m *IdentityManager) EvictDomain(domain string)
@@ -711,7 +711,7 @@ func (m *IdentityManager) OperationalKeyURL() string
 OperationalKeyURL returns the HTTPS URL where the operational \(ku\) JWKS should be served. This is the ku= value that CreateTXTRecord would produce. Draft 01 defines no default path, so an unset KeyURL returns an empty string.
 
 <a name="IdentityManager.PublishClientControlledRecord"></a>
-### func \(\*IdentityManager\) [PublishClientControlledRecord](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L1612>)
+### func \(\*IdentityManager\) [PublishClientControlledRecord](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L1658>)
 
 ```go
 func (m *IdentityManager) PublishClientControlledRecord(ctx context.Context, client RegistryClientControlledPublisher) (*PublishedRecord, error)
@@ -720,7 +720,7 @@ func (m *IdentityManager) PublishClientControlledRecord(ctx context.Context, cli
 PublishClientControlledRecord signs registry\-prepared canonical TXT content when the client controls the accountable\-entity key.
 
 <a name="IdentityManager.RefreshDomain"></a>
-### func \(\*IdentityManager\) [RefreshDomain](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L1080>)
+### func \(\*IdentityManager\) [RefreshDomain](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L1081>)
 
 ```go
 func (m *IdentityManager) RefreshDomain(ctx context.Context, domain string, opts VerifyDomainOpts) (*VerifiedDomain, error)
@@ -774,7 +774,7 @@ func (m *IdentityManager) SignLogEvent(event dnsidlog.LogEvent, role LogSignerRo
 SignLogEvent adds one lifecycle signature without writing the event. This supports split signing where the accountable entity and operational key are held by different SDK instances or machines.
 
 <a name="IdentityManager.VerifyDomain"></a>
-### func \(\*IdentityManager\) [VerifyDomain](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L1068>)
+### func \(\*IdentityManager\) [VerifyDomain](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L1069>)
 
 ```go
 func (m *IdentityManager) VerifyDomain(ctx context.Context, domain string) (*VerifiedDomain, error)
@@ -914,7 +914,7 @@ status: ACTIVE
 </details>
 
 <a name="IdentityManager.VerifyDomainWithOptions"></a>
-### func \(\*IdentityManager\) [VerifyDomainWithOptions](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L1102>)
+### func \(\*IdentityManager\) [VerifyDomainWithOptions](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L1103>)
 
 ```go
 func (m *IdentityManager) VerifyDomainWithOptions(ctx context.Context, domain string, opts VerifyDomainOpts) (*VerifiedDomain, error)
@@ -923,7 +923,7 @@ func (m *IdentityManager) VerifyDomainWithOptions(ctx context.Context, domain st
 VerifyDomainWithOptions performs core DNSid trust establishment with optional peer inputs, then enforces any configured VerificationConfig.TrustedEntities acceptance policy. Acceptance runs on every successful path, including cache hits; eligible protocol evidence is cached before acceptance, and denials are never cached. Evidence requiring new discovery origins remains invocation\-local until all checks and checkpoint publication succeed. A denial is a permanent VerificationCodeCounterpartyNotAccepted error.
 
 <a name="IdentityManager.VerifyLocalPublication"></a>
-### func \(\*IdentityManager\) [VerifyLocalPublication](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L1088>)
+### func \(\*IdentityManager\) [VerifyLocalPublication](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L1089>)
 
 ```go
 func (m *IdentityManager) VerifyLocalPublication(ctx context.Context) (*VerifiedDomain, error)

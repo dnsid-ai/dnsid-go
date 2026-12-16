@@ -93,7 +93,6 @@ AgentListResponse dnsid-registry
 AgentRegistration dnsid-registry
 AgentRegistrationInput dnsid-registry
 CanonicalRecordContentResponse dnsid-registry
-ChallengeRequest dnsid-registry
 CreateAgentRequest dnsid-registry
 CreateAgentResponse dnsid-registry
 LiveAgentRegistrationInput dnsid-registry

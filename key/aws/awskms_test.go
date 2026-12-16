@@ -2,13 +2,16 @@ package awskms
 
 import (
 	"context"
+	"crypto"
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/x509"
+	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math/big"
 	"os"
@@ -20,6 +23,15 @@ import (
 	dnsid "github.com/dnsid-ai/dnsid-go"
 	"github.com/lestrrat-go/jwx/v3/jwk"
 )
+
+func testThumbprint(t *testing.T, key jwk.Key) string {
+	t.Helper()
+	digest, err := key.Thumbprint(crypto.SHA256)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return base64.RawURLEncoding.EncodeToString(digest)
+}
 
 type fakeKMS struct {
 	keys         map[string]any
@@ -158,7 +170,7 @@ func TestProviderSignsEd25519(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if sig.Kid != "active" || sig.Alg != dnsid.JoseAlgEdDSA || len(sig.Signature) != ed25519.SignatureSize {
+	if sig.Kid != testThumbprint(t, p.JWK()) || sig.Alg != dnsid.JoseAlgEdDSA || len(sig.Signature) != ed25519.SignatureSize {
 		t.Fatalf("bad signature metadata: %#v", sig)
 	}
 	var pub ed25519.PublicKey
@@ -198,19 +210,28 @@ func TestProviderNamedSigningAndSupersede(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if sig, err := p.SignKey("pending", []byte("rotation proof")); err != nil || sig.Kid != "pending" {
+	active := testThumbprint(t, p.JWK())
+	pending := testThumbprint(t, p.JWK("pending"))
+	if sig, err := p.SignKey(pending, []byte("rotation proof")); err != nil || sig.Kid != pending {
 		t.Fatalf("SignKey pending = (%v, %v)", sig, err)
 	}
-	if err := p.Activate("pending"); err != nil {
+	if err := p.Activate(pending); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := p.SignKey("active", []byte("too late")); err == nil {
+	if _, err := p.SignKey(active, []byte("too late")); err == nil {
 		t.Fatal("retained key remained available for signing")
 	}
-	if err := p.Supersede("active"); err != nil {
+	if err := p.Supersede(active); err != nil {
 		t.Fatal(err)
 	}
-	if p.JWK("active") != nil {
+	kms.getPublicErr = fmt.Errorf("unexpected KMS lookup")
+	if _, err := p.SignKey(active, nil); err == nil || errors.Is(err, kms.getPublicErr) {
+		t.Fatalf("SignKey with superseded thumbprint: %v", err)
+	}
+	if err := p.Activate(active); err == nil || errors.Is(err, kms.getPublicErr) {
+		t.Fatalf("Activate with superseded thumbprint: %v", err)
+	}
+	if p.JWK(active) != nil || p.JWK("active") != nil {
 		t.Fatal("superseded key remained in provider")
 	}
 }
@@ -234,7 +255,7 @@ func TestProviderAllowsPendingJWKAndPurge(t *testing.T) {
 	if err := p.Purge(kid); err != nil {
 		t.Fatal(err)
 	}
-	if len(kms.deleted) != 1 || kms.deleted[0] != kid {
+	if len(kms.deleted) != 1 || kms.deleted[0] != "generated-1" {
 		t.Fatalf("deleted = %v", kms.deleted)
 	}
 	if state := p.State(); len(state.PendingKeyIDs) != 0 {
@@ -275,9 +296,10 @@ func TestProviderJWKReturnsClone(t *testing.T) {
 	if key == nil {
 		t.Fatal("missing JWK")
 	}
+	want := testThumbprint(t, key)
 	_ = key.Set(jwk.KeyIDKey, "mutated")
 	kid, _ := p.JWK("active").KeyID()
-	if kid != "active" {
+	if kid != want {
 		t.Fatalf("cached kid mutated to %q", kid)
 	}
 }
@@ -304,7 +326,8 @@ func TestProviderSignsAndRotates(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := p.ListKeyIds(); len(got) != 2 || got[0] != "active" || got[1] != "old" {
+	active, old := testThumbprint(t, p.JWK()), testThumbprint(t, p.JWK("old"))
+	if got := p.ListKeyIds(); len(got) != 2 || got[0] != active || got[1] != old {
 		t.Fatalf("ListKeyIds = %v", got)
 	}
 	if key := p.JWK("active"); key == nil {
@@ -314,7 +337,7 @@ func TestProviderSignsAndRotates(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if sig.Kid != "active" || sig.Alg != dnsid.JoseAlgES256 || len(sig.Signature) != 64 {
+	if sig.Kid != testThumbprint(t, p.JWK()) || sig.Alg != dnsid.JoseAlgES256 || len(sig.Signature) != 64 {
 		t.Fatalf("bad signature metadata: %#v", sig)
 	}
 	var pub ecdsa.PublicKey
@@ -330,13 +353,21 @@ func TestProviderSignsAndRotates(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	state := p.State()
+	if !reflect.DeepEqual(state.PendingKeyIDs, []string{"generated-1"}) || kid != testThumbprint(t, p.JWK("generated-1")) {
+		t.Fatalf("generated kid %q, state %+v", kid, state)
+	}
+	p, err = Load(context.Background(), kms, Config{State: state, ScheduleDeletionOnPurge: true})
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := p.Activate(kid); err != nil {
 		t.Fatal(err)
 	}
-	if got := p.ListKeyIds(); got[0] != kid || got[1] != "old" || got[2] != "active" {
+	if got := p.ListKeyIds(); got[0] != kid || got[1] != old || got[2] != active {
 		t.Fatalf("after activate ListKeyIds = %v", got)
 	}
-	if err := p.Purge("old"); err != nil {
+	if err := p.Supersede(old); err != nil {
 		t.Fatal(err)
 	}
 	if len(kms.deleted) != 1 || kms.deleted[0] != "old" {

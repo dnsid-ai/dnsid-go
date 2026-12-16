@@ -2,6 +2,9 @@ package awskms_test
 
 import (
 	"context"
+	"crypto/ed25519"
+	"crypto/sha256"
+	"crypto/x509"
 	"errors"
 	"reflect"
 	"strings"
@@ -85,10 +88,10 @@ func TestCreate_BareIDCanonicalResourceBinding(t *testing.T) {
 					t.Fatalf("matching key not canonical pending: %+v", state)
 				}
 				_, pub := firstFixture(t)
-				firstJWK(t, p.JWK(firstARN), firstARN, pub)
+				firstJWK(t, p.JWK(firstARN), pub)
 				payload := []byte("legitimate matching bare resource")
 				sig, e := p.SignKey(firstARN, payload)
-				firstSignature(t, sig, e, firstARN, payload, pub)
+				firstSignature(t, sig, e, payload, pub)
 			}
 			if f.creates != 1 || f.deletes != 0 {
 				t.Fatalf("creates=%d deletions=%d", f.creates, f.deletes)
@@ -107,7 +110,12 @@ type generateBindingService struct {
 func (f *generateBindingService) GetPublicKey(ctx context.Context, in awskms.GetPublicKeyInput) (awskms.GetPublicKeyOutput, error) {
 	if in.KeyID == "active" || in.KeyID == "retained" || in.KeyID == "pending" {
 		out, err := f.firstService.GetPublicKey(ctx, awskms.GetPublicKeyInput{KeyID: firstARN})
+		if err != nil {
+			return out, err
+		}
 		out.KeyID = in.KeyID
+		seed := sha256.Sum256([]byte(in.KeyID))
+		out.PublicKey, err = x509.MarshalPKIXPublicKey(ed25519.NewKeyFromSeed(seed[:]).Public())
 		return out, err
 	}
 	return f.createBindingService.GetPublicKey(ctx, in)

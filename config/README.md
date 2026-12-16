@@ -12,6 +12,10 @@ if err != nil {
 manager, err := config.Construct(ctx, loaded, config.Dependencies{})
 ```
 
+For a decoded JSON object, use `config.LoadDocument(document, "deployment.json")`.
+The optional label identifies the source in errors. Check for duplicate members
+when decoding the JSON.
+
 File sections are `dnsid`, `logTrust`, `registry`, `foundry`, and `keySource`. Unknown,
 duplicate, null, and mistyped members fail. Durations use Go duration strings.
 Merge is field-wise; lists replace and log trust is atomic. Operational key-source

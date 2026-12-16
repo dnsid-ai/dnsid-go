@@ -156,7 +156,16 @@ func (a registryV2) created(b []byte) (*CreateAgentResponse, error) {
 	if d == nil {
 		return nil, err
 	}
-	return &CreateAgentResponse{ID: d.ID, Domain: d.Domain, DomainDisplay: d.DomainDisplay, Name: d.Name, Status: d.Status, StatusURL: d.StatusURL, PublicationConfig: d.PublicationConfig}, err
+	var prepared struct {
+		IssuanceEntry []byte `json:"issuance_entry"`
+	}
+	if err == nil {
+		err = json.Unmarshal(b, &prepared)
+		if err == nil && len(prepared.IssuanceEntry) == 0 {
+			err = NewValidationError("dnsid: v2 creation requires issuance_entry", nil)
+		}
+	}
+	return &CreateAgentResponse{IssuanceEntry: prepared.IssuanceEntry, ID: d.ID, Domain: d.Domain, DomainDisplay: d.DomainDisplay, Name: d.Name, Status: d.Status, StatusURL: d.StatusURL, PublicationConfig: d.PublicationConfig}, err
 }
 func (registryV2) detail(b []byte) (*AgentDetail, error) {
 	var a v2Agent
