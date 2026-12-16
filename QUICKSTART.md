@@ -105,7 +105,7 @@ dnsid init --env production --domain <your-fqdn>   # agent identity     -> ~/.dn
 
 For the alternate server, set `DNSID_REGISTRY_API=v2` with its registry URL.
 Keep the default for the original registry. The alternate requires a separate
-issuance step before publication; it has no creation replay, Foundry/Live, or
+issuance step before publication; it has no creation replay, Live, or
 OIDC issuer. See [supported operations and recovery](OPERATIONS.md#registry-contracts-and-recovery)
 before creating an identity. Public document and log URLs do not change.
 

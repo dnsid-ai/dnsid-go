@@ -36,7 +36,6 @@ log references, verification trust, or OIDC issuers.
 | Submission | Keyed `/tlog/events` | Unkeyed `/events`; exact-byte deduplication |
 | Revoke, retire, cancel | Existing behavior | Saved `stream_id` query condition protects replacement registrations |
 | Client signature publication, unregister, Live, onboarding, verification | Existing behavior | `UnsupportedRegistry` before a request |
-| Foundry | Supported | `UnsupportedRegistry` before provisioning, including with an injected client |
 
 V2 rejects GI/root/zone/tier/environment selectors, metadata, and a creation
 idempotency key before sending. It sends no `Managed`; every v2 registration is

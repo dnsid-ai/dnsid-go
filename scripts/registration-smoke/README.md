@@ -13,69 +13,17 @@ Set `DNSID_API_KEY` in the environment for an organization credential; never put
 it in the deployment file, command arguments, or committed files. Local registries
 that do not require authentication can leave it unset.
 
-**This creates a Live identity and a sandbox identity. Live registration may
-incur charges.** The script only permits `https://api.dev.dnsid.ai` or a loopback
-registry URL. It never cancels, revokes, deletes, or replaces identities. Retain
-the state directory and the Live operational key after both success and failure.
-Use the same deployment, state directory and name when retrying. Do not run two
-copies against the same state directory concurrently.
-
-## Prerequisites
-
-- Go as specified by this repository.
-- A running registry implementing the v1 named-Live contract without a separate
-  registration proof step. The script does not start a registry or configure it.
-- An onboarded organization with verified governance and entity-key delegation,
-  and permission to create Live and sandbox identities and submit issuance.
-- A deployment file suitable for `foundry.New`: an **existing Ed25519 operational
-  key**, independently configured log trust, and no `dnsid.identity` member.
-  This runner links the file key provider; KMS providers are not linked.
-- Working DNS, HTTPS certificates and log evidence for the Live domain. Local
-  deployments must configure their resolver, CA and private-address hosts in the
-  deployment file. The registry connection itself permits its chosen loopback host.
-
-Example shape (replace all paths and bindings with the test environment's values):
+**This creates a sandbox identity.** Use a v1 registry on loopback or
+`https://api.dev.dnsid.ai` and an account with sandbox registration permission.
+For example, use this deployment file:
 
 ```json
-{
-  "registry": {"registryUrl": "https://api.dev.dnsid.ai", "api": "v1"},
-  "keySource": {"provider": "file", "keyRef": "/absolute/path/to/live-private.jwk"},
-  "logTrust": {"policyUrl": "https://trusted-log.example/dnsid-policy"},
-  "foundry": {"organizationId": "test-organization", "governanceId": "test-governance.example"}
-}
+{"registry":{"registryUrl":"https://api.dev.dnsid.ai","api":"v1"}}
 ```
 
-Use an independently trusted log policy URL or trust profile from your environment;
-do not derive trust from an unauthenticated registry response. The example URL
-and governance identifier are placeholders. See `foundry/README.md` and
-`config/README.md` for deployment and trust configuration.
-
-## Assertions
-
-1. **Live create:** save the assigned identity, domain, request ID and initial
-   public key. No legacy `/proof`, `/proof/reissue` or ordinary `/challenge`
-   request is allowed. A successful create alone does **not** mean ACTIVE.
-2. **Live recovery:** a second process reopens the saved operation using the same
-   name and key, then calls `Active`. Require the same identity, domain, request
-   ID and initial public key, a complete recovery document, and protocol ACTIVE
-   verified by the SDK's normal DNS/HTTPS/lifecycle-log checks. Registry READY
-   alone cannot pass. Each process has a ten-minute deadline.
-3. **Sandbox registration:** create or replay with a separately persisted
-   Ed25519 key and confirm the ID and domain on a fresh detail read. The HTTP
-   guard rejects retired proof and challenge routes in every mode. The sandbox
-   check runs even if the Live check fails.
-
-The runner does not modify recovery JSON to simulate old `proof-pending` state;
-that load-time migration remains covered by the focused SDK tests. This test
-covers process restart after create, not a crash during an HTTP write.
-
-## Runner self-checks (no external service)
-
-```sh
-go test -race -tags dnsid_foundry ./scripts/registration-smoke
-go vet -tags dnsid_foundry ./scripts/registration-smoke
-bash -n scripts/test-registration.sh
-```
-
-These check target restrictions and the HTTP guard, not deployed registration.
-The smoke script is opt-in and is not run by the default SDK test suite.
+The script saves the operational key in `sandbox-key.json` in the private state
+directory and checks the returned identity against registry status. It does not
+delete the identity. Keep the key after success or failure. To retry the same
+creation, reuse the deployment, state directory and name. The name contributes
+to the replay key; it is not sent as a sandbox selector. Do not run concurrent
+copies against the same state directory.
