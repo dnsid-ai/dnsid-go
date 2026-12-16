@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.53.0] - 2026-12-16
+
+### Features
+
+- feat: expose config.LoadDocument for decoded deployment configuration ([#216](https://github.com/dnsid-ai/dnsid-go/pull/216))
+
+### Bug Fixes
+
+- fix: load log trust and complete registry publication settings in examples ([#213](https://github.com/dnsid-ai/dnsid-go/pull/213))
+
+### Documentation
+
+- docs: clarify valid LogTrust combinations ([#215](https://github.com/dnsid-ai/dnsid-go/pull/215))
+
 ## [0.52.0] - 2026-12-15
 
 **[Upgrade guide](https://github.com/dnsid-ai/dnsid-go/blob/main/UPGRADING-0.52.0.md)** — Check AWS key IDs and finish pending rotations before upgrading.
