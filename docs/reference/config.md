@@ -36,6 +36,7 @@ Loaders parse; constructors default. Each Load function returns only the fields 
 - [type Loaded](<#Loaded>)
   - [func LoadCliDirectory\(dir string\) \(Loaded, error\)](<#LoadCliDirectory>)
   - [func LoadDeploymentFile\(path string\) \(Loaded, error\)](<#LoadDeploymentFile>)
+  - [func LoadDocument\(document map\[string\]any, source ...string\) \(Loaded, error\)](<#LoadDocument>)
   - [func LoadEnvironment\(getenv func\(string\) string\) \(Loaded, error\)](<#LoadEnvironment>)
   - [func Merge\(base, overlay Loaded\) Loaded](<#Merge>)
 - [type LogTrust](<#LogTrust>)
@@ -219,6 +220,15 @@ func LoadDeploymentFile(path string) (Loaded, error)
 ```
 
 LoadDeploymentFile parses a shared deployment document. It reads no other source and accepts only non\-secret key\-source settings, never credentials. Durations use Go duration strings. Scalar zero values remain absent during Merge.
+
+<a name="LoadDocument"></a>
+### func [LoadDocument](<https://github.com/dnsid-ai/dnsid-go/blob/main/config/deployment.go#L31>)
+
+```go
+func LoadDocument(document map[string]any, source ...string) (Loaded, error)
+```
+
+LoadDocument validates a decoded JSON object using the same rules as LoadDeploymentFile. The optional source label is only used in errors. Check for duplicate members when decoding, before building the map.
 
 <a name="LoadEnvironment"></a>
 ### func [LoadEnvironment](<https://github.com/dnsid-ai/dnsid-go/blob/main/config/config.go#L119>)
