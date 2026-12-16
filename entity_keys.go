@@ -66,15 +66,6 @@ type servedEntityKeys struct {
 	byThumbprint map[string]*servedEntityKey
 }
 
-// signingKeys returns the served record-signing keys (current and
-// superseded), excluding the master key.
-func (s *servedEntityKeys) signingKeys() []*servedEntityKey {
-	keys := make([]*servedEntityKey, 0, 1+len(s.superseded))
-	keys = append(keys, s.current)
-	keys = append(keys, s.superseded...)
-	return keys
-}
-
 // locate returns the served record-signing key with the given RFC 7638
 // thumbprint, or nil. The master key is not a record-signing key and is
 // never returned.
