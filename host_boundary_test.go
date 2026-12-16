@@ -379,8 +379,8 @@ func TestEnforceRecordPolicy_LongDelegatedGIRequiresGovernanceRelationship(t *te
 // registration responses) use the same 253-octet DNS limit as
 // TXTRecord.Validate, so the SDK can publish, and a verifier can allowlist,
 // every record it validates. The registry GovernanceDomain selector is covered
-// in registration_test.go; managed issuance and Foundry, which also use
-// NormalizeDNSName for gi, are covered in their own packages.
+// in registration_test.go; managed issuance also uses NormalizeDNSName
+// for gi and is covered in its own package.
 func TestGovernanceID_UsesDNSLengthLimitInRootPackage(t *testing.T) {
 	gi := longDNSHost(t, 250, "example")
 	ek := "https://" + gi + "/ek.json"
