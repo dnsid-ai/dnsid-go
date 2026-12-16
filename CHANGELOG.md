@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.55.0] - 2026-12-16
+
+### Features
+
+- feat!: remove Known Foundry and its deployment configuration ([#219](https://github.com/dnsid-ai/dnsid-go/pull/219))
+
 ## [0.54.0] - 2026-12-16
 
 ### Features
