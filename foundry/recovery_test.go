@@ -100,6 +100,22 @@ func (p *corruptingProvider) Sign(data []byte) (*dnsid.KeySignature, error) {
 	return result, err
 }
 
+func TestSigningController_InvalidSignaturePausesSigning(t *testing.T) {
+	provider := &corruptingProvider{KeyProvider: dnsid.GenerateEd25519KeyProvider(), corrupt: true}
+	controller := newSigningController(provider, nil)
+	if err := controller.enable(provider.JWK()); err != nil {
+		t.Fatal(err)
+	}
+	for _, corrupt := range []bool{true, false} {
+		provider.corrupt = corrupt
+		result, err := controller.Sign([]byte("payload"))
+		var paused *SigningPaused
+		if result != nil || !errors.As(err, &paused) || paused.Reason != "provider signing key changed" {
+			t.Fatalf("corrupt=%v: expected signing pause, got %v, %v", corrupt, result, err)
+		}
+	}
+}
+
 func TestInvalidCountersignatureDoesNotPoisonIssuance(t *testing.T) {
 	f := newFixture(t)
 	provider := &corruptingProvider{KeyProvider: f.operational, corrupt: true}

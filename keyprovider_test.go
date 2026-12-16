@@ -9,7 +9,68 @@ import (
 	"path/filepath"
 	"reflect"
 	"testing"
+
+	"github.com/lestrrat-go/jwx/v3/jwk"
 )
+
+func TestVerifyKeySignature(t *testing.T) {
+	payload := []byte("payload")
+	ed := GenerateEd25519KeyProvider()
+	es := GenerateES256KeyProvider()
+	sign := func(p KeyProvider) *KeySignature {
+		t.Helper()
+		result, err := p.Sign(payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	with := func(field string, value any) jwk.Key {
+		t.Helper()
+		key := ed.JWK()
+		var err error
+		if value == nil {
+			err = key.Remove(field)
+		} else {
+			err = key.Set(field, value)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		return key
+	}
+
+	key, result := ed.JWK(), sign(ed)
+	emptyKid, unsupported := *result, *result
+	emptyKid.Kid = ""
+	unsupported.Alg = "HS256"
+	noAlg := with(jwk.AlgorithmKey, nil)
+	for _, tc := range []struct {
+		name   string
+		key    jwk.Key
+		result *KeySignature
+		want   bool
+	}{
+		{"EdDSA", key, result, true},
+		{"ES256", es.JWK(), sign(es), true},
+		{"no alg", noAlg, result, true},
+		{"nil key", nil, result, false},
+		{"nil result", key, nil, false},
+		{"empty kid", with(jwk.KeyIDKey, ""), &emptyKid, false},
+		{"missing kid", with(jwk.KeyIDKey, nil), result, false},
+		{"wrong kid", with(jwk.KeyIDKey, "other"), result, false},
+		{"wrong alg", with(jwk.AlgorithmKey, "ES256"), result, false},
+		{"wrong use", with(jwk.KeyUsageKey, "enc"), result, false},
+		{"wrong key_ops", with(jwk.KeyOpsKey, jwk.KeyOperationList{jwk.KeyOpEncrypt}), result, false},
+		{"unsupported alg", noAlg, &unsupported, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := VerifyKeySignature(tc.key, payload, tc.result); got != tc.want {
+				t.Fatalf("VerifyKeySignature = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
 
 func TestLoadOrCreateLocalKeyProviderWritesStoreAndPersistsRotation(t *testing.T) {
 	path := t.TempDir() + "/key.json"
