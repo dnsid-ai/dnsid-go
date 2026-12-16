@@ -26,7 +26,10 @@ func verifyEd25519(pub ed25519.PublicKey, payload, sig []byte) bool {
 	return cryptoutil.VerifyEd25519(pub, payload, sig)
 }
 
-func validEd25519PublicKey(pub []byte) bool {
+// ValidEd25519PublicKey checks the Ed25519 public key length, rejects
+// noncanonical y coordinates and excludes known small-order encodings.
+// It does not establish key ownership or trust.
+func ValidEd25519PublicKey(pub []byte) bool {
 	return cryptoutil.ValidEd25519PublicKey(pub)
 }
 

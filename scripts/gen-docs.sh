@@ -80,6 +80,8 @@ SignLogEventWithKey dnsid-keys
 KeyAge dnsid-keys
 KeyProvider dnsid-keys
 KeySignature dnsid-keys
+ValidEd25519PublicKey dnsid-keys
+VerifyKeySignature dnsid-keys
 LocalKeyProvider dnsid-keys
 LogEventCanonicalizer dnsid-keys
 LogSignerRole dnsid-keys
