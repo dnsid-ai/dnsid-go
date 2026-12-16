@@ -51,9 +51,11 @@ func (exampleLogReader) VerifyOperationalContinuity(context.Context, string, str
 // infrastructure only the fakes change — construct the manager with a
 // DNSSEC-aware resolver and omit WithHTTPSFetcher.
 func ExampleIdentityManager_VerifyDomain() {
-	// The agent being verified. Its entity key signs the _dnsid record; its
+	// The agent being verified. Its entity key signs the _dnsid record as the
+	// current key of a signing-key chain certified by the master key; its
 	// operational key is the runtime key the agent signs with.
 	entityKey := dnsid.GenerateES256KeyProvider()
+	masterKey := dnsid.GenerateEd25519KeyProvider()
 	operationalKey := dnsid.GenerateEd25519KeyProvider()
 	publisher, err := dnsid.NewIdentityManager(dnsid.Config{Identity: &dnsid.IdentityConfig{
 		Domain:       "agent.example",
@@ -62,7 +64,7 @@ func ExampleIdentityManager_VerifyDomain() {
 		StatusURL:    "https://agent.example/dnsid-status.json",
 		KeyURL:       "https://agent.example/jwks.json",
 		EntityKeyURL: "https://agent.example/entity-jwks.json",
-	}}, operationalKey, dnsid.WithEntityKeyProvider(entityKey))
+	}}, operationalKey, dnsid.WithEntityKeyProvider(entityKey), dnsid.WithMasterKeyProvider(masterKey))
 	if err != nil {
 		log.Fatal(err)
 	}

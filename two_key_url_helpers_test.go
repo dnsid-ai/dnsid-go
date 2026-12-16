@@ -208,7 +208,7 @@ func TestGenerateIssuanceEvent_CountersignKeySnapshot(t *testing.T) {
 		GovernanceID: "example.com",
 		LogRef:       "test:agent",
 		StatusURL:    "https://agent.example.com/status.json",
-	}}, rkp, WithEntityKeyProvider(entityKP), WithLogRegistry(registry))
+	}}, rkp, WithEntityKeyProvider(entityKP), WithMasterKeyProvider(GenerateEd25519KeyProvider()), WithLogRegistry(registry))
 	if err != nil {
 		t.Fatalf("NewIdentityManager: %v", err)
 	}
@@ -270,7 +270,7 @@ func TestGenerateIssuanceEvent_RejectsRotationMidGeneration(t *testing.T) {
 		GovernanceID: "example.com",
 		LogRef:       "test:agent",
 		StatusURL:    "https://agent.example.com/status.json",
-	}}, rotateOnSign, WithEntityKeyProvider(entityKP), WithLogRegistry(registry))
+	}}, rotateOnSign, WithEntityKeyProvider(entityKP), WithMasterKeyProvider(GenerateEd25519KeyProvider()), WithLogRegistry(registry))
 	if err != nil {
 		t.Fatalf("NewIdentityManager: %v", err)
 	}

@@ -93,7 +93,7 @@ func TestConstruct_ConfigSelectedOperationalBinding(t *testing.T) {
 	}
 	identity := &dnsid.IdentityConfig{Domain: "agent.example.com", GovernanceID: "example.com", LogRef: "algorand:ADDR", StatusURL: "https://agent.example.com/status.json", KeyURL: "https://agent.example.com/ku.json", EntityKeyURL: "https://example.com/ek.json", PolicyFlags: []dnsid.PolicyFlag{"logchk"}}
 	entity := dnsid.GenerateES256KeyProvider()
-	established, err := dnsid.NewIdentityManager(dnsid.Config{Identity: identity}, a, dnsid.WithEntityKeyProvider(entity))
+	established, err := dnsid.NewIdentityManager(dnsid.Config{Identity: identity}, a, dnsid.WithEntityKeyProvider(entity), dnsid.WithMasterKeyProvider(dnsid.GenerateEd25519KeyProvider()))
 	if err != nil {
 		t.Fatal(err)
 	}

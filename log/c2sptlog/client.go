@@ -572,12 +572,35 @@ func verifyBilateralBinding(events []dnsidlog.LogEvent, input dnsidlog.Bilateral
 	if err != nil {
 		return dnsidlog.BilateralBinding{}, fmt.Errorf("dnsid: c2sp-tlog ISSUANCE entity key thumbprint failed: %w", err)
 	}
-	recordEntityThumb, err := thumbprint(input.EntityKey)
+	// The ISSUANCE-recorded entity key is the signing-key chain root at
+	// issuance. When the verifier supplies the validated chain root, the
+	// binding compares against it, so record-signing-key rotations do not
+	// break the binding; this method's events do not carry the master key, so
+	// the base specification's master-key comparison is approximated by the
+	// chain root (a known deviation of this frozen method revision).
+	recordKey := input.ChainRootKey
+	if recordKey == nil {
+		recordKey = input.EntityKey
+	}
+	recordEntityThumb, err := thumbprint(recordKey)
 	if err != nil {
 		return dnsidlog.BilateralBinding{}, fmt.Errorf("dnsid: c2sp-tlog record entity key thumbprint failed: %w", err)
 	}
 	if entityThumb != recordEntityThumb {
 		return dnsidlog.BilateralBinding{}, fmt.Errorf("dnsid: c2sp-tlog ISSUANCE entity key does not match record ek for %s", input.Domain)
+	}
+	if genesis.MasterPublicKey != nil && input.MasterKey != nil {
+		recordedMaster, err := thumbprint(genesis.MasterPublicKey)
+		if err != nil {
+			return dnsidlog.BilateralBinding{}, fmt.Errorf("dnsid: c2sp-tlog ISSUANCE master key thumbprint failed: %w", err)
+		}
+		servedMaster, err := thumbprint(input.MasterKey)
+		if err != nil {
+			return dnsidlog.BilateralBinding{}, fmt.Errorf("dnsid: c2sp-tlog served master key thumbprint failed: %w", err)
+		}
+		if recordedMaster != servedMaster {
+			return dnsidlog.BilateralBinding{}, fmt.Errorf("dnsid: c2sp-tlog ISSUANCE master key does not match the master key served at ek for %s", input.Domain)
+		}
 	}
 	if genesis.GovernanceID != input.GovernanceID {
 		return dnsidlog.BilateralBinding{}, fmt.Errorf("dnsid: c2sp-tlog ISSUANCE gi %q does not match record gi %q", genesis.GovernanceID, input.GovernanceID)
@@ -586,11 +609,17 @@ func verifyBilateralBinding(events []dnsidlog.LogEvent, input dnsidlog.Bilateral
 	if err != nil {
 		return dnsidlog.BilateralBinding{}, fmt.Errorf("dnsid: c2sp-tlog ISSUANCE operational key thumbprint failed: %w", err)
 	}
-	return dnsidlog.BilateralBinding{
+	binding := dnsidlog.BilateralBinding{
 		InitialOperationalThumbprint: operationalThumb,
 		InitialEntityThumbprint:      entityThumb,
 		Timestamp:                    genesis.Timestamp,
-	}, nil
+	}
+	if genesis.MasterPublicKey != nil {
+		if masterThumb, err := thumbprint(genesis.MasterPublicKey); err == nil {
+			binding.InitialMasterThumbprint = masterThumb
+		}
+	}
+	return binding, nil
 }
 
 // VerifyOperationalContinuity verifies that the current operational key is

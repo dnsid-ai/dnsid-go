@@ -28,7 +28,7 @@ func TestGenerateIssuanceEvent_TwoKey(t *testing.T) {
 		GovernanceID: "example.com",
 		LogRef:       "test:agent",
 		StatusURL:    "https://agent.example.com/status.json",
-	}}, opKP, WithEntityKeyProvider(entityKP), WithLogRegistry(registry))
+	}}, opKP, WithEntityKeyProvider(entityKP), WithMasterKeyProvider(GenerateEd25519KeyProvider()), WithLogRegistry(registry))
 	if err != nil {
 		t.Fatalf("NewIdentityManager: %v", err)
 	}
@@ -104,7 +104,7 @@ func TestGenerateIssuanceEvent_TwoKeyTimestamp(t *testing.T) {
 		GovernanceID: "example.com",
 		LogRef:       "test:agent",
 		StatusURL:    "https://agent.example.com/status.json",
-	}}, opKP, WithEntityKeyProvider(entityKP), WithLogRegistry(registry))
+	}}, opKP, WithEntityKeyProvider(entityKP), WithMasterKeyProvider(GenerateEd25519KeyProvider()), WithLogRegistry(registry))
 	if err != nil {
 		t.Fatalf("NewIdentityManager: %v", err)
 	}
@@ -143,7 +143,7 @@ func TestGenerateIssuanceEvent_TwoKeyConsistentSnapshot(t *testing.T) {
 		GovernanceID: "example.com",
 		LogRef:       "test:agent",
 		StatusURL:    "https://agent.example.com/status.json",
-	}}, opKP, WithEntityKeyProvider(entityKP), WithLogRegistry(registry))
+	}}, opKP, WithEntityKeyProvider(entityKP), WithMasterKeyProvider(GenerateEd25519KeyProvider()), WithLogRegistry(registry))
 	if err != nil {
 		t.Fatalf("NewIdentityManager: %v", err)
 	}
@@ -176,7 +176,7 @@ func TestGetEntityKeySet_TwoKey(t *testing.T) {
 		GovernanceID: "example.com",
 		LogRef:       "test:agent",
 		StatusURL:    "https://agent.example.com/status.json",
-	}}, opKP, WithEntityKeyProvider(entityKP))
+	}}, opKP, WithEntityKeyProvider(entityKP), WithMasterKeyProvider(GenerateEd25519KeyProvider()))
 	if err != nil {
 		t.Fatalf("NewIdentityManager: %v", err)
 	}
@@ -219,7 +219,7 @@ func TestCreateTXTRecord_RejectsEKKUSameKey(t *testing.T) {
 		StatusURL:    "https://agent.example.com/status.json",
 		KeyURL:       "https://agent.example.com/ku.json",
 		EntityKeyURL: "https://example.com/ek.json",
-	}}, kp, WithEntityKeyProvider(kp))
+	}}, kp, WithEntityKeyProvider(kp), WithMasterKeyProvider(GenerateEd25519KeyProvider()))
 	if err != nil {
 		// May fail at construction time—either way ek==ku is rejected.
 		if !strings.Contains(err.Error(), "distinct") {
@@ -247,7 +247,7 @@ func TestBuildUnsignedTXTRecord_RejectsDelegatedGovernanceEKOnAgentDomain(t *tes
 		StatusURL:    "https://agent.other/status.json",
 		KeyURL:       "https://agent.other/operational-jwks.json",
 		EntityKeyURL: "https://agent.other/.well-known/entity-jwks.json",
-	}}, GenerateES256KeyProvider(), WithEntityKeyProvider(ekKP))
+	}}, GenerateES256KeyProvider(), WithEntityKeyProvider(ekKP), WithMasterKeyProvider(GenerateEd25519KeyProvider()))
 	if err != nil {
 		t.Fatalf("NewIdentityManager: %v", err)
 	}
@@ -280,7 +280,7 @@ func TestRevokeViaRegistry_DoesNotWriteLocalEvent(t *testing.T) {
 		GovernanceID: "example.com",
 		LogRef:       "test:agent",
 		StatusURL:    "https://agent.example.com/status.json",
-	}}, opKP, WithEntityKeyProvider(ekKP))
+	}}, opKP, WithEntityKeyProvider(ekKP), WithMasterKeyProvider(GenerateEd25519KeyProvider()))
 	if err != nil {
 		t.Fatalf("NewIdentityManager: %v", err)
 	}

@@ -76,7 +76,7 @@ func testManagersWithVerification(t *testing.T, verification dnsid.VerificationC
 		flags = []dnsid.PolicyFlag{dnsid.PolicyFlagLogCheck}
 	}
 	cfg := dnsid.IdentityConfig{Domain: "agent.example.com", GovernanceID: "example.com", LogRef: "algorand:ADDR", StatusURL: "https://agent.example.com/.well-known/dnsid/status.json", KeyURL: "https://agent.example.com/ku.json", EntityKeyURL: "https://example.com/ek.json", PolicyFlags: flags}
-	issuer, err := dnsid.NewIdentityManager(dnsid.Config{Identity: &cfg}, kp, dnsid.WithEntityKeyProvider(entityKP))
+	issuer, err := dnsid.NewIdentityManager(dnsid.Config{Identity: &cfg}, kp, dnsid.WithEntityKeyProvider(entityKP), dnsid.WithMasterKeyProvider(dnsid.GenerateEd25519KeyProvider()))
 	if err != nil {
 		t.Fatalf("issuer manager: %v", err)
 	}

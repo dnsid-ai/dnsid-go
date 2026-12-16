@@ -28,15 +28,16 @@ func acceptanceVerifier(t *testing.T, f *coalescingFixture, v VerificationConfig
 }
 
 // publishDelegated adds a record for domain accounted by gi (an unrelated
-// domain) to the fixture and returns its entity and operational providers.
-func publishDelegated(t *testing.T, f *coalescingFixture, domain, gi string) (entity, operational KeyProvider) {
+// domain) to the fixture and returns its entity, operational, and master
+// providers. The ek endpoint serves the publisher's chained key set.
+func publishDelegated(t *testing.T, f *coalescingFixture, domain, gi string) (entity, operational, master KeyProvider) {
 	t.Helper()
-	operational, entity = GenerateES256KeyProvider(), GenerateES256KeyProvider()
+	operational, entity, master = GenerateES256KeyProvider(), GenerateES256KeyProvider(), GenerateEd25519KeyProvider()
 	publisher, err := NewIdentityManager(Config{Identity: &IdentityConfig{
 		Domain: domain, GovernanceID: gi, LogRef: "testlog:agent",
 		StatusURL: "https://" + domain + "/status", KeyURL: "https://" + domain + "/ku.json",
 		EntityKeyURL: "https://" + gi + "/" + domain + "/ek.json",
-	}}, operational, WithEntityKeyProvider(entity))
+	}}, operational, WithEntityKeyProvider(entity), WithMasterKeyProvider(master))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,14 +45,17 @@ func publishDelegated(t *testing.T, f *coalescingFixture, domain, gi string) (en
 	if err != nil {
 		t.Fatal(err)
 	}
-	ek, _ := json.Marshal(mustJWKSet(t, entity.JWK()))
+	ek, err := json.Marshal(publisher.GetEntityKeySet().Raw())
+	if err != nil {
+		t.Fatal(err)
+	}
 	ku, _ := json.Marshal(mustJWKSet(t, operational.JWK()))
 	f.dns.records["_dnsid."+domain] = []TXTRecordRData{{Value: record.Serialize(), TTL: time.Hour}}
 	f.https.responses[record.EntityKeyURI] = ek
 	f.https.responses[record.KeyURI] = ku
 	f.https.responses[record.StatusURI] = json.RawMessage(freshStatus())
 	f.records[domain] = record
-	return entity, operational
+	return entity, operational, master
 }
 
 func thumbprintOf(t *testing.T, kp KeyProvider) string {
@@ -177,12 +181,23 @@ func TestVerifyDomain_AcceptanceMatchesExactGovernanceIDOnly(t *testing.T) {
 func TestVerifyDomain_AcceptancePinsCurrentEntityKey(t *testing.T) {
 	const domain, gi = "bot.unrelated.example", "acme.example"
 	f := newCoalescingFixture(t, nil, nil)
-	entity, operational := publishDelegated(t, f, domain, gi)
+	entity, operational, master := publishDelegated(t, f, domain, gi)
 	ekPin, kuPin, otherPin := thumbprintOf(t, entity), thumbprintOf(t, operational), thumbprintOf(t, GenerateES256KeyProvider())
+	masterPin := thumbprintOf(t, master)
 
 	pinned := acceptanceVerifier(t, f, VerificationConfig{TrustedEntities: []TrustedEntity{{GovernanceID: gi, EntityKeyThumbprints: []string{otherPin, ekPin}}}})
 	if _, err := pinned.VerifyDomain(context.Background(), domain); err != nil {
 		t.Fatalf("matching pin rejected: %v", err)
+	}
+	// The master key thumbprint is the stable pin across record-signing-key
+	// rotations, so a pin matching only the master key must also be accepted.
+	masterPinned := acceptanceVerifier(t, f, VerificationConfig{TrustedEntities: []TrustedEntity{{GovernanceID: gi, EntityKeyThumbprints: []string{otherPin, masterPin}}}})
+	vd, err := masterPinned.VerifyDomain(context.Background(), domain)
+	if err != nil {
+		t.Fatalf("matching master pin rejected: %v", err)
+	}
+	if vd.MasterKeyThumbprint() != masterPin {
+		t.Fatalf("MasterKeyThumbprint() = %q, want %q", vd.MasterKeyThumbprint(), masterPin)
 	}
 	for name, pins := range map[string][]string{"ku key": {kuPin}, "historical key": {otherPin}} {
 		m := acceptanceVerifier(t, f, VerificationConfig{TrustedEntities: []TrustedEntity{{GovernanceID: gi, EntityKeyThumbprints: pins}}})
@@ -281,7 +296,7 @@ var _ dnsidlog.LogReader = (*delegatingLogReader)(nil)
 func TestVerifyLocalPublication_SkipsAcceptanceAndCache(t *testing.T) {
 	const domain, gi = "bot.unrelated.example", "acme.example"
 	f := newCoalescingFixture(t, nil, nil)
-	entity, operational := publishDelegated(t, f, domain, gi)
+	entity, operational, master := publishDelegated(t, f, domain, gi)
 	registry := dnsidlog.NewLogRegistry()
 	if err := registry.Register("testlog", func(string) dnsidlog.LogReader { return &delegatingLogReader{} }); err != nil {
 		t.Fatal(err)
@@ -293,7 +308,7 @@ func TestVerifyLocalPublication_SkipsAcceptanceAndCache(t *testing.T) {
 			StatusURL: "https://" + domain + "/status", KeyURL: "https://" + domain + "/ku.json",
 			EntityKeyURL: "https://" + gi + "/" + domain + "/ek.json",
 		},
-	}, operational, WithEntityKeyProvider(entity), WithDNSResolver(f.dns), WithHTTPSFetcher(f.https), WithLogRegistry(registry))
+	}, operational, WithEntityKeyProvider(entity), WithMasterKeyProvider(master), WithDNSResolver(f.dns), WithHTTPSFetcher(f.https), WithLogRegistry(registry))
 	if err != nil {
 		t.Fatal(err)
 	}

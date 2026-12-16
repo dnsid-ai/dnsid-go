@@ -82,6 +82,29 @@ numbered selector because `v` is part of the signed content. When version 1 beco
 In Go, `dnsid.DefaultPublishProfile` reports the current publish selector. `dnsid.Version` reports
 the Go module release; the two versions are intentionally separate.
 
+## Entity keys: master key and signing-key chain
+
+Draft 01 gives the accountable entity a two-tier key hierarchy. An offline **master key**
+(`dnsid.WithMasterKeyProvider`) certifies the root of a **signing-key chain** of record-signing
+keys (`dnsid.WithEntityKeyProvider`); each later signing key is certified by its predecessor.
+The current signing key signs the `_dnsid` record (`sg=` now carries
+`<signature>:<signing-key-thumbprint>`) and lifecycle events. The `ek` JWKS serves the master key,
+the current key, and every superseded key of the chain, marked with the `dnsid_role` JWK member and
+carrying certificates in `dnsid_cert`; `GetEntityKeySet` produces exactly that set.
+
+Rotate the record-signing key without touching DNS or the master key:
+
+```go
+rot, err := idm.RotateEntityKey()                 // pending successor + signed ENTITY_KEY_ROTATION
+// record rot.Event in the lifecycle log of every affected DNSid first, then:
+err = idm.CommitEntityKeyRotation(rot)            // activate; republish GetEntityKeySet()
+```
+
+After a compromise, `ResetEntityKeyChain(reason)` / `CommitEntityKeyReset` replace the whole chain
+under a master-signed `ENTITY_KEY_RESET`. Verifiers classify every verified record through
+`VerifiedDomain.EntityKeyChainStatus` (current, superseded, or replaced-chain, with the reset's
+reason and time) and fail closed when a signing key's chain status cannot be established.
+
 ## Packages
 
 | Import | What it does |

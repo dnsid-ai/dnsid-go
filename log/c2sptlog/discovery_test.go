@@ -36,6 +36,7 @@ type discoveryFixture struct {
 	transport dnsid.TransportConfig
 	identity  *dnsid.IdentityConfig
 	publisher *dnsid.IdentityManager
+	master    dnsid.KeyProvider
 	entity    dnsid.KeyProvider
 	record    *dnsid.TXTRecord
 	entry     []byte
@@ -44,10 +45,10 @@ type discoveryFixture struct {
 
 func newDiscoveryFixture(t *testing.T, bundles bool) *discoveryFixture {
 	t.Helper()
-	return newDiscoveryFixtureWithKeys(t, bundles, dnsid.GenerateEd25519KeyProvider(), dnsid.GenerateES256KeyProvider())
+	return newDiscoveryFixtureWithKeys(t, bundles, dnsid.GenerateEd25519KeyProvider(), dnsid.GenerateEd25519KeyProvider(), dnsid.GenerateES256KeyProvider())
 }
 
-func newDiscoveryFixtureWithKeys(t *testing.T, bundles bool, entity, operational dnsid.KeyProvider) *discoveryFixture {
+func newDiscoveryFixtureWithKeys(t *testing.T, bundles bool, master, entity, operational dnsid.KeyProvider) *discoveryFixture {
 	t.Helper()
 	f := &discoveryFixture{resources: make(map[string][]byte), status: http.StatusOK}
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -79,12 +80,13 @@ func newDiscoveryFixtureWithKeys(t *testing.T, bundles bool, entity, operational
 	}
 	f.transport = dnsid.TransportConfig{DNSServer: loopbackDNSServer(t), CABundlePath: caPath, PrivateAddressHosts: []string{"example.com"}}
 	f.entity = entity
+	f.master = master
 	var err error
 	f.identity = &dnsid.IdentityConfig{
 		Domain: "agent.example.com", GovernanceID: "example.com", LogRef: f.lr,
 		EntityKeyURL: "https://example.com/ek", KeyURL: "https://agent.example.com/ku", StatusURL: "https://agent.example.com/status",
 	}
-	f.publisher, err = dnsid.NewIdentityManager(dnsid.Config{Identity: f.identity}, operational, dnsid.WithEntityKeyProvider(entity))
+	f.publisher, err = dnsid.NewIdentityManager(dnsid.Config{Identity: f.identity}, operational, dnsid.WithEntityKeyProvider(entity), dnsid.WithMasterKeyProvider(master))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -452,7 +454,7 @@ func TestDiscovery_SafeHTTPSFailuresAndRequiredBundleKeys(t *testing.T) {
 func migrationFixtures(t *testing.T, bundles bool) (*discoveryFixture, *discoveryFixture) {
 	t.Helper()
 	previous := newDiscoveryFixture(t, false)
-	destination := newDiscoveryFixtureWithKeys(t, false, previous.entity, previous.publisher.KeyProvider())
+	destination := newDiscoveryFixtureWithKeys(t, false, previous.master, previous.entity, previous.publisher.KeyProvider())
 	config := VerificationRegistryConfig{
 		Discovery: true, Transport: previous.transport,
 		MaxBundleLifetime: 10 * time.Minute, CheckpointMaxAge: 10 * time.Minute,

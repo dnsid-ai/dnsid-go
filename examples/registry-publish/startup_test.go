@@ -3,9 +3,11 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto"
 	"crypto/ecdsa"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"math/big"
 	"net"
@@ -65,7 +67,7 @@ func unpublishedDNS(t *testing.T) string {
 	return conn.LocalAddr().String()
 }
 
-func publicationStartupFixture(t *testing.T) (string, *dnsid.TXTRecord, *ecdsa.PublicKey, string) {
+func publicationStartupFixture(t *testing.T) (string, *dnsid.TXTRecord, *ecdsa.PublicKey, string, string) {
 	t.Helper()
 	dir := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(dir, "agent.example.com"), 0700); err != nil {
@@ -79,8 +81,12 @@ func publicationStartupFixture(t *testing.T) (string, *dnsid.TXTRecord, *ecdsa.P
 	if err != nil {
 		t.Fatal(err)
 	}
+	master, err := dnsid.LoadOrCreateLocalKeyProvider(filepath.Join(dir, "master.jwk"), dnsid.JoseAlgES256)
+	if err != nil {
+		t.Fatal(err)
+	}
 	identity := &dnsid.IdentityConfig{Domain: "agent.example.com", GovernanceID: "example.com", LogRef: "algorand:ADDR", StatusURL: "https://agent.example.com/status.json", KeyURL: "https://agent.example.com/ku.json", EntityKeyURL: "https://example.com/ek.json"}
-	fixture, err := dnsid.NewIdentityManager(dnsid.Config{Identity: identity}, operational, dnsid.WithEntityKeyProvider(entity))
+	fixture, err := dnsid.NewIdentityManager(dnsid.Config{Identity: identity}, operational, dnsid.WithEntityKeyProvider(entity), dnsid.WithMasterKeyProvider(master))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,7 +94,7 @@ func publicationStartupFixture(t *testing.T) (string, *dnsid.TXTRecord, *ecdsa.P
 	if err != nil {
 		t.Fatal(err)
 	}
-	config := map[string]string{"domain": identity.Domain, "governance_id": identity.GovernanceID, "log_ref": identity.LogRef, "status_url": identity.StatusURL, "ku_url": identity.KeyURL, "ek_url": identity.EntityKeyURL, "entity_key_path": "entity.jwk"}
+	config := map[string]string{"domain": identity.Domain, "governance_id": identity.GovernanceID, "log_ref": identity.LogRef, "status_url": identity.StatusURL, "ku_url": identity.KeyURL, "ek_url": identity.EntityKeyURL, "entity_key_path": "entity.jwk", "master_key_path": "master.jwk"}
 	encoded, err := json.Marshal(config)
 	if err != nil {
 		t.Fatal(err)
@@ -101,7 +107,24 @@ func publicationStartupFixture(t *testing.T) (string, *dnsid.TXTRecord, *ecdsa.P
 		t.Fatal(err)
 	}
 	kid, _ := entity.JWK().KeyID()
-	return dir, record, &public, kid
+	thumbRaw, err := entity.JWK().Thumbprint(crypto.SHA256)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dir, record, &public, kid, base64.RawURLEncoding.EncodeToString(thumbRaw)
+}
+
+// startupSignedRecordInput rebuilds the draft 01 signed record input: the
+// version-bound context label, the canonical record, and the chain-root
+// thumbprint, each preceded by its length as a big-endian uint16. A freshly
+// established chain's root is the entity key itself.
+func startupSignedRecordInput(version string, canonical []byte, chainRootThumbprint string) []byte {
+	var input []byte
+	for _, component := range [][]byte{[]byte(version + ":record-sig"), canonical, []byte(chainRootThumbprint)} {
+		input = binary.BigEndian.AppendUint16(input, uint16(len(component)))
+		input = append(input, component...)
+	}
+	return input
 }
 
 func runPublicationStartup(t *testing.T, dir, registry, dns string) ([]byte, error) {
@@ -129,7 +152,7 @@ func runPublicationStartup(t *testing.T, dir, registry, dns string) ([]byte, err
 // main starts, Then the registry receives the owner's valid signature over its
 // independently prepared canonical record, without prior authenticated DNS.
 func TestRegistryPublishStartup_UnpublishedClientSignsOwnerCanonical(t *testing.T) {
-	dir, record, owner, ownerKid := publicationStartupFixture(t)
+	dir, record, owner, ownerKid, ownerThumb := publicationStartupFixture(t)
 	canonical := record.CanonicalContent()
 	var reads, submissions atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -156,11 +179,15 @@ func TestRegistryPublishStartup_UnpublishedClientSignsOwnerCanonical(t *testing.
 			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 				t.Error(err)
 			}
-			// Draft-01 sg is bare unpadded base64url (TestTXTRecordES256RoundTrip).
-			sig, err := base64.RawURLEncoding.DecodeString(req.Signature)
-			digest := sha256.Sum256(canonical)
-			if strings.ContainsAny(req.Signature, ":=") || err != nil || len(sig) != 64 || !ecdsa.Verify(owner, digest[:], new(big.Int).SetBytes(sig[:min(32, len(sig))]), new(big.Int).SetBytes(sig[min(32, len(sig)):])) {
-				t.Errorf("submitted record signature does not verify with owner key: %q", req.Signature)
+			// Draft-01 sg is <unpadded-b64url-signature>:<RFC7638-thumbprint>,
+			// signed over the chain-root-bound signed record input. A fresh
+			// chain roots at the entity key, so the signing-key thumbprint and
+			// the chain-root thumbprint are both the entity key's.
+			sigPart, thumbPart, found := strings.Cut(req.Signature, ":")
+			sig, err := base64.RawURLEncoding.DecodeString(sigPart)
+			digest := sha256.Sum256(startupSignedRecordInput(record.Version, canonical, ownerThumb))
+			if !found || thumbPart != ownerThumb || err != nil || len(sig) != 64 || !ecdsa.Verify(owner, digest[:], new(big.Int).SetBytes(sig[:min(32, len(sig))]), new(big.Int).SetBytes(sig[min(32, len(sig)):])) {
+				t.Errorf("submitted record signature does not verify with owner key over the signed record input: %q", req.Signature)
 			}
 			signed := *record
 			signed.Signature = req.Signature
@@ -186,7 +213,7 @@ func TestRegistryPublishStartup_UnpublishedClientSignsOwnerCanonical(t *testing.
 // A terminal second response bounds the wait; this is reachability, not a claim
 // of successful registry DNS publication or authenticated established startup.
 func TestRegistryPublishStartup_UnpublishedRegistryReachesWait(t *testing.T) {
-	dir, _, _, _ := publicationStartupFixture(t)
+	dir, _, _, _, _ := publicationStartupFixture(t)
 	var reads, posts atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")

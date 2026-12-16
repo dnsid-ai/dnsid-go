@@ -50,11 +50,36 @@ func TestGetKeySet_ExcludesRetainedKeys(t *testing.T) {
 	}
 }
 
-func TestGetEntityKeySet_ExcludesRetainedKeys(t *testing.T) {
+// chainRolesByKid maps each served ek key's kid to its dnsid_role.
+func chainRolesByKid(t *testing.T, set jwk.Set) map[string]string {
+	t.Helper()
+	roles := make(map[string]string, set.Len())
+	for i := 0; i < set.Len(); i++ {
+		key, ok := set.Key(i)
+		if !ok || key == nil {
+			t.Fatalf("set.Key(%d) missing", i)
+		}
+		kid, _ := key.KeyID()
+		var role string
+		if err := key.Get(JWKParamDNSidRole, &role); err != nil {
+			t.Fatalf("key %q %s: %v", kid, JWKParamDNSidRole, err)
+		}
+		roles[kid] = role
+	}
+	return roles
+}
+
+func TestGetEntityKeySet_ServesChainedKeySet(t *testing.T) {
+	// Draft 01: the ek endpoint serves the master key plus the signing-key
+	// chain. A fresh chain is master + current; after a committed rotation
+	// the superseded key IS served (with role "superseded"). A provider key
+	// that never joined the chain (retained before chain establishment) is
+	// not served.
 	entityKP := GenerateES256KeyProvider()
 	originalKid, _ := entityKP.JWK().KeyID()
 
-	// Generate and activate a new entity key (original becomes retained)
+	// Generate and activate a new entity key (original becomes retained and
+	// never joins the signing-key chain).
 	newKid, err := entityKP.GenerateKey(JoseAlgES256)
 	if err != nil {
 		t.Fatalf("GenerateKey: %v", err)
@@ -65,12 +90,21 @@ func TestGetEntityKeySet_ExcludesRetainedKeys(t *testing.T) {
 
 	opKP := GenerateES256KeyProvider()
 
+	wl := &testWriteLog{}
+	registry := dnsidlog.NewLogRegistry()
+	if err := registry.Register("test", func(string) dnsidlog.LogReader { return wl }); err != nil {
+		t.Fatalf("Register: %v", err)
+	}
+
 	manager, err := NewIdentityManager(Config{Identity: &IdentityConfig{
 		Domain:       "agent.example.com",
 		GovernanceID: "example.com",
 		LogRef:       "test:agent",
 		StatusURL:    "https://agent.example.com/status.json",
-	}}, opKP, WithEntityKeyProvider(entityKP))
+	}}, opKP,
+		WithEntityKeyProvider(entityKP),
+		WithMasterKeyProvider(GenerateEd25519KeyProvider()),
+		WithLogRegistry(registry))
 	if err != nil {
 		t.Fatalf("NewIdentityManager: %v", err)
 	}
@@ -79,15 +113,52 @@ func TestGetEntityKeySet_ExcludesRetainedKeys(t *testing.T) {
 	if set == nil {
 		t.Fatal("GetEntityKeySet returned nil")
 	}
-	setJSON, _ := json.Marshal(set.Raw())
-	if !strings.Contains(string(setJSON), newKid) {
-		t.Fatal("GetEntityKeySet should include active key")
+	raw := set.Raw()
+	if n := raw.Len(); n != 2 {
+		setJSON, _ := json.Marshal(raw)
+		t.Fatalf("GetEntityKeySet has %d keys, want 2 (master + current): %s", n, setJSON)
 	}
-	if strings.Contains(string(setJSON), originalKid) {
-		t.Fatal("GetEntityKeySet should not include retained key")
+	roles := chainRolesByKid(t, raw)
+	if roles[newKid] != DNSidRoleCurrent {
+		t.Fatalf("active entity key role = %q, want %q", roles[newKid], DNSidRoleCurrent)
 	}
-	if n := set.Raw().Len(); n != 1 {
-		t.Fatalf("GetEntityKeySet has %d keys, want 1", n)
+	if role, ok := roles[originalKid]; ok {
+		t.Fatalf("retained key %q served with role %q, want absent", originalKid, role)
+	}
+	masters := 0
+	for _, role := range roles {
+		if role == DNSidRoleMaster {
+			masters++
+		}
+	}
+	if masters != 1 {
+		t.Fatalf("served set has %d master keys, want 1", masters)
+	}
+
+	// After a committed rotation, the superseded key stays served.
+	rot, err := manager.RotateEntityKey()
+	if err != nil {
+		t.Fatalf("RotateEntityKey: %v", err)
+	}
+	if err := manager.CommitEntityKeyRotation(rot); err != nil {
+		t.Fatalf("CommitEntityKeyRotation: %v", err)
+	}
+
+	set = manager.GetEntityKeySet()
+	if set == nil {
+		t.Fatal("GetEntityKeySet returned nil after rotation")
+	}
+	raw = set.Raw()
+	if n := raw.Len(); n != 3 {
+		setJSON, _ := json.Marshal(raw)
+		t.Fatalf("GetEntityKeySet has %d keys after rotation, want 3 (master + current + superseded): %s", n, setJSON)
+	}
+	roles = chainRolesByKid(t, raw)
+	if roles[rot.NewKid] != DNSidRoleCurrent {
+		t.Fatalf("new entity key role = %q, want %q", roles[rot.NewKid], DNSidRoleCurrent)
+	}
+	if roles[newKid] != DNSidRoleSuperseded {
+		t.Fatalf("previous entity key role = %q, want %q", roles[newKid], DNSidRoleSuperseded)
 	}
 }
 
@@ -104,6 +175,25 @@ func TestGetEntityKeySet_NilWithoutEntityKey(t *testing.T) {
 	}
 	if manager.GetEntityKeySet() != nil {
 		t.Fatal("GetEntityKeySet should return nil without EntityKey")
+	}
+}
+
+func TestGetEntityKeySet_NilWithoutMasterKey(t *testing.T) {
+	// Draft 01 serves a chained ek set; without a master key provider no
+	// chain can be certified, so GetEntityKeySet returns nil.
+	entityKP := GenerateES256KeyProvider()
+	opKP := GenerateES256KeyProvider()
+	manager, err := NewIdentityManager(Config{Identity: &IdentityConfig{
+		Domain:       "agent.example.com",
+		GovernanceID: "example.com",
+		LogRef:       "test:agent",
+		StatusURL:    "https://agent.example.com/status.json",
+	}}, opKP, WithEntityKeyProvider(entityKP))
+	if err != nil {
+		t.Fatalf("NewIdentityManager: %v", err)
+	}
+	if manager.GetEntityKeySet() != nil {
+		t.Fatal("GetEntityKeySet should return nil without a master key provider")
 	}
 }
 
@@ -230,7 +320,7 @@ func TestCreateTXTRecord_RejectsBadEKHost(t *testing.T) {
 		StatusURL:    "https://agent.otherdomain.example/status.json",
 		KeyURL:       "https://agent.otherdomain.example/ku.json",
 		EntityKeyURL: "https://bad.unrelated.example/.well-known/entity-jwks.json",
-	}}, opKP, WithEntityKeyProvider(entityKP))
+	}}, opKP, WithEntityKeyProvider(entityKP), WithMasterKeyProvider(GenerateEd25519KeyProvider()))
 	if err != nil {
 		t.Fatalf("NewIdentityManager: %v", err)
 	}
@@ -255,7 +345,7 @@ func TestIdentityConfig_RejectsNonDomainGIWithEntityKey(t *testing.T) {
 		StatusURL:    "https://agent.example.com/status.json",
 		KeyURL:       "https://agent.example.com/ku.json",
 		EntityKeyURL: "https://example.com/ek.json",
-	}}, opKP, WithEntityKeyProvider(entityKP))
+	}}, opKP, WithEntityKeyProvider(entityKP), WithMasterKeyProvider(GenerateEd25519KeyProvider()))
 	if err != nil {
 		t.Fatalf("NewIdentityManager: %v", err)
 	}
@@ -284,7 +374,7 @@ func TestGenerateIssuanceEvent_RejectsIdenticalEKKU(t *testing.T) {
 		GovernanceID: "example.com",
 		LogRef:       "test:agent",
 		StatusURL:    "https://agent.example.com/status.json",
-	}}, sharedKP, WithEntityKeyProvider(sharedKP), WithLogRegistry(registry))
+	}}, sharedKP, WithEntityKeyProvider(sharedKP), WithMasterKeyProvider(GenerateEd25519KeyProvider()), WithLogRegistry(registry))
 	if err != nil {
 		t.Fatalf("NewIdentityManager: %v", err)
 	}
@@ -311,7 +401,7 @@ func TestPublishClientControlledRecord_RejectsEKKUSameKey(t *testing.T) {
 		StatusURL:    "https://agent.example.com/status.json",
 		KeyURL:       "https://agent.example.com/ku.json",
 		EntityKeyURL: "https://example.com/ek.json",
-	}}, kp, WithEntityKeyProvider(kp))
+	}}, kp, WithEntityKeyProvider(kp), WithMasterKeyProvider(GenerateEd25519KeyProvider()))
 	if err != nil {
 		// May fail at construction — either way the rejection is in place.
 		if !strings.Contains(err.Error(), "distinct") {

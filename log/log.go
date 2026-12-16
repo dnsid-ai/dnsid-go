@@ -33,6 +33,17 @@ const (
 	// LogEventKeyRotation replaces the active operational key. It is signed
 	// by both the outgoing and the incoming operational key.
 	LogEventKeyRotation LogEventType = "KEY_ROTATION"
+	// LogEventEntityKeyRotation records a succession rotation of the
+	// accountable entity's record-signing key: the previous (up-to-now
+	// current) record-signing key signs the event, and the succession
+	// certificate it carries certifies the new key. The event is
+	// entity-scoped: one event applies to every DNSid under the entity.
+	LogEventEntityKeyRotation LogEventType = "ENTITY_KEY_ROTATION"
+	// LogEventEntityKeyReset records a master-signed replacement of the
+	// entire signing-key chain (recovery or chain compaction). It carries a
+	// REQUIRED reason code ("superseded" or "keyCompromise") and the master
+	// certificate over the new chain root. The event is entity-scoped.
+	LogEventEntityKeyReset LogEventType = "ENTITY_KEY_RESET"
 	// LogEventRevocation terminally revokes the identity. Its Reason must be
 	// one of the codes accepted by ValidRevocationReason.
 	LogEventRevocation LogEventType = "REVOCATION"
@@ -54,6 +65,49 @@ func ValidRevocationReason(reason string) bool {
 	default:
 		return false
 	}
+}
+
+// The ENTITY_KEY_RESET reason codes defined by draft 01.
+const (
+	// EntityKeyResetReasonSuperseded marks chain compaction: the replaced
+	// chain's signatures are historical.
+	EntityKeyResetReasonSuperseded = "superseded"
+	// EntityKeyResetReasonKeyCompromise marks recovery from a compromised
+	// record-signing key: replaced-chain signatures are suspect and rejected
+	// by default on the live path.
+	EntityKeyResetReasonKeyCompromise = "keyCompromise"
+)
+
+// ValidEntityKeyResetReason reports whether reason is a draft 01
+// ENTITY_KEY_RESET reason code. Publishers MUST record one of these;
+// verifiers treat unrecognized codes as keyCompromise (see
+// NormalizeEntityKeyResetReason).
+func ValidEntityKeyResetReason(reason string) bool {
+	switch reason {
+	case EntityKeyResetReasonSuperseded, EntityKeyResetReasonKeyCompromise:
+		return true
+	default:
+		return false
+	}
+}
+
+// NormalizeEntityKeyResetReason maps an ENTITY_KEY_RESET reason code to its
+// verifier-side treatment: recognized codes are returned unchanged and every
+// unrecognized code is treated as keyCompromise, as draft 01 requires.
+func NormalizeEntityKeyResetReason(reason string) string {
+	if ValidEntityKeyResetReason(reason) {
+		return reason
+	}
+	return EntityKeyResetReasonKeyCompromise
+}
+
+// IsEntityScopedEvent reports whether t describes the accountable entity's
+// signing-key chain rather than one agent: one recorded event applies to
+// every DNSid under the entity. Entity-scoped events carry the governance
+// identifier instead of an agent FQDN and do not change agent lifecycle
+// state.
+func IsEntityScopedEvent(t LogEventType) bool {
+	return t == LogEventEntityKeyRotation || t == LogEventEntityKeyReset
 }
 
 // AgentState is the canonical lifecycle state of a DNSid agent. The six
@@ -146,6 +200,32 @@ type LogEvent struct {
 	NewOperationalThumbprint      string  `json:"newOperationalThumbprint,omitempty"`
 	NewOperationalSignature       string  `json:"newOperationalSignature,omitempty"`
 
+	// Accountable-entity master key material. On ISSUANCE the event records
+	// the master public key (or durable reference) together with the master
+	// certificate of the then-current chain root. MasterSignature carries a
+	// master-key signature where the event type allows one: ENTITY_KEY_RESET
+	// (required) and REVOCATION (alternative to the entity signature).
+	MasterKid         string  `json:"masterKid,omitempty"`
+	MasterPublicKey   jwk.Key `json:"masterPublicKey,omitempty"`
+	MasterThumbprint  string  `json:"masterThumbprint,omitempty"`
+	MasterCertificate string  `json:"masterCertificate,omitempty"`
+	MasterSignature   string  `json:"masterSignature,omitempty"`
+
+	// Record-signing (entity) key chain fields for ENTITY_KEY_ROTATION and
+	// ENTITY_KEY_RESET. A rotation is signed by the previous record-signing
+	// key (PreviousEntitySignature) over the full event; the new key and its
+	// predecessor-issued succession certificate are recorded alongside the
+	// chain-root thumbprint. A reset records the new chain root in the
+	// NewEntity* fields with its master certificate in MasterCertificate.
+	PreviousEntityKid        string  `json:"previousEntityKid,omitempty"`
+	PreviousEntityThumbprint string  `json:"previousEntityThumbprint,omitempty"`
+	PreviousEntitySignature  string  `json:"previousEntitySignature,omitempty"`
+	NewEntityKid             string  `json:"newEntityKid,omitempty"`
+	NewEntityPublicKey       jwk.Key `json:"newEntityPublicKey,omitempty"`
+	NewEntityThumbprint      string  `json:"newEntityThumbprint,omitempty"`
+	ChainRootThumbprint      string  `json:"chainRootThumbprint,omitempty"`
+	SuccessionCertificate    string  `json:"successionCertificate,omitempty"`
+
 	Domain       string    `json:"domain,omitempty"`
 	Timestamp    time.Time `json:"timestamp,omitempty"`
 	GovernanceID string    `json:"governanceId,omitempty"`
@@ -172,17 +252,31 @@ type Log interface {
 // BilateralBindingInput is the current DNS record material checked against an
 // ISSUANCE event. It is log-owned to avoid coupling log bindings to the root
 // package's TXT record representation.
+//
+// EntityKey is the record-signing key that verified the record's sg= value.
+// MasterKey and ChainRootKey describe the signing-key chain served at the
+// record's ek endpoint after chain validation: the served master key and the
+// validated chain root. A log method whose ISSUANCE encoding records the
+// master key compares it against MasterKey; a method that implements the
+// previous base revision (no master material in ISSUANCE) anchors the
+// ISSUANCE-recorded record-signing key to ChainRootKey instead.
 type BilateralBindingInput struct {
 	Domain         string
 	GovernanceID   string
 	EntityKey      jwk.Key
 	OperationalKey jwk.Key
+	MasterKey      jwk.Key
+	ChainRootKey   jwk.Key
 }
 
 // BilateralBinding is the verified key anchor established by ISSUANCE.
+// InitialMasterThumbprint is the ISSUANCE-recorded accountable-entity master
+// key thumbprint; it is empty when the log method's ISSUANCE encoding does
+// not record master key material.
 type BilateralBinding struct {
 	InitialOperationalThumbprint string
 	InitialEntityThumbprint      string
+	InitialMasterThumbprint      string
 	Timestamp                    time.Time
 }
 
@@ -237,6 +331,20 @@ type LogReader interface {
 // corresponding LogReader methods separately.
 type LifecycleBindingVerifier interface {
 	VerifyLifecycleBinding(ctx context.Context, input BilateralBindingInput, currentOperationalThumbprint string) (BilateralBinding, error)
+}
+
+// EntityKeyEventProvider is the optional LogReader capability for the
+// entity-scoped events of the current base revision. A conforming log
+// provides, through each governed DNSid's lr reference, the accountable
+// entity's entity-key events: the authorization of the current chain root
+// (ISSUANCE or ENTITY_KEY_RESET), every subsequent ENTITY_KEY_ROTATION, and
+// the earlier entity-key events needed to resolve replaced keys. Events are
+// returned in log order with method-level signature verification already
+// applied. A log method that implements the previous base revision (for
+// example c2sp-tlog) does not implement this interface; verifiers then fail
+// closed wherever entity-key evidence is required.
+type EntityKeyEventProvider interface {
+	EntityKeyEvents(ctx context.Context, governanceID string) ([]LogEvent, error)
 }
 
 // Share isolation metadata across SDK packages without a public registry option.
@@ -452,6 +560,13 @@ func (l *DomainLog) SnapshotAt(at time.Time) (*DomainSnapshot, error) {
 	s := &DomainSnapshot{Domain: l.domain, SnapshotAt: at}
 	pastSnapshotBoundary := false
 	for index, event := range l.events {
+		if IsEntityScopedEvent(event.Type) {
+			// Entity-scoped events describe the accountable entity's
+			// signing-key chain, carry a governance identifier instead of an
+			// agent FQDN, and never change agent lifecycle state. They are
+			// evaluated by ResolveEntityKeyChain, not by this state machine.
+			continue
+		}
 		if !strings.EqualFold(event.Domain, l.domain) {
 			return nil, lifecycleError(VerificationCodeDomainMismatch, index, "lifecycle event domain %q does not match %q", event.Domain, l.domain)
 		}

@@ -134,6 +134,7 @@ func managedRotationFixture(t *testing.T) (*Client, dnsid.KeyProvider, publicati
 	}
 	entity := dnsid.GenerateEd25519KeyProvider()
 	operational := dnsid.GenerateEd25519KeyProvider()
+	master := dnsid.GenerateEd25519KeyProvider()
 	issuance, err := writer.PrepareEvent(dnsidlog.LogEvent{
 		Type:                        dnsidlog.LogEventIssuance,
 		Domain:                      "agent.example.com",
@@ -170,7 +171,7 @@ func managedRotationFixture(t *testing.T) (*Client, dnsid.KeyProvider, publicati
 		publisher, err := dnsid.NewIdentityManager(dnsid.Config{Identity: &dnsid.IdentityConfig{
 			Domain: domain, GovernanceID: "example.com", LogRef: lr,
 			EntityKeyURL: "https://example.com/ek", KeyURL: "https://" + domain + "/ku", StatusURL: "https://" + domain + "/su",
-		}}, operational, dnsid.WithEntityKeyProvider(entity))
+		}}, operational, dnsid.WithEntityKeyProvider(entity), dnsid.WithMasterKeyProvider(master))
 		if err != nil {
 			return nil, err
 		}
@@ -182,7 +183,7 @@ func managedRotationFixture(t *testing.T) (*Client, dnsid.KeyProvider, publicati
 		if err != nil {
 			return nil, err
 		}
-		ek, _ := json.Marshal(map[string]any{"keys": []jwk.Key{entity.JWK()}})
+		ek, _ := json.Marshal(publisher.GetEntityKeySet().Raw())
 		ku, _ := json.Marshal(map[string]any{"keys": []jwk.Key{current}})
 		status, _ := json.Marshal(dnsid.AgentStatus{State: dnsid.AgentStateActive, LastTransitionAt: time.Now().UTC()})
 		logs := dnsidlog.NewLogRegistry()

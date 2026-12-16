@@ -84,7 +84,7 @@ func examplePublication(t *testing.T, m *dnsid.IdentityManager) (config.Dependen
 // faked; owner signatures and the verifier remain real.
 func setupExamplePublication(t *testing.T, cfg dnsid.Config, kp dnsid.KeyProvider) config.Dependencies {
 	t.Helper()
-	m, err := dnsid.NewIdentityManager(cfg, kp, dnsid.WithEntityKeyProvider(dnsid.GenerateES256KeyProvider()))
+	m, err := dnsid.NewIdentityManager(cfg, kp, dnsid.WithEntityKeyProvider(dnsid.GenerateES256KeyProvider()), dnsid.WithMasterKeyProvider(dnsid.GenerateEd25519KeyProvider()))
 	if err != nil {
 		t.Fatal(err)
 	}

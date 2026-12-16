@@ -10,13 +10,17 @@ import (
 )
 
 // PrepareFirstSetup illustrates explicit KMS-first initial setup, not established
-// startup. The application supplies a distinct entity signer and identity config.
+// startup. The application supplies a distinct entity signer, the distinct
+// master key that certifies the signing-key chain, and identity config.
 // It owns durable reference handoff, publication, issuance and error recovery.
 // This function performs real remote creation if called with a real client;
 // main deliberately never calls it automatically.
-func PrepareFirstSetup(ctx context.Context, client awskms.Client, cfg dnsid.Config, entity dnsid.KeyProvider) (*dnsid.IdentityManager, awskms.State, error) {
+func PrepareFirstSetup(ctx context.Context, client awskms.Client, cfg dnsid.Config, entity, master dnsid.KeyProvider) (*dnsid.IdentityManager, awskms.State, error) {
 	if entity == nil {
 		return nil, awskms.State{}, fmt.Errorf("a distinct entity key provider is required")
+	}
+	if master == nil {
+		return nil, awskms.State{}, fmt.Errorf("a distinct master key provider is required")
 	}
 	operational, err := awskms.Create(ctx, client, awskms.Config{Algorithm: types.SigningAlgorithmSpecEd25519Sha512})
 	if err != nil {
@@ -29,7 +33,7 @@ func PrepareFirstSetup(ctx context.Context, client awskms.Client, cfg dnsid.Conf
 		return nil, pending, err
 	}
 	state := operational.State()
-	manager, err := dnsid.NewIdentityManager(cfg, operational, dnsid.WithEntityKeyProvider(entity))
+	manager, err := dnsid.NewIdentityManager(cfg, operational, dnsid.WithEntityKeyProvider(entity), dnsid.WithMasterKeyProvider(master))
 	if err != nil {
 		return nil, state, err
 	}

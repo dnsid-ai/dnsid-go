@@ -105,9 +105,30 @@ type VerifiedDomain struct {
 	// key-age policy is measured against this key's introducing log event, not
 	// the ek record-signing key.
 	operationalKeyThumbprint string
-	logReader                dnsidlog.LogReader
-	expiry                   time.Time
-	cachedState              string
+	// entityChainStatus classifies the sg signing key within the entity's
+	// signing-key chain: current, superseded (verified-stale), or a member of
+	// a replaced chain.
+	entityChainStatus EntityKeyChainStatus
+	// chainRootThumbprint is the validated signing-key chain root the record
+	// signature is bound to.
+	chainRootThumbprint string
+	// chainRootKey is the served chain-root public key, when the signing key
+	// verified against the live ek endpoint.
+	chainRootKey jwk.Key
+	// masterKey and masterKeyThumbprint identify the master key served at ek,
+	// when the signing key verified against the live endpoint.
+	masterKey           jwk.Key
+	masterKeyThumbprint string
+	// entityResetReason and entityResetTime describe the ENTITY_KEY_RESET that
+	// replaced the signing key's chain, for replaced-chain results.
+	entityResetReason string
+	entityResetTime   time.Time
+	// entityKeyFromLog reports that the signing key was resolved from the
+	// lifecycle log rather than the live ek endpoint.
+	entityKeyFromLog bool
+	logReader        dnsidlog.LogReader
+	expiry           time.Time
+	cachedState      string
 	// Shared by cache snapshots so deletion also fences delayed status workers.
 	cacheInvalidated *atomic.Bool
 }
@@ -250,6 +271,75 @@ func (v *VerifiedDomain) KeyBoundAt() time.Time {
 	return v.keyBoundAt
 }
 
+// EntityKeyChainStatus classifies the record's sg signing key within the
+// accountable entity's signing-key chain: EntityKeyStatusCurrent for the
+// current key, EntityKeyStatusSuperseded for a verified-stale record signed by
+// a key the entity has rotated away from, and EntityKeyStatusReplaced for a
+// record signed under a chain replaced by an ENTITY_KEY_RESET (see
+// EntityKeyResetReason). It returns EntityKeyStatusUnknown on a nil receiver.
+func (v *VerifiedDomain) EntityKeyChainStatus() EntityKeyChainStatus {
+	if v == nil {
+		return EntityKeyStatusUnknown
+	}
+	return v.entityChainStatus
+}
+
+// ChainRootThumbprint returns the RFC 7638 thumbprint of the validated
+// signing-key chain root the record signature is bound to, or an empty string
+// on a nil receiver.
+func (v *VerifiedDomain) ChainRootThumbprint() string {
+	if v == nil {
+		return ""
+	}
+	return v.chainRootThumbprint
+}
+
+// MasterKey returns a deep copy of the accountable-entity master key served
+// at the ek endpoint, or nil when the signing key was resolved from the
+// lifecycle log or on a nil receiver.
+func (v *VerifiedDomain) MasterKey() *JWK {
+	if v == nil || v.masterKey == nil {
+		return nil
+	}
+	return cloneJWK(&JWK{key: v.masterKey})
+}
+
+// MasterKeyThumbprint returns the RFC 7638 thumbprint of the served master
+// key, or an empty string when unavailable or on a nil receiver.
+func (v *VerifiedDomain) MasterKeyThumbprint() string {
+	if v == nil {
+		return ""
+	}
+	return v.masterKeyThumbprint
+}
+
+// EntityKeyResetReason returns the reason code of the ENTITY_KEY_RESET that
+// replaced the signing key's chain, for records whose EntityKeyChainStatus is
+// EntityKeyStatusReplaced; otherwise, and on a nil receiver, an empty string.
+func (v *VerifiedDomain) EntityKeyResetReason() string {
+	if v == nil {
+		return ""
+	}
+	return v.entityResetReason
+}
+
+// EntityKeyResetTime returns the timestamp of the ENTITY_KEY_RESET that
+// replaced the signing key's chain, for records whose EntityKeyChainStatus is
+// EntityKeyStatusReplaced; otherwise, and on a nil receiver, the zero time.
+func (v *VerifiedDomain) EntityKeyResetTime() time.Time {
+	if v == nil {
+		return time.Time{}
+	}
+	return v.entityResetTime
+}
+
+// EntityKeyResolvedFromLog reports whether the record's signing key was
+// resolved from the lifecycle log (historical verification) rather than the
+// live ek endpoint.
+func (v *VerifiedDomain) EntityKeyResolvedFromLog() bool {
+	return v != nil && v.entityKeyFromLog
+}
+
 // RequiresLogCheck reports whether the verified record carries the logchk
 // policy signal. Applications decide which operations require fresh evidence.
 func (v *VerifiedDomain) RequiresLogCheck() bool {
@@ -310,6 +400,14 @@ func cloneVerifiedDomain(v *VerifiedDomain) *VerifiedDomain {
 		statusTLSCertificate:     cloneTLSCertificate(v.statusTLSCertificate),
 		keyBoundAt:               v.keyBoundAt,
 		operationalKeyThumbprint: v.operationalKeyThumbprint,
+		entityChainStatus:        v.entityChainStatus,
+		chainRootThumbprint:      v.chainRootThumbprint,
+		chainRootKey:             cloneJWKKey(v.chainRootKey),
+		masterKey:                cloneJWKKey(v.masterKey),
+		masterKeyThumbprint:      v.masterKeyThumbprint,
+		entityResetReason:        v.entityResetReason,
+		entityResetTime:          v.entityResetTime,
+		entityKeyFromLog:         v.entityKeyFromLog,
 		logReader:                v.logReader,
 		expiry:                   v.expiry,
 		cachedState:              v.cachedState,

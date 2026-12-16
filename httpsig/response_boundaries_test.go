@@ -53,7 +53,7 @@ func responseCoreFixture(t *testing.T, verification dnsid.VerificationConfig, fl
 	t.Helper()
 	keys, entity := dnsid.GenerateES256KeyProvider(), dnsid.GenerateES256KeyProvider()
 	cfg := dnsid.IdentityConfig{Domain: "agent.example.com", GovernanceID: "example.com", LogRef: "algorand:ADDR", StatusURL: "https://agent.example.com/status.json", KeyURL: "https://agent.example.com/ku.json", EntityKeyURL: "https://example.com/ek.json", PolicyFlags: flags}
-	issuer, err := dnsid.NewIdentityManager(dnsid.Config{Identity: &cfg}, keys, dnsid.WithEntityKeyProvider(entity))
+	issuer, err := dnsid.NewIdentityManager(dnsid.Config{Identity: &cfg}, keys, dnsid.WithEntityKeyProvider(entity), dnsid.WithMasterKeyProvider(dnsid.GenerateEd25519KeyProvider()))
 	if err != nil {
 		t.Fatal(err)
 	}

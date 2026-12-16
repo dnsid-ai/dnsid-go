@@ -41,6 +41,7 @@ type fixture struct {
 	gi          string // governance domain used by the registry fakes and the issuance event
 	operational dnsid.KeyProvider
 	entity      dnsid.KeyProvider
+	master      dnsid.KeyProvider
 	client      *Client
 	store       *FileFoundryStore
 	registry    *fakeRegistry
@@ -63,7 +64,7 @@ func newFixture(t *testing.T) *fixture {
 // domain, with the entity key endpoint at https://<gi>/ek.
 func newFixtureWithGI(t *testing.T, gi string) *fixture {
 	t.Helper()
-	f := &fixture{t: t, gi: gi, operational: dnsid.GenerateEd25519KeyProvider(), entity: dnsid.GenerateES256KeyProvider(), responses: map[string]json.RawMessage{}}
+	f := &fixture{t: t, gi: gi, operational: dnsid.GenerateEd25519KeyProvider(), entity: dnsid.GenerateES256KeyProvider(), master: dnsid.GenerateEd25519KeyProvider(), responses: map[string]json.RawMessage{}}
 	store, err := NewFileFoundryStore(filepath.Join(t.TempDir(), "state"))
 	if err != nil {
 		t.Fatal(err)
@@ -121,7 +122,7 @@ func (f *fixture) newClientWithFoundryConfig(provider dnsid.KeyProvider, store F
 
 func (f *fixture) publish(provider dnsid.KeyProvider, gi, lr string, state dnsid.AgentState) {
 	f.t.Helper()
-	manager, err := dnsid.NewIdentityManager(dnsid.Config{Identity: &dnsid.IdentityConfig{Domain: testDomain, GovernanceID: gi, LogRef: lr, StatusURL: "https://agent.example/status", KeyURL: "https://agent.example/ku", EntityKeyURL: "https://" + gi + "/ek"}}, provider, dnsid.WithEntityKeyProvider(f.entity))
+	manager, err := dnsid.NewIdentityManager(dnsid.Config{Identity: &dnsid.IdentityConfig{Domain: testDomain, GovernanceID: gi, LogRef: lr, StatusURL: "https://agent.example/status", KeyURL: "https://agent.example/ku", EntityKeyURL: "https://" + gi + "/ek"}}, provider, dnsid.WithEntityKeyProvider(f.entity), dnsid.WithMasterKeyProvider(f.master))
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -130,17 +131,22 @@ func (f *fixture) publish(provider dnsid.KeyProvider, gi, lr string, state dnsid
 		f.t.Fatal(err)
 	}
 	f.record = record.Serialize()
-	for url, provider := range map[string]dnsid.KeyProvider{"https://" + gi + "/ek": f.entity, "https://agent.example/ku": provider} {
-		set := jwk.NewSet()
-		if err := set.AddKey(provider.JWK()); err != nil {
-			f.t.Fatal(err)
-		}
-		data, err := json.Marshal(set)
-		if err != nil {
-			f.t.Fatal(err)
-		}
-		f.responses[url] = data
+	// The ek endpoint serves the publisher's chained entity key set (master +
+	// current record-signing key); the ku endpoint stays a single-key JWKS.
+	ekData, err := json.Marshal(manager.GetEntityKeySet().Raw())
+	if err != nil {
+		f.t.Fatal(err)
 	}
+	f.responses["https://"+gi+"/ek"] = ekData
+	set := jwk.NewSet()
+	if err := set.AddKey(provider.JWK()); err != nil {
+		f.t.Fatal(err)
+	}
+	kuData, err := json.Marshal(set)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	f.responses["https://agent.example/ku"] = kuData
 	f.setStatus(state)
 }
 func (f *fixture) setStatus(state dnsid.AgentState) {

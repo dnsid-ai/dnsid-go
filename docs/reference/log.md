@@ -41,7 +41,11 @@ See https://docs.dnsid.ai for protocol guides and account setup.
 ## Index
 
 - [Constants](<#constants>)
+- [func EntityKeyCurrentAt\(events \[\]LogEvent, governanceID, issuanceChainRoot, signerThumbprint string, position int\) \(bool, error\)](<#EntityKeyCurrentAt>)
+- [func IsEntityScopedEvent\(t LogEventType\) bool](<#IsEntityScopedEvent>)
+- [func NormalizeEntityKeyResetReason\(reason string\) string](<#NormalizeEntityKeyResetReason>)
 - [func ParseLogRef\(lr string\) \(method, entryRef string, err error\)](<#ParseLogRef>)
+- [func ValidEntityKeyResetReason\(reason string\) bool](<#ValidEntityKeyResetReason>)
 - [func ValidRevocationReason\(reason string\) bool](<#ValidRevocationReason>)
 - [type AgentState](<#AgentState>)
   - [func AgentStates\(\) \[\]AgentState](<#AgentStates>)
@@ -56,6 +60,12 @@ See https://docs.dnsid.ai for protocol guides and account setup.
   - [func \(l \*DomainLog\) Events\(\) \[\]LogEvent](<#DomainLog.Events>)
   - [func \(l \*DomainLog\) SnapshotAt\(at time.Time\) \(\*DomainSnapshot, error\)](<#DomainLog.SnapshotAt>)
 - [type DomainSnapshot](<#DomainSnapshot>)
+- [type EntityKeyChainResolution](<#EntityKeyChainResolution>)
+  - [func ResolveEntityKeyChain\(events \[\]LogEvent, governanceID, issuanceChainRoot string\) \(\*EntityKeyChainResolution, error\)](<#ResolveEntityKeyChain>)
+  - [func \(r \*EntityKeyChainResolution\) CurrentThumbprint\(\) string](<#EntityKeyChainResolution.CurrentThumbprint>)
+  - [func \(r \*EntityKeyChainResolution\) Status\(thumbprint string\) \(EntityKeyChainStatus, \*ReplacedEntityKeyChain\)](<#EntityKeyChainResolution.Status>)
+- [type EntityKeyChainStatus](<#EntityKeyChainStatus>)
+- [type EntityKeyEventProvider](<#EntityKeyEventProvider>)
 - [type LifecycleBindingVerifier](<#LifecycleBindingVerifier>)
 - [type Log](<#Log>)
 - [type LogEvent](<#LogEvent>)
@@ -76,6 +86,7 @@ See https://docs.dnsid.ai for protocol guides and account setup.
   - [func \(n NoopLogReader\) VerifyGovernanceRelationship\(context.Context, string, string\) error](<#NoopLogReader.VerifyGovernanceRelationship>)
   - [func \(n NoopLogReader\) VerifyNonRevocation\(context.Context, string, time.Time\) \(LoggedStateEvidence, error\)](<#NoopLogReader.VerifyNonRevocation>)
   - [func \(n NoopLogReader\) VerifyOperationalContinuity\(context.Context, string, string, string\) error](<#NoopLogReader.VerifyOperationalContinuity>)
+- [type ReplacedEntityKeyChain](<#ReplacedEntityKeyChain>)
 - [type VerificationError](<#VerificationError>)
   - [func \(e \*VerificationError\) Code\(\) string](<#VerificationError.Code>)
   - [func \(e \*VerificationError\) Error\(\) string](<#VerificationError.Error>)
@@ -84,6 +95,36 @@ See https://docs.dnsid.ai for protocol guides and account setup.
 
 
 ## Constants
+
+<a name="VerificationCodeEntityKeyFork"></a>Entity\-key event verification codes shared across SDK reducer conformance tests, alongside the lifecycle codes above.
+
+```go
+const (
+    // VerificationCodeEntityKeyFork reports a fork in the checked entity-key
+    // event sequence: one record-signing key with two recorded successors
+    // since the most recent ENTITY_KEY_RESET. It fails verification and is
+    // an indicator of record-signing key compromise.
+    VerificationCodeEntityKeyFork = "ENTITY_KEY_FORK"
+    // VerificationCodeEntityKeyInconsistent reports an entity-key event
+    // sequence that cannot describe a master-rooted chain (missing fields,
+    // unknown predecessor, or reused key material).
+    VerificationCodeEntityKeyInconsistent = "ENTITY_KEY_INCONSISTENT"
+)
+```
+
+<a name="EntityKeyResetReasonSuperseded"></a>The ENTITY\_KEY\_RESET reason codes defined by draft 01.
+
+```go
+const (
+    // EntityKeyResetReasonSuperseded marks chain compaction: the replaced
+    // chain's signatures are historical.
+    EntityKeyResetReasonSuperseded = "superseded"
+    // EntityKeyResetReasonKeyCompromise marks recovery from a compromised
+    // record-signing key: replaced-chain signatures are suspect and rejected
+    // by default on the live path.
+    EntityKeyResetReasonKeyCompromise = "keyCompromise"
+)
+```
 
 <a name="VerificationCodeGenesisRequired"></a>Lifecycle verification codes are shared across SDK reducer conformance tests.
 
@@ -103,8 +144,35 @@ const (
 )
 ```
 
+<a name="EntityKeyCurrentAt"></a>
+## func [EntityKeyCurrentAt](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/entity_keys.go#L277>)
+
+```go
+func EntityKeyCurrentAt(events []LogEvent, governanceID, issuanceChainRoot, signerThumbprint string, position int) (bool, error)
+```
+
+EntityKeyCurrentAt reports whether signerThumbprint was the entity's current record\-signing key at recording position \(an index into events, in log order\): its authorizing event is recorded before position, and no ENTITY\_KEY\_ROTATION or ENTITY\_KEY\_RESET recorded before position supersedes or replaces it. issuanceChainRoot seeds the chain for entities whose root is authorized by ISSUANCE. Events must already carry method\-level signature verification.
+
+<a name="IsEntityScopedEvent"></a>
+## func [IsEntityScopedEvent](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L109>)
+
+```go
+func IsEntityScopedEvent(t LogEventType) bool
+```
+
+IsEntityScopedEvent reports whether t describes the accountable entity's signing\-key chain rather than one agent: one recorded event applies to every DNSid under the entity. Entity\-scoped events carry the governance identifier instead of an agent FQDN and do not change agent lifecycle state.
+
+<a name="NormalizeEntityKeyResetReason"></a>
+## func [NormalizeEntityKeyResetReason](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L97>)
+
+```go
+func NormalizeEntityKeyResetReason(reason string) string
+```
+
+NormalizeEntityKeyResetReason maps an ENTITY\_KEY\_RESET reason code to its verifier\-side treatment: recognized codes are returned unchanged and every unrecognized code is treated as keyCompromise, as draft 01 requires.
+
 <a name="ParseLogRef"></a>
-## func [ParseLogRef](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L303>)
+## func [ParseLogRef](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L411>)
 
 ```go
 func ParseLogRef(lr string) (method, entryRef string, err error)
@@ -112,8 +180,17 @@ func ParseLogRef(lr string) (method, entryRef string, err error)
 
 ParseLogRef splits an lr value into its method and entry reference at the first colon. It returns an error if lr has no colon, an empty method, or a method that is not lowercase alphanumeric\-with\-hyphens.
 
+<a name="ValidEntityKeyResetReason"></a>
+## func [ValidEntityKeyResetReason](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L85>)
+
+```go
+func ValidEntityKeyResetReason(reason string) bool
+```
+
+ValidEntityKeyResetReason reports whether reason is a draft 01 ENTITY\_KEY\_RESET reason code. Publishers MUST record one of these; verifiers treat unrecognized codes as keyCompromise \(see NormalizeEntityKeyResetReason\).
+
 <a name="ValidRevocationReason"></a>
-## func [ValidRevocationReason](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L50>)
+## func [ValidRevocationReason](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L61>)
 
 ```go
 func ValidRevocationReason(reason string) bool
@@ -122,7 +199,7 @@ func ValidRevocationReason(reason string) bool
 ValidRevocationReason reports whether reason is a draft 01 REVOCATION reason code.
 
 <a name="AgentState"></a>
-## type [AgentState](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L63>)
+## type [AgentState](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L117>)
 
 AgentState is the canonical lifecycle state of a DNSid agent. The six states form the fixed protocol state machine \(spec §Agent States\). It is a defined type \(not a type alias\) to provide compile\-time safety: callers must use the typed constants or ParseAgentState to construct values.
 
@@ -153,7 +230,7 @@ const (
 ```
 
 <a name="AgentStates"></a>
-### func [AgentStates](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L122>)
+### func [AgentStates](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L176>)
 
 ```go
 func AgentStates() []AgentState
@@ -162,7 +239,7 @@ func AgentStates() []AgentState
 AgentStates returns the six canonical lifecycle states in order.
 
 <a name="ParseAgentState"></a>
-### func [ParseAgentState](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L81>)
+### func [ParseAgentState](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L135>)
 
 ```go
 func ParseAgentState(s string) (AgentState, error)
@@ -171,7 +248,7 @@ func ParseAgentState(s string) (AgentState, error)
 ParseAgentState converts a raw string \(e.g. from a database column, JSON field, or registry response\) into the typed AgentState. It returns an error if s is not one of the six canonical states.
 
 <a name="AgentState.IsValid"></a>
-### func \(AgentState\) [IsValid](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L69>)
+### func \(AgentState\) [IsValid](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L123>)
 
 ```go
 func (s AgentState) IsValid() bool
@@ -180,7 +257,7 @@ func (s AgentState) IsValid() bool
 IsValid reports whether s is one of the six canonical lifecycle states.
 
 <a name="AgentState.String"></a>
-### func \(AgentState\) [String](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L66>)
+### func \(AgentState\) [String](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L120>)
 
 ```go
 func (s AgentState) String() string
@@ -189,22 +266,25 @@ func (s AgentState) String() string
 String implements fmt.Stringer.
 
 <a name="BilateralBinding"></a>
-## type [BilateralBinding](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L183-L187>)
+## type [BilateralBinding](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L276-L281>)
 
-BilateralBinding is the verified key anchor established by ISSUANCE.
+BilateralBinding is the verified key anchor established by ISSUANCE. InitialMasterThumbprint is the ISSUANCE\-recorded accountable\-entity master key thumbprint; it is empty when the log method's ISSUANCE encoding does not record master key material.
 
 ```go
 type BilateralBinding struct {
     InitialOperationalThumbprint string
     InitialEntityThumbprint      string
+    InitialMasterThumbprint      string
     Timestamp                    time.Time
 }
 ```
 
 <a name="BilateralBindingInput"></a>
-## type [BilateralBindingInput](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L175-L180>)
+## type [BilateralBindingInput](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L263-L270>)
 
 BilateralBindingInput is the current DNS record material checked against an ISSUANCE event. It is log\-owned to avoid coupling log bindings to the root package's TXT record representation.
+
+EntityKey is the record\-signing key that verified the record's sg= value. MasterKey and ChainRootKey describe the signing\-key chain served at the record's ek endpoint after chain validation: the served master key and the validated chain root. A log method whose ISSUANCE encoding records the master key compares it against MasterKey; a method that implements the previous base revision \(no master material in ISSUANCE\) anchors the ISSUANCE\-recorded record\-signing key to ChainRootKey instead.
 
 ```go
 type BilateralBindingInput struct {
@@ -212,11 +292,13 @@ type BilateralBindingInput struct {
     GovernanceID   string
     EntityKey      jwk.Key
     OperationalKey jwk.Key
+    MasterKey      jwk.Key
+    ChainRootKey   jwk.Key
 }
 ```
 
 <a name="DomainLog"></a>
-## type [DomainLog](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L397-L400>)
+## type [DomainLog](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L505-L508>)
 
 DomainLog is a verified lifecycle event history for a domain.
 
@@ -227,7 +309,7 @@ type DomainLog struct {
 ```
 
 <a name="NewDomainLog"></a>
-### func [NewDomainLog](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L404>)
+### func [NewDomainLog](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L512>)
 
 ```go
 func NewDomainLog(domain string, events []LogEvent) *DomainLog
@@ -236,7 +318,7 @@ func NewDomainLog(domain string, events []LogEvent) *DomainLog
 NewDomainLog constructs a DomainLog over events already verified by a LogReader. It copies the events slice; events must be in log order.
 
 <a name="DomainLog.Domain"></a>
-### func \(\*DomainLog\) [Domain](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L410>)
+### func \(\*DomainLog\) [Domain](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L518>)
 
 ```go
 func (l *DomainLog) Domain() string
@@ -245,7 +327,7 @@ func (l *DomainLog) Domain() string
 Domain returns the domain the history belongs to. It returns "" on a nil receiver.
 
 <a name="DomainLog.Events"></a>
-### func \(\*DomainLog\) [Events](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L419>)
+### func \(\*DomainLog\) [Events](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L527>)
 
 ```go
 func (l *DomainLog) Events() []LogEvent
@@ -254,7 +336,7 @@ func (l *DomainLog) Events() []LogEvent
 Events returns a copy of the lifecycle events in log order. It returns nil on a nil receiver.
 
 <a name="DomainLog.SnapshotAt"></a>
-### func \(\*DomainLog\) [SnapshotAt](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L448>)
+### func \(\*DomainLog\) [SnapshotAt](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L556>)
 
 ```go
 func (l *DomainLog) SnapshotAt(at time.Time) (*DomainSnapshot, error)
@@ -263,7 +345,7 @@ func (l *DomainLog) SnapshotAt(at time.Time) (*DomainSnapshot, error)
 SnapshotAt replays the domain's events with timestamps at or before at and returns the resulting lifecycle state. It enforces the lifecycle state machine while replaying and returns an error if the log is empty, if the events at or before at are not a contiguous prefix of the log, if no ISSUANCE event is found, or if an event sequence is invalid \(for example, a rotation before issuance or a non\-migration event after a terminal state\). Events for other domains are ignored.
 
 <a name="DomainSnapshot"></a>
-## type [DomainSnapshot](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L430-L439>)
+## type [DomainSnapshot](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L538-L547>)
 
 DomainSnapshot is the materialized lifecycle state at a point in time. HistoricalState holds one of the AgentState\* values; ActiveKey, ActiveKeyThumbprint, and KeyBoundAt describe the operational key in effect at SnapshotAt; Events holds the lifecycle prefix the snapshot was materialized from.
 
@@ -280,8 +362,105 @@ type DomainSnapshot struct {
 }
 ```
 
+<a name="EntityKeyChainResolution"></a>
+## type [EntityKeyChainResolution](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/entity_keys.go#L58-L76>)
+
+EntityKeyChainResolution is the result of replaying an entity's recorded entity\-key events: the current chain \(root to current key\), the most recent ENTITY\_KEY\_RESET when one is recorded, the checked sequence of events since that reset, and the membership of every replaced chain.
+
+```go
+type EntityKeyChainResolution struct {
+    // Root is the current chain root's thumbprint: the key authorized by the
+    // most recent ENTITY_KEY_RESET, or the ISSUANCE-recorded chain root when
+    // no reset is recorded.
+    Root string
+    // Thumbprints lists the current chain in order from Root to the current
+    // key.
+    Thumbprints []string
+    // LastReset points at the most recent ENTITY_KEY_RESET event, nil when
+    // none is recorded. Its Reason is normalized per
+    // NormalizeEntityKeyResetReason.
+    LastReset *LogEvent
+    // CheckedSequence holds the entity-key events recorded since the most
+    // recent ENTITY_KEY_RESET (all recorded entity-key events when none is
+    // recorded): the sequence the linearity and fork checks apply to.
+    CheckedSequence []LogEvent
+    // Replaced lists the chains displaced by recorded resets, oldest first.
+    Replaced []ReplacedEntityKeyChain
+}
+```
+
+<a name="ResolveEntityKeyChain"></a>
+### func [ResolveEntityKeyChain](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/entity_keys.go#L131>)
+
+```go
+func ResolveEntityKeyChain(events []LogEvent, governanceID, issuanceChainRoot string) (*EntityKeyChainResolution, error)
+```
+
+ResolveEntityKeyChain replays the entity\-key events for governanceID in events \(log order\) and resolves the current signing\-key chain rooted at the most recent ENTITY\_KEY\_RESET or, when none is recorded, at issuanceChainRoot, the ISSUANCE\-recorded chain\-root thumbprint.
+
+The events must already carry method\-level signature verification: this is the structural evaluation draft 01 requires whenever the log is consulted. Within the checked sequence \(since the most recent reset\) the chain must be linear: a rotation from a non\-current member of the chain is a fork \(VerificationCodeEntityKeyFork\) and an indicator of record\-signing key compromise. Rotations authorized by replaced\-chain keys after their reset are invalid and ignored, as draft 01 requires; they neither extend the chain nor constitute forks. Events recorded before the most recent reset are historical: the reset resolves them, and their keys classify as replaced.
+
+<a name="EntityKeyChainResolution.CurrentThumbprint"></a>
+### func \(\*EntityKeyChainResolution\) [CurrentThumbprint](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/entity_keys.go#L80>)
+
+```go
+func (r *EntityKeyChainResolution) CurrentThumbprint() string
+```
+
+CurrentThumbprint returns the current record\-signing key's thumbprint, or "" when the resolution holds no chain.
+
+<a name="EntityKeyChainResolution.Status"></a>
+### func \(\*EntityKeyChainResolution\) [Status](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/entity_keys.go#L90>)
+
+```go
+func (r *EntityKeyChainResolution) Status(thumbprint string) (EntityKeyChainStatus, *ReplacedEntityKeyChain)
+```
+
+Status classifies thumbprint against the resolved chains: current, superseded \(member of the current chain\), replaced \(authorized before the most recent reset, reported with that reset's reason and time\), or unknown.
+
+<a name="EntityKeyChainStatus"></a>
+## type [EntityKeyChainStatus](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/entity_keys.go#L11>)
+
+EntityKeyChainStatus classifies a record\-signing key against the accountable entity's recorded entity\-key events and the signing\-key chain served at the ek endpoint.
+
+```go
+type EntityKeyChainStatus string
+```
+
+<a name="EntityKeyStatusCurrent"></a>The record\-signing key chain states draft 01 verifiers report.
+
+```go
+const (
+    // EntityKeyStatusCurrent marks the newest key of the current signing-key
+    // chain: the only key that signs new records and lifecycle events.
+    EntityKeyStatusCurrent EntityKeyChainStatus = "current"
+    // EntityKeyStatusSuperseded marks an earlier key of the current chain. A
+    // record that verified under it is stale: it verified under a key the
+    // entity has rotated away from. Acceptance is an application decision.
+    EntityKeyStatusSuperseded EntityKeyChainStatus = "superseded"
+    // EntityKeyStatusReplaced marks a member of a chain displaced by an
+    // ENTITY_KEY_RESET. Verification under a replaced chain is always
+    // reported as such together with the reset's reason code and timestamp,
+    // and is rejected by default after a keyCompromise reset.
+    EntityKeyStatusReplaced EntityKeyChainStatus = "replaced"
+    // EntityKeyStatusUnknown marks a key with no recorded authorization.
+    EntityKeyStatusUnknown EntityKeyChainStatus = "unknown"
+)
+```
+
+<a name="EntityKeyEventProvider"></a>
+## type [EntityKeyEventProvider](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L346-L348>)
+
+EntityKeyEventProvider is the optional LogReader capability for the entity\-scoped events of the current base revision. A conforming log provides, through each governed DNSid's lr reference, the accountable entity's entity\-key events: the authorization of the current chain root \(ISSUANCE or ENTITY\_KEY\_RESET\), every subsequent ENTITY\_KEY\_ROTATION, and the earlier entity\-key events needed to resolve replaced keys. Events are returned in log order with method\-level signature verification already applied. A log method that implements the previous base revision \(for example c2sp\-tlog\) does not implement this interface; verifiers then fail closed wherever entity\-key evidence is required.
+
+```go
+type EntityKeyEventProvider interface {
+    EntityKeyEvents(ctx context.Context, governanceID string) ([]LogEvent, error)
+}
+```
+
 <a name="LifecycleBindingVerifier"></a>
-## type [LifecycleBindingVerifier](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L238-L240>)
+## type [LifecycleBindingVerifier](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L332-L334>)
 
 LifecycleBindingVerifier optionally combines bilateral\-binding and operational\-continuity verification over one consistent log snapshot. IdentityManager uses this fast path when available and otherwise calls the corresponding LogReader methods separately.
 
@@ -292,7 +471,7 @@ type LifecycleBindingVerifier interface {
 ```
 
 <a name="Log"></a>
-## type [Log](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L163-L170>)
+## type [Log](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L243-L250>)
 
 Log writes signed lifecycle events for a local identity.
 
@@ -308,7 +487,7 @@ type Log interface {
 ```
 
 <a name="LogEvent"></a>
-## type [LogEvent](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L130-L160>)
+## type [LogEvent](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L184-L240>)
 
 LogEvent is the SDK's method\-agnostic lifecycle event carrier. Only the fields relevant to Type are populated; all other fields are left at their zero values and omitted from JSON. Signature fields hold unpadded base64url values. Key algorithms are read from the embedded JWKs. A log binding that does not independently encode initial thumbprints derives them from those JWKs before returning the shared event.
 
@@ -331,6 +510,32 @@ type LogEvent struct {
     NewOperationalPublicKey       jwk.Key `json:"newOperationalPublicKey,omitempty"`
     NewOperationalThumbprint      string  `json:"newOperationalThumbprint,omitempty"`
     NewOperationalSignature       string  `json:"newOperationalSignature,omitempty"`
+
+    // Accountable-entity master key material. On ISSUANCE the event records
+    // the master public key (or durable reference) together with the master
+    // certificate of the then-current chain root. MasterSignature carries a
+    // master-key signature where the event type allows one: ENTITY_KEY_RESET
+    // (required) and REVOCATION (alternative to the entity signature).
+    MasterKid         string  `json:"masterKid,omitempty"`
+    MasterPublicKey   jwk.Key `json:"masterPublicKey,omitempty"`
+    MasterThumbprint  string  `json:"masterThumbprint,omitempty"`
+    MasterCertificate string  `json:"masterCertificate,omitempty"`
+    MasterSignature   string  `json:"masterSignature,omitempty"`
+
+    // Record-signing (entity) key chain fields for ENTITY_KEY_ROTATION and
+    // ENTITY_KEY_RESET. A rotation is signed by the previous record-signing
+    // key (PreviousEntitySignature) over the full event; the new key and its
+    // predecessor-issued succession certificate are recorded alongside the
+    // chain-root thumbprint. A reset records the new chain root in the
+    // NewEntity* fields with its master certificate in MasterCertificate.
+    PreviousEntityKid        string  `json:"previousEntityKid,omitempty"`
+    PreviousEntityThumbprint string  `json:"previousEntityThumbprint,omitempty"`
+    PreviousEntitySignature  string  `json:"previousEntitySignature,omitempty"`
+    NewEntityKid             string  `json:"newEntityKid,omitempty"`
+    NewEntityPublicKey       jwk.Key `json:"newEntityPublicKey,omitempty"`
+    NewEntityThumbprint      string  `json:"newEntityThumbprint,omitempty"`
+    ChainRootThumbprint      string  `json:"chainRootThumbprint,omitempty"`
+    SuccessionCertificate    string  `json:"successionCertificate,omitempty"`
 
     Domain       string    `json:"domain,omitempty"`
     Timestamp    time.Time `json:"timestamp,omitempty"`
@@ -366,6 +571,17 @@ const (
     // LogEventKeyRotation replaces the active operational key. It is signed
     // by both the outgoing and the incoming operational key.
     LogEventKeyRotation LogEventType = "KEY_ROTATION"
+    // LogEventEntityKeyRotation records a succession rotation of the
+    // accountable entity's record-signing key: the previous (up-to-now
+    // current) record-signing key signs the event, and the succession
+    // certificate it carries certifies the new key. The event is
+    // entity-scoped: one event applies to every DNSid under the entity.
+    LogEventEntityKeyRotation LogEventType = "ENTITY_KEY_ROTATION"
+    // LogEventEntityKeyReset records a master-signed replacement of the
+    // entire signing-key chain (recovery or chain compaction). It carries a
+    // REQUIRED reason code ("superseded" or "keyCompromise") and the master
+    // certificate over the new chain root. The event is entity-scoped.
+    LogEventEntityKeyReset LogEventType = "ENTITY_KEY_RESET"
     // LogEventRevocation terminally revokes the identity. Its Reason must be
     // one of the codes accepted by ValidRevocationReason.
     LogEventRevocation LogEventType = "REVOCATION"
@@ -381,7 +597,7 @@ const (
 ```
 
 <a name="LogReader"></a>
-## type [LogReader](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L208-L232>)
+## type [LogReader](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L302-L326>)
 
 LogReader reads and verifies lifecycle evidence for one bound lr value.
 
@@ -423,7 +639,7 @@ type LogRef string
 ```
 
 <a name="LogRegistry"></a>
-## type [LogRegistry](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L246-L250>)
+## type [LogRegistry](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L354-L358>)
 
 LogRegistry maps log method names to bound LogReader factories.
 
@@ -434,7 +650,7 @@ type LogRegistry struct {
 ```
 
 <a name="NewLogRegistry"></a>
-### func [NewLogRegistry](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L253>)
+### func [NewLogRegistry](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L361>)
 
 ```go
 func NewLogRegistry() *LogRegistry
@@ -443,7 +659,7 @@ func NewLogRegistry() *LogRegistry
 NewLogRegistry returns an empty registry with no methods registered.
 
 <a name="LogRegistry.NewReader"></a>
-### func \(\*LogRegistry\) [NewReader](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L279>)
+### func \(\*LogRegistry\) [NewReader](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L387>)
 
 ```go
 func (r *LogRegistry) NewReader(lr string) (LogReader, error)
@@ -452,7 +668,7 @@ func (r *LogRegistry) NewReader(lr string) (LogReader, error)
 NewReader returns a LogReader bound to the lr value. It returns an error only when lr is malformed; a nil registry, an unregistered method, or a factory that returns nil all yield a NoopLogReader, so evidence failures surface at verification time rather than at construction. NewReader is safe for concurrent use.
 
 <a name="LogRegistry.Register"></a>
-### func \(\*LogRegistry\) [Register](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L261>)
+### func \(\*LogRegistry\) [Register](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L369>)
 
 ```go
 func (r *LogRegistry) Register(method string, factory func(lr string) LogReader) error
@@ -461,7 +677,7 @@ func (r *LogRegistry) Register(method string, factory func(lr string) LogReader)
 Register binds factory to a log method name. The method must be lowercase alphanumeric\-with\-hyphens \(\[a\-z\]\[a\-z0\-9\-\]\*\) and factory must be non\-nil; otherwise Register returns an error. Registering an already\-registered method replaces its factory. Register is safe for concurrent use.
 
 <a name="LoggedStateEvidence"></a>
-## type [LoggedStateEvidence](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L195-L205>)
+## type [LoggedStateEvidence](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L289-L299>)
 
 LoggedStateEvidence records the proof boundary accepted for a complete lifecycle\-state decision. LoggedState is historical log state, not current protocol status. HistoryStart and HistoryEnd bound the referenced log stream. PriorEvidence retains the independently verified boundaries imported by inbound migrations, oldest first. Checkpoint and CompleteThrough are opaque to callers.
 
@@ -480,7 +696,7 @@ type LoggedStateEvidence struct {
 ```
 
 <a name="NoopLogReader"></a>
-## type [NoopLogReader](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L352>)
+## type [NoopLogReader](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L460>)
 
 NoopLogReader fails every evidence operation for an unregistered method. Each method returns a \*VerificationError with code "log\_error" naming the unregistered Method; the error is not transient.
 
@@ -489,7 +705,7 @@ type NoopLogReader struct{ Method string }
 ```
 
 <a name="NoopLogReader.Canonical"></a>
-### func \(NoopLogReader\) [Canonical](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L359>)
+### func \(NoopLogReader\) [Canonical](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L467>)
 
 ```go
 func (n NoopLogReader) Canonical(LogEvent) ([]byte, error)
@@ -498,7 +714,7 @@ func (n NoopLogReader) Canonical(LogEvent) ([]byte, error)
 Canonical implements LogReader; it always fails.
 
 <a name="NoopLogReader.KeyTimestamp"></a>
-### func \(NoopLogReader\) [KeyTimestamp](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L362>)
+### func \(NoopLogReader\) [KeyTimestamp](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L470>)
 
 ```go
 func (n NoopLogReader) KeyTimestamp(context.Context, string, string) (time.Time, error)
@@ -507,7 +723,7 @@ func (n NoopLogReader) KeyTimestamp(context.Context, string, string) (time.Time,
 KeyTimestamp implements LogReader; it always fails.
 
 <a name="NoopLogReader.ReadEvent"></a>
-### func \(NoopLogReader\) [ReadEvent](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L387>)
+### func \(NoopLogReader\) [ReadEvent](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L495>)
 
 ```go
 func (n NoopLogReader) ReadEvent(context.Context, LogRef) (LogEvent, error)
@@ -516,7 +732,7 @@ func (n NoopLogReader) ReadEvent(context.Context, LogRef) (LogEvent, error)
 ReadEvent implements LogReader; it always fails.
 
 <a name="NoopLogReader.RebuildHistory"></a>
-### func \(NoopLogReader\) [RebuildHistory](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L392>)
+### func \(NoopLogReader\) [RebuildHistory](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L500>)
 
 ```go
 func (n NoopLogReader) RebuildHistory(context.Context, string) ([]LogEvent, error)
@@ -525,7 +741,7 @@ func (n NoopLogReader) RebuildHistory(context.Context, string) ([]LogEvent, erro
 RebuildHistory implements LogReader; it always fails.
 
 <a name="NoopLogReader.VerifyBilateralBinding"></a>
-### func \(NoopLogReader\) [VerifyBilateralBinding](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L367>)
+### func \(NoopLogReader\) [VerifyBilateralBinding](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L475>)
 
 ```go
 func (n NoopLogReader) VerifyBilateralBinding(context.Context, BilateralBindingInput) (BilateralBinding, error)
@@ -534,7 +750,7 @@ func (n NoopLogReader) VerifyBilateralBinding(context.Context, BilateralBindingI
 VerifyBilateralBinding implements LogReader; it always fails.
 
 <a name="NoopLogReader.VerifyGovernanceRelationship"></a>
-### func \(NoopLogReader\) [VerifyGovernanceRelationship](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L377>)
+### func \(NoopLogReader\) [VerifyGovernanceRelationship](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L485>)
 
 ```go
 func (n NoopLogReader) VerifyGovernanceRelationship(context.Context, string, string) error
@@ -543,7 +759,7 @@ func (n NoopLogReader) VerifyGovernanceRelationship(context.Context, string, str
 VerifyGovernanceRelationship always fails with the unregistered\-method error.
 
 <a name="NoopLogReader.VerifyNonRevocation"></a>
-### func \(NoopLogReader\) [VerifyNonRevocation](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L382>)
+### func \(NoopLogReader\) [VerifyNonRevocation](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L490>)
 
 ```go
 func (n NoopLogReader) VerifyNonRevocation(context.Context, string, time.Time) (LoggedStateEvidence, error)
@@ -552,7 +768,7 @@ func (n NoopLogReader) VerifyNonRevocation(context.Context, string, time.Time) (
 VerifyNonRevocation implements LogReader; it always fails.
 
 <a name="NoopLogReader.VerifyOperationalContinuity"></a>
-### func \(NoopLogReader\) [VerifyOperationalContinuity](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L372>)
+### func \(NoopLogReader\) [VerifyOperationalContinuity](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L480>)
 
 ```go
 func (n NoopLogReader) VerifyOperationalContinuity(context.Context, string, string, string) error
@@ -560,8 +776,21 @@ func (n NoopLogReader) VerifyOperationalContinuity(context.Context, string, stri
 
 VerifyOperationalContinuity implements LogReader; it always fails.
 
+<a name="ReplacedEntityKeyChain"></a>
+## type [ReplacedEntityKeyChain](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/entity_keys.go#L48-L52>)
+
+ReplacedEntityKeyChain records one signing\-key chain displaced by an ENTITY\_KEY\_RESET: which reset replaced it, with the reset's normalized reason code and timestamp.
+
+```go
+type ReplacedEntityKeyChain struct {
+    Thumbprints []string
+    ResetReason string
+    ResetTime   time.Time
+}
+```
+
 <a name="VerificationError"></a>
-## type [VerificationError](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L316-L320>)
+## type [VerificationError](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L424-L428>)
 
 VerificationError is a structured lifecycle\-log verification failure.
 
@@ -572,7 +801,7 @@ type VerificationError struct {
 ```
 
 <a name="VerificationError.Code"></a>
-### func \(\*VerificationError\) [Code](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L326>)
+### func \(\*VerificationError\) [Code](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L434>)
 
 ```go
 func (e *VerificationError) Code() string
@@ -581,7 +810,7 @@ func (e *VerificationError) Code() string
 Code returns the machine\-readable failure code \(for example "log\_error"\).
 
 <a name="VerificationError.Error"></a>
-### func \(\*VerificationError\) [Error](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L323>)
+### func \(\*VerificationError\) [Error](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L431>)
 
 ```go
 func (e *VerificationError) Error() string
@@ -590,7 +819,7 @@ func (e *VerificationError) Error() string
 Error implements the error interface; it returns the failure message.
 
 <a name="VerificationError.Message"></a>
-### func \(\*VerificationError\) [Message](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L329>)
+### func \(\*VerificationError\) [Message](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L437>)
 
 ```go
 func (e *VerificationError) Message() string
@@ -599,7 +828,7 @@ func (e *VerificationError) Message() string
 Message returns the human\-readable failure message.
 
 <a name="VerificationError.Transient"></a>
-### func \(\*VerificationError\) [Transient](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L332>)
+### func \(\*VerificationError\) [Transient](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/log.go#L440>)
 
 ```go
 func (e *VerificationError) Transient() bool

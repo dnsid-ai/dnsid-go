@@ -212,7 +212,7 @@ For revocation demos or sensitive authorization gates, keep `StatusCheckInterval
 ## Counterparty acceptance
 
 - `Config.Verification.TrustedEntities` is a verifier-local allowlist applied by `VerifyDomain` after all protocol checks, on every invocation including cache hits. Entries match the verified record's `gi=` exactly after FQDN normalization; there are no wildcard, suffix, or transitive matches. `nil` makes no acceptance decision; an empty non-nil slice denies every counterparty.
-- `TrustedEntity.EntityKeyThumbprints` optionally pins the current record-signing (`ek`) key by RFC 7638 SHA-256 thumbprint. Pins never expand automatically on rotation; enroll a replacement pin through an authenticated operator channel and construct a new manager.
+- `TrustedEntity.EntityKeyThumbprints` optionally pins the counterparty's entity key material by RFC 7638 SHA-256 thumbprint. A pin matches either the record-signing key that verified the record's signature or the entity's master key served at `ek`; pin the master key for a pin that survives record-signing-key rotations, since pins never expand automatically. Enroll a replacement pin through an authenticated operator channel and construct a new manager.
 - Denials are permanent `VerificationCodeCounterpartyNotAccepted` errors (`errors.Is(err, dnsid.ErrCounterpartyNotAccepted)`) exposing the observed `VerifiedGovernanceID()` and `VerifiedEntityKeyThumbprint()`. Messages never echo the configured allowlist or pins.
 - Eligible verified protocol evidence is cached before acceptance runs; a denial is never cached and does not invalidate that evidence. Discovery evidence depending on unseen origins is ineligible until mandatory checks, any configured acceptance, and checkpoint publication succeed. Those acquisitions remain invocation-local; provisional evidence cannot satisfy another caller. Profile verifiers (JOSE, HTTP signatures, OIDC subject verification) inherit the policy through their `IdentityResolver`. Registry publication confirmation checks protocol evidence only and does not consult the allowlist, so a publisher need not allowlist itself.
 
@@ -461,7 +461,17 @@ fixtures when retained containers are unacceptable.
 
 ## Key rotation, JWT overlap, and revocation
 
-DNSid separates accountable-entity record-signing keys (`ek=`) from operational runtime keys (`ku=`). Verification rejects records where the two keys share the same RFC 7638 JWK thumbprint.
+DNSid separates the accountable entity's keys (`ek=`: an offline master key plus a signing-key chain of record-signing keys) from operational runtime keys (`ku=`). Verification rejects records where the `ku` key shares an RFC 7638 JWK thumbprint with any key served at `ek`, and publishing requires the master, record-signing, and operational keys to be pairwise distinct.
+
+Record-signing (entity) key rotation behavior:
+
+1. `IdentityManager.RotateEntityKey()` generates a pending successor in the entity key provider, issues the succession certificate under the current key, and returns the signed `ENTITY_KEY_ROTATION` event. The master key stays offline.
+2. Record the event in the lifecycle log of every DNSid under the entity **before** changing any endpoint (the spec's normative ordering). The in-tree `c2sp-tlog` method cannot record entity-key events (see `SDKConformance().KnownDeviations`); use a log method that supports them.
+3. `CommitEntityKeyRotation` activates the successor and releases the superseded private key.
+4. Republish the `ek` JWKS from `GetEntityKeySet()`: it now serves the superseded key (role `superseded`, with its succession certificate) alongside the new current key and the master key.
+5. Re-sign and republish the `_dnsid` TXT record with `CreateTXTRecord` so `sg=` names the new signing key. Until DNS propagates, verifiers that fetch the new JWKS classify the old record as `EntityKeyStatusSuperseded` (verified-stale), an application acceptance decision.
+
+For a suspected record-signing-key compromise, use `ResetEntityKeyChain(dnsidlog.EntityKeyResetReasonKeyCompromise)` / `CommitEntityKeyReset` instead: the master key signs an `ENTITY_KEY_RESET` that replaces the whole chain, and verifiers reject records signed under the replaced chain by default. The master key never leaves offline custody except to sign master certificates, `ENTITY_KEY_RESET`, and (optionally) `REVOCATION` events.
 
 Operational-key rotation behavior:
 
