@@ -182,7 +182,7 @@ func CreateDnsidHTTPClient(transportConfig TransportConfig) (*http.Client, error
 
 CreateDnsidHTTPClient creates an SDK\-managed HTTP client using DNSid transport settings.
 
-<a name="MissingRequiredField"></a>
+<a name="NormalizeDNSName"></a>
 ## func [NormalizeDNSName](<https://github.com/dnsid-ai/dnsid-go/blob/main/fqdn.go#L58>)
 
 ```go
@@ -212,7 +212,7 @@ Returns the normalized FQDN or a non\-nil error if input is invalid.
 
 NormalizeFQDN is for agent \(identity\) FQDNs. It enforces the 246\-octet agent\-FQDN limit, which is stricter than the 253\-octet limit the specification allows for other DNS names. Use NormalizeDNSName for other names, such as a gi domain or an endpoint host.
 
-<a name="ParseJWKSet"></a>
+<a name="RegistrantDomain"></a>
 ## func [RegistrantDomain](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_record.go#L124>)
 
 ```go
@@ -232,7 +232,7 @@ func SafeDialerTransport() *http.Transport
 
 SafeDialerTransport returns an HTTP transport that resolves a hostname once, validates every returned IP address, and dials a concrete validated IP.
 
-<a name="SignLogEventWithKey"></a>
+<a name="Tags"></a>
 ## func [Tags](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_record.go#L210>)
 
 ```go
@@ -250,7 +250,7 @@ func VerificationContext(ctx context.Context) (context.Context, context.CancelFu
 
 VerificationContext preserves a caller deadline, or supplies the finite SDK default. Nested verification operations must pass the returned context to their children.
 
-<a name="AgentDetail"></a>
+<a name="AgentState"></a>
 ## type [AgentState](<https://github.com/dnsid-ai/dnsid-go/blob/main/cache.go#L23>)
 
 AgentState is the canonical typed lifecycle state, defined in the log package \(which this package imports\). Re\-exported here so callers can use dnsid.AgentState without importing the log package directly.
@@ -299,7 +299,7 @@ func (s *AgentStatus) Validate() error
 
 Validate checks the status document against the DNSid status profile: State must exactly match one of the six canonical lifecycle states, LastTransitionAt must be set, and a REVOKED status must carry a valid revocation reason. It returns a \*ValidationError describing the first violation, or nil.
 
-<a name="ArgumentError"></a>
+<a name="Config"></a>
 ## type [Config](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L71-L75>)
 
 Config is the single core configuration entry point for an IdentityManager. Identity holds the local identity's publication settings and is nil for a verification\-only manager. Verification and Transport apply identically in both modes. Runtime dependencies \(key providers, resolvers, fetchers, caches, log registries\) are supplied through IdentityManagerOption values, not here.
@@ -321,7 +321,7 @@ func (c Config) Validate() error
 
 Validate checks every section of the configuration without constructing a manager: Identity \(when set\), Verification, and Transport. It performs no network or file I/O.
 
-<a name="CreateAgentRequest"></a>
+<a name="DNSResolver"></a>
 ## type [DNSResolver](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L331-L333>)
 
 DNSResolver fetches DNSid TXT records at an absolute name without a trailing dot. NXDOMAIN and NODATA return no records and no error, with the response DNSSEC state \(UNKNOWN if unavailable\). Wrapped \*net.DNSError values with IsNotFound are also normalized by VerifyDomain. Transport failures return an error; known DNSSEC validation failures must report DNSSECStateFailed.
@@ -373,7 +373,7 @@ const (
 )
 ```
 
-<a name="EventListOptions"></a>
+<a name="FetchOptions"></a>
 ## type [FetchOptions](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L415-L422>)
 
 FetchOptions constrains HTTPS JSON fetches.
@@ -389,7 +389,7 @@ type FetchOptions struct {
 }
 ```
 
-<a name="HTTPRegistryClient"></a>
+<a name="HTTPSFetcher"></a>
 ## type [HTTPSFetcher](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L436-L438>)
 
 HTTPSFetcher fetches JSON over safe HTTPS. Implementations must be safe for concurrent use and honor ctx and FetchOptions, including decoded response limits. For unexpected HTTP responses, return a VerificationError with VerificationCodeHTTPError and WithHTTPStatus; do not require a JSON error body. Report certificate, non\-HTTPS, and redirect\-host failures with VerificationCodeTLSError. Destination policy, URL credentials/fragments, and redirect\-count rejections use VerificationCodeFetchPolicyDenied. Report malformed/oversized documents with ParseError, ValidationError, or VerificationCodeRecordInvalid, and transport failures with their original cause. The manager classifies transport failures by endpoint and HTTP retryability: only HTTP 408, 429, and 500–599 are transient. Invocation cancellation and deadlines remain context errors; per\-request transport timeouts are transient.
@@ -904,7 +904,7 @@ func WithLogRegistry(r *dnsidlog.LogRegistry) IdentityManagerOption
 
 WithLogRegistry supplies the registry that maps lifecycle\-log methods \(the scheme of a record's lr= reference\) to LogReader implementations. Without a registry, or for unregistered methods, lifecycle evidence checks fail with VerificationCodeLogError.
 
-<a name="IdentityRecordRequest"></a>
+<a name="IdentityResolver"></a>
 ## type [IdentityResolver](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L289-L291>)
 
 IdentityResolver verifies DNSid identity for peer domains.
@@ -915,7 +915,7 @@ type IdentityResolver interface {
 }
 ```
 
-<a name="JWK"></a>
+<a name="RedirectPolicy"></a>
 ## type [RedirectPolicy](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L403>)
 
 RedirectPolicy controls HTTPS redirect handling for SDK\-managed fetches.
@@ -946,7 +946,7 @@ type RefreshingIdentityResolver interface {
 }
 ```
 
-<a name="RegistrationError"></a>
+<a name="RegistryConfig"></a>
 ## type [RegistryConfig](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L27-L30>)
 
 RegistryConfig contains DNSid registry control\-plane settings.
@@ -967,7 +967,7 @@ func (target RegistryConfig) Validate() error
 
 Validate requires a canonical registry URL. A missing saved API means v1. Plaintext authorization remains the responsibility of the actual client.
 
-<a name="RegistryPendingEntry"></a>
+<a name="SDKConformanceMetadata"></a>
 ## type [SDKConformanceMetadata](<https://github.com/dnsid-ai/dnsid-go/blob/main/conformance.go#L7-L13>)
 
 SDKConformanceMetadata describes the exact protocol behavior and log\-binding revisions implemented by this SDK release.
@@ -991,7 +991,7 @@ func SDKConformance() SDKConformanceMetadata
 
 SDKConformance returns an immutable snapshot of this release's protocol conformance metadata. Callers may mutate the returned maps and slice without changing future snapshots.
 
-<a name="SignatureRequest"></a>
+<a name="TransportConfig"></a>
 ## type [TransportConfig](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L256-L260>)
 
 TransportConfig contains deployment controls for SDK\-managed DNS and HTTPS: a custom DNS server for TXT lookups and HTTPS name resolution, and an additional CA bundle for HTTPS trust. Settings apply only to the default implementations; injected resolvers and fetchers are never inspected or modified. Setting a DNS server routes lookups through the stdlib resolver, which performs no DNSSEC validation.
@@ -1027,7 +1027,7 @@ type TrustedEntity struct {
 }
 ```
 
-<a name="UnsupportedRegistry"></a>
+<a name="VerificationConfig"></a>
 ## type [VerificationConfig](<https://github.com/dnsid-ai/dnsid-go/blob/main/identity_manager.go#L156-L164>)
 
 VerificationConfig contains protocol verification policy and counterparty acceptance settings. The zero value is spec\-strict: status is re\-fetched on every invocation, DNSSECModeAuto applies, and no acceptance decision is made.
@@ -1044,7 +1044,7 @@ type VerificationConfig struct {
 }
 ```
 
-<a name="VerificationError"></a>
+<a name="VerifiedDomain"></a>
 ## type [VerifiedDomain](<https://github.com/dnsid-ai/dnsid-go/blob/main/cache.go#L81-L113>)
 
 VerifiedDomain is the result of successful DNSid domain verification.
@@ -1274,5 +1274,3 @@ type VerifyDomainOpts struct {
     VerifiedPeerCertificateChains [][]*x509.Certificate
 }
 ```
-
-<a name="VerifyDomainRequest"></a>

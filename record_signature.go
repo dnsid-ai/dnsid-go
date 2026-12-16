@@ -21,11 +21,6 @@ var (
 	ErrOwnerSignatureNoMatchingKey = errors.New("dnsid: signature verification failed")
 )
 
-type parsedRecordSignature struct {
-	alg       JoseAlg
-	signature []byte
-}
-
 func encodeRecordSignatureForProfile(version string, alg JoseAlg, sig []byte) (string, error) {
 	profile, ok := profileForVersion(version)
 	if !ok {
@@ -79,7 +74,6 @@ func verifiedDraft01RecordSigningKey(r *TXTRecord, set jwk.Set) (jwk.Key, error)
 	if err != nil {
 		return nil, ownerSignatureError(ErrOwnerSignatureMalformed)
 	}
-	parsed := &parsedRecordSignature{alg: alg, signature: sig}
 	switch alg {
 	case JoseAlgEdDSA:
 		if len(sig) != ed25519.SignatureSize {
@@ -92,7 +86,7 @@ func verifiedDraft01RecordSigningKey(r *TXTRecord, set jwk.Set) (jwk.Key, error)
 	default:
 		return nil, ownerSignatureError(ErrOwnerSignatureInvalidJWKS)
 	}
-	if !verifyRecordSignatureWithKey(r, parsed, key) {
+	if !verifyKeySignature(key, alg, r.CanonicalContent(), sig) {
 		return nil, ownerSignatureError(ErrOwnerSignatureNoMatchingKey)
 	}
 	return key, nil
@@ -159,17 +153,4 @@ func singleDraft01SigningKey(set jwk.Set) (jwk.Key, error) {
 		return nil, fmt.Errorf("draft 01 signing key alg %q is inconsistent with key type", alg)
 	}
 	return key, nil
-}
-
-func verifyRecordSignatureWithKey(r *TXTRecord, parsed *parsedRecordSignature, key jwk.Key) bool {
-	switch parsed.alg {
-	case JoseAlgEdDSA:
-		pub, err := exportEd25519PublicKey(key)
-		return err == nil && verifyEd25519(pub, r.CanonicalContent(), parsed.signature)
-	case JoseAlgES256:
-		pub, err := exportES256PublicKey(key)
-		return err == nil && verifyES256(pub, r.CanonicalContent(), parsed.signature)
-	default:
-		return false
-	}
 }

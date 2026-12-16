@@ -1,6 +1,7 @@
 package dnsid
 
 import (
+	"bytes"
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/elliptic"
@@ -24,6 +25,31 @@ type es256Vector struct {
 	Y         string `json:"y"`
 	Payload   string `json:"payload"`
 	Signature string `json:"signature"`
+}
+
+func TestValidEd25519PublicKey(t *testing.T) {
+	pub, _, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	noncanonical := bytes.Repeat([]byte{0xff}, ed25519.PublicKeySize)
+	noncanonical[0], noncanonical[31] = 0xed, 0x7f // y = 2^255 - 19
+	for _, tc := range []struct {
+		name string
+		key  []byte
+		want bool
+	}{
+		{"valid", pub, true},
+		{"short", pub[:len(pub)-1], false},
+		{"noncanonical y", noncanonical, false},
+		{"small order", make([]byte, ed25519.PublicKeySize), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := ValidEd25519PublicKey(tc.key); got != tc.want {
+				t.Fatalf("ValidEd25519PublicKey = %v, want %v", got, tc.want)
+			}
+		})
+	}
 }
 
 func TestJoseAlgValid(t *testing.T) {
