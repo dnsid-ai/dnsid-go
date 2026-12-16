@@ -234,7 +234,7 @@ func TestDiscovery_PartialPublicationReconcilesWithoutReset(t *testing.T) {
 func TestDiscovery_ConcurrentPeerChecks(t *testing.T) {
 	f := newDiscoveryFixture(t, false)
 	f.identity.PolicyFlags = []dnsid.PolicyFlag{dnsid.PolicyFlagMTLS}
-	publisher, err := dnsid.NewIdentityManager(dnsid.Config{Identity: f.identity}, f.publisher.KeyProvider(), dnsid.WithEntityKeyProvider(f.entity))
+	publisher, err := dnsid.NewIdentityManager(dnsid.Config{Identity: f.identity}, f.publisher.KeyProvider(), dnsid.WithEntityKeyProvider(f.entity), dnsid.WithMasterKeyProvider(f.master))
 	if err != nil {
 		t.Fatal(err)
 	}

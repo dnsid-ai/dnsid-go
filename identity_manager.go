@@ -943,9 +943,6 @@ func validatePublicationConfig(cfg IdentityConfig, operationalKeys, entityKeys, 
 	if entityKeys == nil {
 		return NewArgumentError("dnsid: draft 01 publishing requires an entity KeyProvider", nil)
 	}
-	if masterKeys == nil {
-		return NewArgumentError("dnsid: draft 01 publishing requires a master KeyProvider", nil)
-	}
 	if cfg.KeyURL == "" || cfg.EntityKeyURL == "" {
 		return NewArgumentError("dnsid: draft 01 publishing requires KeyURL and EntityKeyURL", nil)
 	}
@@ -975,25 +972,29 @@ func validatePublicationConfig(cfg IdentityConfig, operationalKeys, entityKeys, 
 	if err := validateDraft01PublishingKey(entityKeys, "entity"); err != nil {
 		return err
 	}
-	if err := validateDraft01PublishingKey(masterKeys, "master"); err != nil {
-		return err
-	}
+
 	if err := ensureDistinctActiveKeys(entityKeys, operationalKeys); err != nil {
 		return err
 	}
-	// Key Role Separation: the master key is pairwise distinct from the
-	// record-signing and operational keys.
-	masterThumb, err := (&JWK{key: masterKeys.JWK()}).Thumbprint()
-	if err != nil {
-		return NewArgumentError("dnsid: master key thumbprint", err)
-	}
-	for role, kp := range map[string]KeyProvider{"entity": entityKeys, "operational": operationalKeys} {
-		thumb, err := (&JWK{key: kp.JWK()}).Thumbprint()
-		if err != nil {
-			return NewArgumentError(fmt.Sprintf("dnsid: %s key thumbprint", role), err)
+
+	if masterKeys != nil {
+		if err := validateDraft01PublishingKey(masterKeys, "master"); err != nil {
+			return err
 		}
-		if thumb == masterThumb {
-			return NewArgumentError(fmt.Sprintf("dnsid: master key and %s key must be distinct (same thumbprint %q)", role, thumb), nil)
+		// Key Role Separation: the master key is pairwise distinct from the
+		// record-signing and operational keys.
+		masterThumb, err := (&JWK{key: masterKeys.JWK()}).Thumbprint()
+		if err != nil {
+			return NewArgumentError("dnsid: master key thumbprint", err)
+		}
+		for role, kp := range map[string]KeyProvider{"entity": entityKeys, "operational": operationalKeys} {
+			thumb, err := (&JWK{key: kp.JWK()}).Thumbprint()
+			if err != nil {
+				return NewArgumentError(fmt.Sprintf("dnsid: %s key thumbprint", role), err)
+			}
+			if thumb == masterThumb {
+				return NewArgumentError(fmt.Sprintf("dnsid: master key and %s key must be distinct (same thumbprint %q)", role, thumb), nil)
+			}
 		}
 	}
 	return nil
