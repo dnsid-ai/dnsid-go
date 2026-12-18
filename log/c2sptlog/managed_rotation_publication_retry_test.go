@@ -71,6 +71,12 @@ func TestManagedRotationRetriesExactKeyMismatchInBothDirections(t *testing.T) {
 		{"log lags ku", func(r *ManagedKeyRotationState) *operationalKeyMismatchError {
 			return &operationalKeyMismatchError{presented: r.NewThumbprint, current: r.PreviousThumbprint}
 		}, true},
+		{"previous key at ku, unrelated key in log", func(r *ManagedKeyRotationState) *operationalKeyMismatchError {
+			return &operationalKeyMismatchError{presented: r.PreviousThumbprint, current: "unrelated"}
+		}, false},
+		{"unrelated key at ku, new key in log", func(r *ManagedKeyRotationState) *operationalKeyMismatchError {
+			return &operationalKeyMismatchError{presented: "unrelated", current: r.NewThumbprint}
+		}, false},
 		{"unrelated key at ku", func(r *ManagedKeyRotationState) *operationalKeyMismatchError {
 			return &operationalKeyMismatchError{presented: "unrelated", current: r.PreviousThumbprint}
 		}, false},
