@@ -55,3 +55,48 @@ func TestManagedRotationRetriesVerifiedPublicationServingPreviousKey(t *testing.
 		t.Fatalf("previous key at ku was not a retryable publication lag: %v", err)
 	}
 }
+
+// The log and ku publish independently. A mismatch between exactly the
+// previous and new keys, in either direction, is lag and must be retried.
+// Any other mismatch is permanent.
+func TestManagedRotationRetriesExactKeyMismatchInBothDirections(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		mismatch func(r *ManagedKeyRotationState) *operationalKeyMismatchError
+		retry    bool
+	}{
+		{"ku lags log", func(r *ManagedKeyRotationState) *operationalKeyMismatchError {
+			return &operationalKeyMismatchError{presented: r.PreviousThumbprint, current: r.NewThumbprint}
+		}, true},
+		{"log lags ku", func(r *ManagedKeyRotationState) *operationalKeyMismatchError {
+			return &operationalKeyMismatchError{presented: r.NewThumbprint, current: r.PreviousThumbprint}
+		}, true},
+		{"unrelated key at ku", func(r *ManagedKeyRotationState) *operationalKeyMismatchError {
+			return &operationalKeyMismatchError{presented: "unrelated", current: r.PreviousThumbprint}
+		}, false},
+		{"unrelated key in log", func(r *ManagedKeyRotationState) *operationalKeyMismatchError {
+			return &operationalKeyMismatchError{presented: r.NewThumbprint, current: "unrelated"}
+		}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client, provider, _ := managedRotationFixture(t)
+			registry := &managedRotationRegistry{client: client, state: dnsid.SubmissionStateAccepted}
+			var saved *ManagedKeyRotationState
+			_, err := RotateManagedOperationalKey(context.Background(), ManagedKeyRotationOptions{
+				Domain: "agent.example.com", Client: client, KeyProvider: provider, RegistryClient: registry, IdempotencyKey: "rotation-mismatch-direction",
+				Store: ManagedKeyRotationStoreFunc(func(_ context.Context, r *ManagedKeyRotationState) error {
+					saved = r
+					return nil
+				}),
+				ApplicationSigning: ApplicationSigningControllerFunc(func(context.Context, bool) error { return nil }),
+				Publication: publicationFunc(func(context.Context) (*dnsid.VerifiedDomain, error) {
+					return nil, tc.mismatch(saved)
+				}),
+			})
+			var activation *ManagedKeyRotationActivationError
+			if !errors.As(err, &activation) || activation.RetryPublication != tc.retry {
+				t.Fatalf("retry = %v, want %v: %v", activation != nil && activation.RetryPublication, tc.retry, err)
+			}
+		})
+	}
+}

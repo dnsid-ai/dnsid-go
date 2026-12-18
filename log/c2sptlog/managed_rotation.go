@@ -352,8 +352,9 @@ func finishManagedRotation(ctx context.Context, provider dnsid.KeyProvider, next
 	if err := verifyManagedPublication(ctx, next, publication); err != nil {
 		var stale *operationalKeyMismatchError
 		var temporary interface{ Transient() bool }
-		// A verified log already at this exact successor can race the old public ku.
-		retry := errors.As(err, &stale) && stale.presented == next.PreviousThumbprint && stale.current == next.NewThumbprint
+		// The log and ku publish independently, so either one can still show the
+		// previous key while the other shows this exact successor.
+		retry := errors.As(err, &stale) && isRotationPublicationLag(stale, next)
 		if errors.As(err, &temporary) && temporary.Transient() {
 			retry = true
 		}
@@ -369,6 +370,12 @@ func finishManagedRotation(ctx context.Context, provider dnsid.KeyProvider, next
 		return recoverable, &ManagedKeyRotationActivationError{Rotation: cloneManagedRotation(recoverable), Err: err}
 	}
 	return releaseManagedSigning(ctx, activated, store, signing)
+}
+
+func isRotationPublicationLag(stale *operationalKeyMismatchError, rotation *ManagedKeyRotationState) bool {
+	kuLagsLog := stale.presented == rotation.PreviousThumbprint && stale.current == rotation.NewThumbprint
+	logLagsKu := stale.presented == rotation.NewThumbprint && stale.current == rotation.PreviousThumbprint
+	return kuLagsLog || logLagsKu
 }
 
 func releaseManagedSigning(ctx context.Context, activated *ManagedKeyRotationState, store ManagedKeyRotationStore, signing ApplicationSigningController) (*ManagedKeyRotationState, error) {
