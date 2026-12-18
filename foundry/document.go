@@ -53,7 +53,8 @@ type RecoveryDocument struct {
 	RotationIntent    *RotationIntent                   `json:"rotationIntent,omitempty"`
 	// FailedRotation preserves a rejected operation without replacing the last completed rotation.
 	FailedRotation *c2sptlog.ManagedKeyRotationState `json:"failedRotation,omitempty"`
-	// LastRotationIntent retains the failed operation's pending-key reference.
+	// LastRotationIntent retains the latest failed operation's pending-key reference.
+	// It can be newer than FailedRotation when that operation was never submitted.
 	LastRotationIntent *RotationIntent `json:"lastRotationIntent,omitempty"`
 	// Replaced holds exported revoked or retired records for the same name,
 	// oldest first.

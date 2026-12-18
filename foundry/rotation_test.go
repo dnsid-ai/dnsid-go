@@ -87,3 +87,31 @@ func TestRotateRequiresActiveHandle(t *testing.T) {
 		t.Fatalf("result=%+v err=%v", result, err)
 	}
 }
+
+type durabilityErrorProvider struct {
+	dnsid.KeyProvider
+	generated int
+}
+
+func (p *durabilityErrorProvider) GenerateKey(alg dnsid.JoseAlg) (string, error) {
+	p.generated++
+	kid, err := p.KeyProvider.GenerateKey(alg)
+	if err != nil {
+		return "", err
+	}
+	return kid, dnsid.ErrKeyStoreDurability
+}
+
+func TestRotationProviderKeepsKidReturnedWithError(t *testing.T) {
+	source := &durabilityErrorProvider{KeyProvider: dnsid.GenerateEd25519KeyProvider()}
+	intent := &RotationIntent{ID: "saved-operation"}
+	provider := &rotationProvider{deadlineProvider: deadlineProvider{KeyProvider: source, ctx: context.Background()}, intent: intent,
+		save: func() error { return nil }}
+	if _, err := provider.GenerateKey(dnsid.JoseAlgEdDSA); !errors.Is(err, dnsid.ErrKeyStoreDurability) {
+		t.Fatalf("provider error was not returned: %v", err)
+	}
+	kid, err := provider.GenerateKey(dnsid.JoseAlgEdDSA)
+	if err != nil || kid == "" || kid != intent.Kid || source.generated != 1 {
+		t.Fatalf("retry generated another key: kid=%q intent=%q generated=%d err=%v", kid, intent.Kid, source.generated, err)
+	}
+}

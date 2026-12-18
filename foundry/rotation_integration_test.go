@@ -261,6 +261,7 @@ func TestRotateRealTransactionAndRecovery(t *testing.T) {
 					t.Fatal(err)
 				}
 				doc.LastRotation = &c2sptlog.ManagedKeyRotationState{PreviousKid: "last-completed-old-key", NewKid: oldKid, Activated: true}
+				doc.FailedRotation = &c2sptlog.ManagedKeyRotationState{PreviousKid: "earlier-rejected-old-key"}
 				if err = lease.Save(context.Background(), doc); err != nil {
 					t.Fatal(err)
 				}
@@ -286,6 +287,9 @@ func TestRotateRealTransactionAndRecovery(t *testing.T) {
 				}
 				if mode == "rejected" && (doc.FailedRotation == nil || doc.FailedRotation.Submission.State != dnsid.SubmissionStateRejected) {
 					t.Fatal("rejection not archived separately")
+				}
+				if mode != "rejected" && (doc.FailedRotation == nil || doc.FailedRotation.PreviousKid != "earlier-rejected-old-key") {
+					t.Fatal("never-submitted failure erased the earlier rejected rotation")
 				}
 				if _, err = id.Sign([]byte("old key restored")); err != nil {
 					t.Fatal(err)

@@ -178,7 +178,11 @@ func (i *FoundryIdentity) Rotate(ctx context.Context) (result *RotationResult, e
 			}
 			if keyErr == nil {
 				restored := *doc
-				restored.FailedRotation, restored.LastRotationIntent = doc.Rotation, doc.RotationIntent
+				// A never-submitted attempt has no rotation to archive, so it keeps an earlier rejection.
+				if doc.Rotation != nil {
+					restored.FailedRotation = doc.Rotation
+				}
+				restored.LastRotationIntent = doc.RotationIntent
 				restored.Rotation, restored.RotationIntent = nil, nil
 				keyErr = i.observe(ctx, lease, &restored)
 				if keyErr == nil {
@@ -254,12 +258,14 @@ func (p *rotationProvider) GenerateKey(alg dnsid.JoseAlg) (string, error) {
 	}
 	if p.intent.Kid == "" {
 		kid, err := p.KeyProvider.GenerateKey(alg)
-		if err != nil {
+		if kid == "" {
 			return "", err
 		}
+		// A provider can keep the new key and still return an error, for example
+		// ErrKeyStoreDurability. Record the kid so a retry reuses that key.
 		p.intent.Kid = kid
-		if err = p.save(); err != nil {
-			return "", err
+		if saveErr := p.save(); err != nil || saveErr != nil {
+			return "", errors.Join(err, saveErr)
 		}
 	}
 	return p.intent.Kid, p.ctx.Err()
