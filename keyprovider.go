@@ -124,7 +124,7 @@ type localKeyStoreFile struct {
 var ErrKeyStoreDurability = errors.New("dnsid: key store published but durability uncertain")
 
 // LocalKeyProvider loads a JWK keypair from disk or holds in-memory keys.
-// Only one provider instance may write a given file; there is no file locking.
+// After creation, use one writer per file. There is no file locking.
 type LocalKeyProvider struct {
 	mu        sync.RWMutex
 	keys      map[string]*localKeyEntry
@@ -169,8 +169,9 @@ func NewLocalKeyProvider(path string) (*LocalKeyProvider, error) {
 
 // LoadOrCreateLocalKeyProvider loads a JWK keypair from disk, or creates one if
 // path does not exist. Missing parent directories are created with mode 0700
-// (before umask); existing directory permissions are unchanged. New key files
-// use exclusive creation and mode 0600, then sync the file and parent directory.
+// (before umask). Existing directory permissions are unchanged.
+// Concurrent creators use the same key. Creation requires hard-link support.
+// The SDK syncs a 0600 file before linking it into place, then syncs the directory.
 // ErrKeyStoreDurability means the file is visible but directory sync failed.
 func LoadOrCreateLocalKeyProvider(path string, alg JoseAlg) (*LocalKeyProvider, error) {
 	return loadOrCreateLocalKeyProvider(path, alg, (*os.File).Sync)
@@ -211,25 +212,33 @@ func loadOrCreateLocalKeyProvider(path string, alg JoseAlg, syncFile func(*os.Fi
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, fmt.Errorf("dnsid: creating key directory: %w", err)
 	}
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) // #nosec G304 -- Application-selected key store; exclusive creation prevents overwrites.
+	f, err := os.CreateTemp(filepath.Dir(path), ".dnsid-keys-*.tmp")
 	if err != nil {
-		if errors.Is(err, os.ErrExist) {
-			return NewLocalKeyProvider(path)
-		}
 		return nil, fmt.Errorf("dnsid: writing key file: %w", err)
 	}
+	tmp := f.Name()
 	_, writeErr := f.Write(append(data, '\n'))
 	if writeErr == nil {
 		writeErr = syncFile(f)
 	}
 	closeErr := f.Close()
 	if writeErr != nil {
-		_ = os.Remove(path)
+		_ = os.Remove(tmp)
 		return nil, fmt.Errorf("dnsid: writing key file: %w", writeErr)
 	}
 	if closeErr != nil {
-		_ = os.Remove(path)
+		_ = os.Remove(tmp)
 		return nil, fmt.Errorf("dnsid: closing key file: %w", closeErr)
+	}
+	// Link publishes a complete store only if the name is still free.
+	// Remove our temporary name before syncing the directory.
+	linkErr := os.Link(tmp, path)
+	_ = os.Remove(tmp)
+	if linkErr != nil {
+		if errors.Is(linkErr, os.ErrExist) {
+			return NewLocalKeyProvider(path)
+		}
+		return nil, fmt.Errorf("dnsid: publishing key file: %w", linkErr)
 	}
 	if err := syncKeyDirectory(path, syncFile); err != nil {
 		return nil, err
