@@ -143,10 +143,10 @@ func encodeRecordSignatureForProfile(version string, alg JoseAlg, sig []byte, si
 	}
 }
 
-// verifyRecordSignatureWithJWKS verifies a record's sg value against a served
+// VerifyRecordSignatureWithJWKS verifies a record's sg value against a served
 // entity key set with no lifecycle-log fallback: the signing key and every
 // certificate of its chain must be served in the set.
-func verifyRecordSignatureWithJWKS(r *TXTRecord, set jwk.Set) error {
+func VerifyRecordSignatureWithJWKS(r *TXTRecord, set jwk.Set) error {
 	_, _, err := verifiedRecordSigningKey(r, set, nil)
 	return err
 }

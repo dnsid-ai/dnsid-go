@@ -104,7 +104,7 @@ func TestEntityKeyRotation_EndToEnd(t *testing.T) {
 	}
 
 	// The pre-rotation record still verifies under the served superseded key.
-	if err := verifyRecordSignatureWithJWKS(rec, manager.GetEntityKeySet().Raw()); err != nil {
+	if err := VerifyRecordSignatureWithJWKS(rec, manager.GetEntityKeySet().Raw()); err != nil {
 		t.Fatalf("pre-rotation record no longer verifies: %v", err)
 	}
 
@@ -123,7 +123,7 @@ func TestEntityKeyRotation_EndToEnd(t *testing.T) {
 	if parsed.thumbprint != rotation.NewThumbprint {
 		t.Fatalf("post-rotation signer = %q, want %q", parsed.thumbprint, rotation.NewThumbprint)
 	}
-	if err := verifyRecordSignatureWithJWKS(rec2, manager.GetEntityKeySet().Raw()); err != nil {
+	if err := VerifyRecordSignatureWithJWKS(rec2, manager.GetEntityKeySet().Raw()); err != nil {
 		t.Fatalf("post-rotation record does not verify: %v", err)
 	}
 
@@ -206,7 +206,7 @@ func TestEntityKeyReset_EndToEnd(t *testing.T) {
 
 	// The record signed under the replaced chain no longer verifies against
 	// the served set alone (its key is not served: log fallback territory).
-	err = verifyRecordSignatureWithJWKS(rec, manager.GetEntityKeySet().Raw())
+	err = VerifyRecordSignatureWithJWKS(rec, manager.GetEntityKeySet().Raw())
 	if err == nil {
 		t.Fatal("replaced-chain record verified against the post-reset set")
 	}
@@ -222,7 +222,7 @@ func TestEntityKeyReset_EndToEnd(t *testing.T) {
 		t.Fatalf("signRecordWithKeyProvider after reset: %v", err)
 	}
 	rec2.Signature = sig2
-	if err := verifyRecordSignatureWithJWKS(rec2, manager.GetEntityKeySet().Raw()); err != nil {
+	if err := VerifyRecordSignatureWithJWKS(rec2, manager.GetEntityKeySet().Raw()); err != nil {
 		t.Fatalf("post-reset record does not verify: %v", err)
 	}
 }

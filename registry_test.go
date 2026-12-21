@@ -164,8 +164,8 @@ func TestIdentityManagerPublishClientControlledRecordSignsRegistryCanonical(t *t
 		t.Fatalf("ParseTXTRecord published: %v", err)
 	}
 	set := manager.GetEntityKeySet().Raw()
-	if err := verifyRecordSignatureWithJWKS(parsed, set); err != nil {
-		t.Fatalf("verifyRecordSignatureWithJWKS: %v", err)
+	if err := VerifyRecordSignatureWithJWKS(parsed, set); err != nil {
+		t.Fatalf("VerifyRecordSignatureWithJWKS: %v", err)
 	}
 }
 
@@ -193,7 +193,7 @@ func TestIdentityManagerPublishClientControlledRecordSignsRegistryExtensions(t *
 	if parsed.UnknownTags["exp"] != "1782864000" {
 		t.Fatalf("exp extension = %q, want registry value", parsed.UnknownTags["exp"])
 	}
-	if err := verifyRecordSignatureWithJWKS(parsed, manager.GetEntityKeySet().Raw()); err != nil {
+	if err := VerifyRecordSignatureWithJWKS(parsed, manager.GetEntityKeySet().Raw()); err != nil {
 		t.Fatalf("registry extension was not covered by signature: %v", err)
 	}
 }
@@ -1531,7 +1531,7 @@ func TestIdentityManagerPublishClientControlledRecord_TwoKeyUsesEntityKey(t *tes
 		t.Fatalf("ParseTXTRecord: %v", err)
 	}
 	ekSet := manager.GetEntityKeySet().Raw()
-	if err := verifyRecordSignatureWithJWKS(parsed, ekSet); err != nil {
+	if err := VerifyRecordSignatureWithJWKS(parsed, ekSet); err != nil {
 		t.Fatalf("signature not valid with entity key: %v", err)
 	}
 

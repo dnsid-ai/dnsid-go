@@ -170,8 +170,8 @@ func TestTXTRecordES256RoundTrip(t *testing.T) {
 	if !strings.Contains(sig, ":") {
 		t.Fatalf("sg= %q, want <signature>:<thumbprint>", sig)
 	}
-	if err := verifyRecordSignatureWithJWKS(rec, chain.set); err != nil {
-		t.Fatalf("verifyRecordSignatureWithJWKS: %v", err)
+	if err := VerifyRecordSignatureWithJWKS(rec, chain.set); err != nil {
+		t.Fatalf("VerifyRecordSignatureWithJWKS: %v", err)
 	}
 }
 
@@ -190,9 +190,9 @@ func TestTXTRecordRejectsOwnerUse(t *testing.T) {
 	_ = ownerJWK.Set(jwk.AlgorithmKey, mustJWA(t, JoseAlgEdDSA))
 	_ = ownerJWK.Set(jwk.KeyUsageKey, "owner")
 
-	err = verifyRecordSignatureWithJWKS(rec, jwkSet(t, ownerJWK, esKP.JWK()))
+	err = VerifyRecordSignatureWithJWKS(rec, jwkSet(t, ownerJWK, esKP.JWK()))
 	if !errors.Is(err, ErrOwnerSignatureInvalidJWKS) {
-		t.Fatalf("verifyRecordSignatureWithJWKS err = %v, want ErrOwnerSignatureInvalidJWKS", err)
+		t.Fatalf("VerifyRecordSignatureWithJWKS err = %v, want ErrOwnerSignatureInvalidJWKS", err)
 	}
 }
 

@@ -85,24 +85,24 @@ func TestDraft01CreateTXTRecord(t *testing.T) {
 				t.Fatalf("Serialize() = %q, want exact v first", record.Serialize())
 			}
 			set := publisher.GetEntityKeySet().Raw()
-			if err := verifyRecordSignatureWithJWKS(record, set); err != nil {
-				t.Fatalf("verifyRecordSignatureWithJWKS: %v", err)
+			if err := VerifyRecordSignatureWithJWKS(record, set); err != nil {
+				t.Fatalf("VerifyRecordSignatureWithJWKS: %v", err)
 			}
 			prefixed := *record
 			prefixed.Signature = alg.String() + ":" + record.Signature
-			if err := verifyRecordSignatureWithJWKS(&prefixed, set); err == nil {
+			if err := VerifyRecordSignatureWithJWKS(&prefixed, set); err == nil {
 				t.Fatal("algorithm-prefixed DNSid1 signature was accepted")
 			}
 			// A missing thumbprint component is rejected.
 			single := *record
 			single.Signature = strings.SplitN(record.Signature, ":", 2)[0]
-			if err := verifyRecordSignatureWithJWKS(&single, set); err == nil {
+			if err := VerifyRecordSignatureWithJWKS(&single, set); err == nil {
 				t.Fatal("single-component sg value was accepted")
 			}
 			// Unrecognized trailing components are ignored.
 			trailing := *record
 			trailing.Signature = record.Signature + ":future-extension"
-			if err := verifyRecordSignatureWithJWKS(&trailing, set); err != nil {
+			if err := VerifyRecordSignatureWithJWKS(&trailing, set); err != nil {
 				t.Fatalf("sg value with trailing component was rejected: %v", err)
 			}
 
@@ -117,7 +117,7 @@ func TestDraft01CreateTXTRecord(t *testing.T) {
 			if err := missingAlg.Remove(jwk.AlgorithmKey); err != nil {
 				t.Fatal(err)
 			}
-			if err := verifyRecordSignatureWithJWKS(record, mustJWKSet(t, missingAlg)); err == nil {
+			if err := VerifyRecordSignatureWithJWKS(record, mustJWKSet(t, missingAlg)); err == nil {
 				t.Fatal("DNSid1 record-signing key without alg was accepted")
 			}
 
@@ -132,7 +132,7 @@ func TestDraft01CreateTXTRecord(t *testing.T) {
 			if err := missingKid.Remove(jwk.KeyIDKey); err != nil {
 				t.Fatal(err)
 			}
-			if err := verifyRecordSignatureWithJWKS(record, mustJWKSet(t, missingKid)); err == nil {
+			if err := VerifyRecordSignatureWithJWKS(record, mustJWKSet(t, missingKid)); err == nil {
 				t.Fatal("DNSid1 record-signing key without kid was accepted")
 			}
 
@@ -140,7 +140,7 @@ func TestDraft01CreateTXTRecord(t *testing.T) {
 			if err := incompatibleOps.Set(jwk.KeyOpsKey, jwk.KeyOperationList{jwk.KeyOpEncrypt}); err != nil {
 				t.Fatal(err)
 			}
-			if err := verifyRecordSignatureWithJWKS(record, mustJWKSet(t, incompatibleOps)); err == nil {
+			if err := VerifyRecordSignatureWithJWKS(record, mustJWKSet(t, incompatibleOps)); err == nil {
 				t.Fatal("DNSid1 signing key with incompatible key_ops was accepted")
 			}
 
@@ -155,7 +155,7 @@ func TestDraft01CreateTXTRecord(t *testing.T) {
 			if err := withMissingAlg.AddKey(extraWithoutAlg); err != nil {
 				t.Fatal(err)
 			}
-			if err := verifyRecordSignatureWithJWKS(record, withMissingAlg); err == nil {
+			if err := VerifyRecordSignatureWithJWKS(record, withMissingAlg); err == nil {
 				t.Fatal("DNSid1 JWKS containing a key without alg was accepted")
 			}
 
@@ -169,7 +169,7 @@ func TestDraft01CreateTXTRecord(t *testing.T) {
 			if err := multi.AddKey(extra); err != nil {
 				t.Fatal(err)
 			}
-			if err := verifyRecordSignatureWithJWKS(record, multi); err == nil {
+			if err := VerifyRecordSignatureWithJWKS(record, multi); err == nil {
 				t.Fatal("DNSid1 ek JWKS with multiple current signing keys was accepted")
 			}
 		})

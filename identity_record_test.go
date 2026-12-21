@@ -71,8 +71,8 @@ func TestDraft01VersionSelectors(t *testing.T) {
 			if parsed.Version != version {
 				t.Fatalf("Version = %q, want exact selector %q", parsed.Version, version)
 			}
-			if err := verifyRecordSignatureWithJWKS(parsed, chain.set); err != nil {
-				t.Fatalf("verifyRecordSignatureWithJWKS: %v", err)
+			if err := VerifyRecordSignatureWithJWKS(parsed, chain.set); err != nil {
+				t.Fatalf("VerifyRecordSignatureWithJWKS: %v", err)
 			}
 		})
 	}
