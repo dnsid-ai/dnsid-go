@@ -8,8 +8,12 @@ jobs:
   compliance:
     # The private compliance harness is not available to fork pull requests.
     if: github.event.pull_request.head.repo.full_name == github.repository
-    uses: dnsid-ai/dnsid-sdk-compliance/.github/workflows/sdk-compliance.yaml@939d24133ea020497957f0f550e895fe8d90f4e2 # main, 2026-11-04
+    # TODO: replace both COMPLIANCE_COMMIT_SHA placeholders with the same dnsid-sdk-compliance
+    # commit (one that defines the compliance-ref input). The @ pin selects the workflow
+    # file; compliance-ref selects the harness and fixtures it checks out.
+    uses: dnsid-ai/dnsid-sdk-compliance/.github/workflows/sdk-compliance.yaml@c905eff5fc3be263d16f0b92e80b3d81d643bfb8
     with:
       sdk: go
+      compliance-ref: c905eff5fc3be263d16f0b92e80b3d81d643bfb8
       ref: ${{ github.event.pull_request.head.sha }}
       base-ref: ${{ github.event.pull_request.base.sha }}
