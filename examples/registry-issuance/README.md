@@ -94,7 +94,7 @@ not transfer an identity to another server.
 
 V2 does not support client-controlled signature publication
 (`PublishClientControlledRecord` or `SubmitSignature`), unregister, Live,
-onboarding, remote domain verification, or Foundry provisioning. It supplies
+onboarding, or remote domain verification. It supplies
 no OIDC issuer. Existing applications that use those features need more than
 an API flag change. Listing fields and pagination also differ; use the SDK's
 common fields and treat cursors as opaque.

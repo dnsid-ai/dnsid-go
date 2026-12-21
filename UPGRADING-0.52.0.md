@@ -94,20 +94,6 @@ HTTPS token endpoint and use a resource verifier that authenticates the
 access token, checks the proof against `cnf.jkt` and rejects replay.
 Do not strip `cnf` or accept a bound token as Bearer.
 
-### Foundry
-
-[Foundry](foundry/README.md) remains gated. With a new operational key,
-`Create` can replace a revoked or retired identity under the same name.
-Check the saved status before calling it. For a revoked or retired identity,
-the old key returns `Terminal`. Do not treat that as a missing key. The
-`replaced` history is not a private key backup.
-Foundry defaults to managed trust when neither a trust
-selection nor a log registry is supplied. Keep the original explicit trust
-or injected registry. Reopen with the same account, exact name, key source
-and store. Old `proof-pending` operations continue without a nonce exchange.
-Keep the singleton profile in the recovery document. Only change the profile
-in deployment configuration and application code.
-
 ## Install and verify
 
 After release, update a staging build first:

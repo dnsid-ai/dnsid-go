@@ -1,5 +1,3 @@
-//go:build dnsid_foundry
-
 package main
 
 import (
@@ -85,7 +83,7 @@ func TestSandboxOmitsUnsupportedTier(t *testing.T) {
 
 func TestRunRequiresOptIn(t *testing.T) {
 	t.Setenv("DNSID_SMOKE_ALLOW_CREATE", "")
-	if err := run(t.Context(), []string{"create", "missing.json", t.TempDir(), "smoke"}); err == nil {
+	if err := run(t.Context(), []string{"missing.json", t.TempDir(), "smoke"}); err == nil {
 		t.Fatal("runner accepted a mutation without opt-in")
 	}
 }

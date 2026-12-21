@@ -48,6 +48,7 @@ expected to work. Cross a major version (e.g. `jwx/v3` → `v4`) only after it i
 Until the SDK reaches v1.0.0, breaking public API changes increment the minor version. Features
 increment the minor version and backward-compatible fixes increment the patch version.
 
+<<<<<<< HEAD
 ### Entity key rotation (master-rooted signing chain)
 
 The SDK implements the base specification's entity-key rotation revision (spec PR #36). This is a
@@ -67,6 +68,29 @@ then re-sign and republish records and the `ek` JWKS.
 - The `c2sp-tlog` log method is a frozen earlier revision: it cannot carry the new event types or
   the extended ISSUANCE fields (see `SDKConformance().KnownDeviations`); records signed by keys no
   longer served at `ek` fail closed through it.
+=======
+### Migrating Known Foundry after v0.54.0
+
+This is a breaking change even for builds without the Foundry tag.
+DNSid no longer exports `config.FoundryConfig` or `config.Loaded.Foundry`.
+Both `config.LoadDeploymentFile` and `config.LoadDocument` reject a top-level
+`foundry` section, even if it is empty.
+
+- For DNSid alone, remove that section from the DNSid input and remove references
+  to the deleted fields. Keep `dnsid.identity.governanceId` unchanged.
+- For mixed files, use `github.com/known-systems/known-go/config` and its
+  `LoadDeploymentFile(path)`. Keep the file intact. Use Known's `Loaded` and
+  `Merge` for account expectations.
+- For the workflow, replace the DNSid Foundry import with
+  `github.com/known-systems/known-go/foundry` and remove the `dnsid_foundry`
+  build tag. Keep the original key, recovery directory, registry, account and
+  name. Known returns `Terminal` for a revoked or retired identity even with
+  a new key.
+
+If you need either Known package, stay on DNSid v0.54.0 until a compatible
+[Known Go](https://github.com/known-systems/known-go) release is available.
+
+>>>>>>> main
 ### C2SP trust catalogs and advertised-log trust
 
 Replace `VerificationRegistryConfig.TrustProfile` with `TrustProfiles` and
@@ -115,7 +139,7 @@ pinned or managed registries. It changes trust bootstrap only. The advertised-lo
 method amendment is still a draft requiring upstream agreement before release.
 See the [verifier example](examples/dynamic-log-trust/) for configuration and
 security limits. Existing record, entry, bundle, and checkpoint formats are
-unchanged. Foundry keeps the existing singleton recovery-snapshot format.
+unchanged.
 
 ### Web Bot Auth draft -01
 
@@ -162,10 +186,10 @@ precedence. The `HTTPSFetcher` method signature is unchanged.
 
 Managed issuance and rotation retain the existing `IdempotencyKey` and exact
 signed bytes on both APIs. V2 uses the key only as a local recovery identifier
-and sends no `Idempotency-Key` header. Existing records, including Foundry
-issuance records, need no additional operation-identifier field or migration.
+and sends no `Idempotency-Key` header. Existing records need no additional
+operation-identifier field or migration.
 
-Prepared-event clients, including Foundry dependencies, must implement
+Prepared-event clients must implement
 `RegistryTarget() dnsid.RegistryConfig` with a canonical URL and resolved
 `v1` or `v2` API. Wrappers embedding `RegistryPreparedEventClient` forward it
 automatically. `SubmitPreparedEvent` takes a final `dnsid.SubmissionSearch`,
@@ -177,15 +201,11 @@ cancel to `CancelAgent(ctx, fqdn, agentID ...string)`. Existing v1 calls without
 an ID still work; v1 ignores any supplied cancel ID and cannot protect a replacement
 registration. v2 requires the saved stream ID.
 
-`foundry.UnsupportedRegistry` now aliases `dnsid.UnsupportedRegistry`. Its `Detail`
-is an `error`, not a `*foundry.Error`; use `errors.As` to recover typed details.
-
-Managed issuance and rotation records now contain `registry_target`; Foundry
-recovery documents save `registryApi: "v1"`. A missing saved API means v1;
-v2 records always save it explicitly. Legacy v1 managed issuance and rotation
+Managed issuance and rotation records now contain `registry_target`.
+A missing saved API means v1; v2 records always save it explicitly.
+Legacy v1 managed issuance and rotation
 records may inherit a missing URL from the supplied v1 client. A saved URL or
 API must still match before requests; v2 records cannot use this fallback.
-Foundry recovery documents still require their original registry URL.
 
 ### Alternate registry management
 
@@ -204,7 +224,7 @@ no longer apply to registry management calls.
 V2 creation has no keyed replay and rejects unsupported selectors and metadata.
 It sends no `Managed`; every v2 registration is registry-managed.
 Its immutable ID is `stream_id`; revoke, retire, and cancel send the saved ID
-as a query condition. Unregister, Foundry/Live, and client signature
+as a query condition. Unregister, Live, and client signature
 publication are unavailable. No OIDC issuer is inferred. V2 submission reads
 status first and searches verified saved-stream history only when the status
 cannot locate the saved bytes. V2 requires a lowercase SHA-256 `entry_hash`

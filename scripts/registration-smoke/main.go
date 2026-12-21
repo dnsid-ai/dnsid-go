@@ -1,5 +1,3 @@
-//go:build dnsid_foundry
-
 package main
 
 import (
@@ -15,10 +13,10 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	dnsid "github.com/dnsid-ai/dnsid-go"
 	"github.com/dnsid-ai/dnsid-go/config"
-	"github.com/dnsid-ai/dnsid-go/foundry"
 )
 
 func main() {
@@ -31,15 +29,15 @@ func main() {
 }
 
 func run(ctx context.Context, args []string) error {
-	if len(args) != 4 || (args[0] != "create" && args[0] != "resume" && args[0] != "sandbox") {
-		return fmt.Errorf("usage: registration-smoke <create|resume|sandbox> <deployment.json> <state-dir> <name>")
+	if len(args) != 3 {
+		return fmt.Errorf("usage: registration-smoke <deployment.json> <state-dir> <name>")
 	}
 	if os.Getenv("DNSID_SMOKE_ALLOW_CREATE") != "1" {
-		return fmt.Errorf("set DNSID_SMOKE_ALLOW_CREATE=1: this test creates Live and sandbox identities and retains their keys and recovery state")
+		return fmt.Errorf("set DNSID_SMOKE_ALLOW_CREATE=1: this test creates a sandbox identity and retains its key")
 	}
-	mode, deployment, directory, name := args[0], args[1], args[2], args[3]
-	if err := foundry.ValidateName(name); err != nil {
-		return err
+	deployment, directory, name := args[0], args[1], args[2]
+	if name == "" || !utf8.ValidString(name) || utf8.RuneCountInString(name) > 255 {
+		return fmt.Errorf("name must contain 1–255 Unicode scalar values")
 	}
 	loaded, err := config.LoadDeploymentFile(deployment)
 	if err != nil {
@@ -49,11 +47,7 @@ func run(ctx context.Context, args []string) error {
 		return err
 	}
 	if loaded.Registry.API != "" && loaded.Registry.API != dnsid.RegistryAPIV1 {
-		return fmt.Errorf("these registration flows require registry API v1")
-	}
-	store, err := foundry.NewFileFoundryStore(directory)
-	if err != nil {
-		return err
+		return fmt.Errorf("sandbox registration requires registry API v1")
 	}
 	transport := loaded.Dnsid.Transport
 	target, _ := url.Parse(loaded.Registry.RegistryURL)
@@ -73,12 +67,7 @@ func run(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	if mode == "sandbox" {
-		err = sandbox(ctx, client, directory, name)
-	} else {
-		err = live(ctx, client, loaded, store, name, mode == "resume")
-	}
-	return errors.Join(err, guard.check())
+	return errors.Join(sandbox(ctx, client, directory, name), guard.check())
 }
 
 func checkTarget(raw string) error {
@@ -121,73 +110,6 @@ func (g *proofGuard) check() error {
 	if g.rejected != 0 {
 		return fmt.Errorf("FAIL: observed %d retired registration requests", g.rejected)
 	}
-	return nil
-}
-
-type binding struct {
-	identity, domain, request, publicKey string
-}
-
-func recovery(ctx context.Context, store foundry.FoundryStore, key foundry.OperationKey) (doc *foundry.RecoveryDocument, err error) {
-	lease, err := store.Lock(ctx, key)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { err = errors.Join(err, lease.Close()) }()
-	return lease.Load(ctx)
-}
-
-func savedBinding(doc *foundry.RecoveryDocument) binding {
-	return binding{doc.IdentityID, doc.Domain, doc.RequestID, string(doc.InitialPublicKey)}
-}
-
-func live(ctx context.Context, registry *dnsid.HTTPRegistryClient, loaded config.Loaded, store foundry.FoundryStore, name string, resume bool) error {
-	onboarding, err := registry.GetOrganizationOnboarding(ctx)
-	if err != nil {
-		return err
-	}
-	key := foundry.OperationKey{RegistryURL: registry.RegistryTarget().RegistryURL, OrganizationID: onboarding.OrganizationID, Name: name}
-	before, err := recovery(ctx, store, key)
-	if err != nil {
-		return err
-	}
-	if resume && before == nil {
-		return fmt.Errorf("resume requires the saved create result; refusing to create a replacement")
-	}
-	client, err := foundry.New(loaded, foundry.Dependencies{RegistryClient: registry, Store: store})
-	if err != nil {
-		return err
-	}
-	identity, err := client.Create(ctx, name)
-	if err != nil {
-		return err
-	}
-	doc, err := recovery(ctx, store, key)
-	if err != nil {
-		return err
-	}
-	if doc == nil || doc.IdentityID == "" || doc.Domain == "" || doc.RequestID == "" || len(doc.InitialPublicKey) == 0 || doc.Domain != identity.Domain() {
-		return fmt.Errorf("FAIL: create did not save the identity, domain, operation and public key")
-	}
-	if before != nil && savedBinding(before) != savedBinding(doc) {
-		return fmt.Errorf("FAIL: reopening changed the saved Live identity binding")
-	}
-	if !resume {
-		fmt.Printf("PASS Live create: %s; recovery saved (not yet ACTIVE)\n", identity.Domain())
-		return nil
-	}
-	bindingBefore := savedBinding(doc)
-	if _, err := identity.Active(ctx); err != nil {
-		return fmt.Errorf("live Active failed; keep the state directory and retry resume, not a new name: %w", err)
-	}
-	after, err := recovery(ctx, store, key)
-	if err != nil {
-		return err
-	}
-	if after == nil || savedBinding(after) != bindingBefore || after.Phase != "complete" || identity.State() != dnsid.AgentStateActive {
-		return fmt.Errorf("FAIL: recovery did not complete the same identity with public ACTIVE evidence")
-	}
-	fmt.Printf("PASS Live recovery: %s is ACTIVE; identity, operation and key preserved\n", identity.Domain())
 	return nil
 }
 
