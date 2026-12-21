@@ -27,6 +27,15 @@ func ParseLogRef(lr string) (method, entryRef string, err error)
 
 ParseLogRef splits an lr= log reference of the form "method:entryRef" into its method and entry\-reference parts. It returns a \*ParseError for malformed references or invalid method names.
 
+<a name="VerifyRecordSignatureWithJWKS"></a>
+## func [VerifyRecordSignatureWithJWKS](<https://github.com/dnsid-ai/dnsid-go/blob/main/record_signature.go#L149>)
+
+```go
+func VerifyRecordSignatureWithJWKS(r *TXTRecord, set jwk.Set) error
+```
+
+VerifyRecordSignatureWithJWKS verifies a record's sg value against a served entity key set with no lifecycle\-log fallback: the signing key and every certificate of its chain must be served in the set.
+
 <a name="DNSRecord"></a>
 ## type [DNSRecord](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L298-L303>)
 

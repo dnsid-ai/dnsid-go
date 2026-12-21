@@ -77,6 +77,7 @@ JoseAlg dnsid-records
 PolicyFlag dnsid-records
 TXTRecord dnsid-records
 TXTRecordRData dnsid-records
+VerifyRecordSignatureWithJWKS dnsid-records
 SignLogEventWithKey dnsid-keys
 EntityKeyRotation dnsid-keys
 EntityKeyReset dnsid-keys
