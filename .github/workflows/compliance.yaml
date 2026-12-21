@@ -11,9 +11,9 @@ jobs:
     # TODO: replace both COMPLIANCE_COMMIT_SHA placeholders with the same dnsid-sdk-compliance
     # commit (one that defines the compliance-ref input). The @ pin selects the workflow
     # file; compliance-ref selects the harness and fixtures it checks out.
-    uses: dnsid-ai/dnsid-sdk-compliance/.github/workflows/sdk-compliance.yaml@c905eff5fc3be263d16f0b92e80b3d81d643bfb8
+    uses: dnsid-ai/dnsid-sdk-compliance/.github/workflows/sdk-compliance.yaml@6cd1e83207ffb77f0fa57f1d8ed9b3d24501dea9
     with:
       sdk: go
-      compliance-ref: c905eff5fc3be263d16f0b92e80b3d81d643bfb8
+      compliance-ref: 6cd1e83207ffb77f0fa57f1d8ed9b3d24501dea9
       ref: ${{ github.event.pull_request.head.sha }}
       base-ref: ${{ github.event.pull_request.base.sha }}
