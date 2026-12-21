@@ -287,18 +287,24 @@ func (m *IdentityManager) WriteSignedEvent(ctx context.Context, event dnsidlog.L
 			return "", NewArgumentError("dnsid: KEY_ROTATION requires a previous-operational signature", nil)
 		}
 	case dnsidlog.LogEventEntityKeyRotation:
-		if event.NewEntityPublicKey == nil || event.SuccessionCertificate == "" || event.ChainRootThumbprint == "" {
-			return "", NewArgumentError("dnsid: ENTITY_KEY_ROTATION requires the successor key, succession certificate, and chain-root thumbprint", nil)
+		if event.GovernanceID == "" || event.NewEntityPublicKey == nil || event.SuccessionCertificate == "" || event.ChainRootThumbprint == "" {
+			return "", NewArgumentError("dnsid: ENTITY_KEY_ROTATION requires the governance identifier, successor key, succession certificate, and chain-root thumbprint", nil)
 		}
 		if !logSignaturePresent(event, LogSignerPreviousEntity) {
 			return "", NewArgumentError("dnsid: ENTITY_KEY_ROTATION requires a previous record-signing-key signature", nil)
 		}
+		if err := requireEventCertificateIat(event.SuccessionCertificate, CertificateTypeSuccession, event.Timestamp); err != nil {
+			return "", err
+		}
 	case dnsidlog.LogEventEntityKeyReset:
-		if event.NewEntityPublicKey == nil || event.MasterCertificate == "" {
-			return "", NewArgumentError("dnsid: ENTITY_KEY_RESET requires the new chain-root key and its master certificate", nil)
+		if event.GovernanceID == "" || event.NewEntityPublicKey == nil || event.MasterCertificate == "" {
+			return "", NewArgumentError("dnsid: ENTITY_KEY_RESET requires the governance identifier, new chain-root key, and its master certificate", nil)
 		}
 		if !logSignaturePresent(event, LogSignerMaster) {
 			return "", NewArgumentError("dnsid: ENTITY_KEY_RESET requires a master-key signature", nil)
+		}
+		if err := requireEventCertificateIat(event.MasterCertificate, CertificateTypeMaster, event.Timestamp); err != nil {
+			return "", err
 		}
 	case dnsidlog.LogEventRevocation:
 		// REVOCATION is signed by the current record-signing key, or
@@ -318,6 +324,22 @@ func (m *IdentityManager) WriteSignedEvent(ctx context.Context, event dnsidlog.L
 		return "", err
 	}
 	return log.WriteEvent(ctx, event)
+}
+
+// requireEventCertificateIat enforces the draft 01 rule that an entity-key
+// event's timestamp equals the embedded certificate's iat.
+func requireEventCertificateIat(compact, wantTyp string, timestamp time.Time) error {
+	cert, err := parseEntityKeyCertificate(compact)
+	if err != nil {
+		return NewArgumentError("dnsid: entity-key event carries an invalid certificate", err)
+	}
+	if cert.typ != wantTyp {
+		return NewArgumentError(fmt.Sprintf("dnsid: entity-key event certificate type %q does not match the event", cert.typ), nil)
+	}
+	if !timestamp.Equal(cert.issuedAt) {
+		return NewArgumentError("dnsid: entity-key event timestamp must equal the certificate's iat", nil)
+	}
+	return nil
 }
 
 // GenerateIssuanceEvent builds a draft 01 ISSUANCE event, signs it with the
@@ -540,7 +562,25 @@ func (v *VerifiedDomain) VerifyLogEvidence(ctx context.Context, at time.Time) (e
 	if err != nil {
 		return dnsidlog.LoggedStateEvidence{}, logVerificationError(err)
 	}
+	if err := v.consultEntityKeyConsistency(ctx); err != nil {
+		return dnsidlog.LoggedStateEvidence{}, err
+	}
 	return evidence, nil
+}
+
+// consultEntityKeyConsistency applies the entity-key chain-consistency and
+// fork checks that draft 01 requires whenever the lifecycle log is consulted,
+// when the bound log method provides entity-key events.
+func (v *VerifiedDomain) consultEntityKeyConsistency(ctx context.Context) error {
+	provider, ok := v.logReader.(dnsidlog.EntityKeyEventProvider)
+	if !ok || v.record == nil {
+		return nil
+	}
+	events, err := provider.EntityKeyEvents(ctx, v.record.GovernanceID)
+	if err != nil {
+		return logVerificationError(err)
+	}
+	return v.checkServedChainConsistency(events, v.record.GovernanceID)
 }
 
 // VerifyLogEvidence performs an operation-time complete-history and
@@ -560,6 +600,9 @@ func (m *IdentityManager) LoadDomainLog(ctx context.Context, vd *VerifiedDomain)
 	events, err := vd.logReader.RebuildHistory(ctx, vd.domain)
 	if err != nil {
 		return nil, logVerificationError(err)
+	}
+	if err := vd.consultEntityKeyConsistency(ctx); err != nil {
+		return nil, err
 	}
 	return dnsidlog.NewDomainLog(vd.domain, events), nil
 }

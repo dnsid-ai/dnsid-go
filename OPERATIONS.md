@@ -473,6 +473,8 @@ Record-signing (entity) key rotation behavior:
 
 For a suspected record-signing-key compromise, use `ResetEntityKeyChain(dnsidlog.EntityKeyResetReasonKeyCompromise)` / `CommitEntityKeyReset` instead: the master key signs an `ENTITY_KEY_RESET` that replaces the whole chain, and verifiers reject records signed under the replaced chain by default. The master key never leaves offline custody except to sign master certificates, `ENTITY_KEY_RESET`, and (optionally) `REVOCATION` events.
 
+The signing-key chain lives in manager memory. After a process restart of an identity that has recorded entity-key events, call `RestoreEntityKeyChain` with the recorded lifecycle events **before** the first publication call: a manager without the restored chain would lazily establish a fresh chain rooted at the provider's active key, which diverges from the recorded chain and fails verification wherever the lifecycle log is consulted. The restored chain's current key must be the entity provider's active key, and the recorded master key must match the configured master provider.
+
 Operational-key rotation behavior:
 
 1. Generate a pending key with `KeyProvider.GenerateKey`.

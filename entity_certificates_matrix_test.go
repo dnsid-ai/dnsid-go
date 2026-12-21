@@ -1,11 +1,15 @@
 package dnsid
 
 import (
+	"crypto/ed25519"
+	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/lestrrat-go/jwx/v3/jwk"
 )
 
 const certTestGI = "example.com"
@@ -130,6 +134,17 @@ func TestParseEntityKeyCertificate_Rejections(t *testing.T) {
 	}{
 		{"not compact JWS", func(t *testing.T) string { return parts[0] + "." + parts[1] }},
 		{"padded signature segment", func(t *testing.T) string { return parts[0] + "." + parts[1] + "." + parts[2] + "=" }},
+		// Go's base64 decoder skips CR/LF even in strict mode; a segment with
+		// one would decode to the same bytes while being a byte-distinct,
+		// non-RFC7515 string.
+		{"newline inside signature segment", func(t *testing.T) string {
+			sig := parts[2]
+			return parts[0] + "." + parts[1] + "." + sig[:4] + "\n" + sig[4:]
+		}},
+		{"carriage return inside payload segment", func(t *testing.T) string {
+			payload := parts[1]
+			return parts[0] + "." + payload[:4] + "\r" + payload[4:] + "." + parts[2]
+		}},
 		{"empty payload segment", func(t *testing.T) string { return parts[0] + ".." + parts[2] }},
 		{"extra header member", func(t *testing.T) string {
 			return signArbitraryCertificate(t, master,
@@ -270,6 +285,48 @@ func TestEntityKeyCertificate_ValidateForPositionRejections(t *testing.T) {
 	}
 }
 
+// The certificate builders embed only the public form of the certified key,
+// even when a provider hands them private key material.
+func TestBuildCertificates_EmbedPublicKeyOnly(t *testing.T) {
+	master := GenerateEd25519KeyProvider()
+	masterKid, err := activeSigningKid(master)
+	if err != nil {
+		t.Fatalf("activeSigningKid: %v", err)
+	}
+	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatalf("generate: %v", err)
+	}
+	privateJWK, err := jwk.Import(priv)
+	if err != nil {
+		t.Fatalf("import: %v", err)
+	}
+	if err := privateJWK.Set("alg", "EdDSA"); err != nil {
+		t.Fatalf("set alg: %v", err)
+	}
+	compact, err := buildMasterCertificate(master, masterKid, privateJWK, certTestGI, time.Now().Truncate(time.Second))
+	if err != nil {
+		t.Fatalf("buildMasterCertificate: %v", err)
+	}
+	// The parse path rejects private members in crk: parsing succeeding proves
+	// the builder stripped them.
+	if _, err := parseEntityKeyCertificate(compact); err != nil {
+		t.Fatalf("certificate built from a private JWK does not parse as public: %v", err)
+	}
+	entity := GenerateEd25519KeyProvider()
+	entityKid, err := activeSigningKid(entity)
+	if err != nil {
+		t.Fatalf("activeSigningKid: %v", err)
+	}
+	succession, err := buildSuccessionCertificate(entity, entityKid, privateJWK, certTestGI, thumbOf(t, entity), time.Now().Truncate(time.Second))
+	if err != nil {
+		t.Fatalf("buildSuccessionCertificate: %v", err)
+	}
+	if _, err := parseEntityKeyCertificate(succession); err != nil {
+		t.Fatalf("succession certificate built from a private JWK does not parse as public: %v", err)
+	}
+}
+
 func TestSignedRecordInput_Vector(t *testing.T) {
 	input, err := signedRecordInput("v", []byte("ab"), "r")
 	if err != nil {
@@ -313,6 +370,8 @@ func TestParseRecordSignatureValue_Matrix(t *testing.T) {
 		"non-base64url signature": "no+pe:" + thumb,
 		"short thumbprint":        sig + ":" + base64.RawURLEncoding.EncodeToString([]byte("short")),
 		"padded thumbprint":       sig + ":" + base64.StdEncoding.EncodeToString(make([]byte, 32)),
+		"newline in signature":    sig[:4] + "\n" + sig[4:] + ":" + thumb,
+		"newline in thumbprint":   sig + ":" + thumb[:4] + "\n" + thumb[4:],
 	} {
 		t.Run(name, func(t *testing.T) {
 			if _, err := parseRecordSignatureValue(value); err == nil {

@@ -37,7 +37,7 @@ func VerifyKeySignature(key jwk.Key, payload []byte, result *KeySignature) bool
 VerifyKeySignature checks a provider's result against an independently trusted public JWK and the original payload. The nonempty kid must match, as must the JWK's alg if present. Supported signatures are Ed25519 \(EdDSA\) and raw 64\-byte P\-256 r || s \(ES256\). Do not prehash the payload.
 
 <a name="EntityKeyReset"></a>
-## type [EntityKeyReset](<https://github.com/dnsid-ai/dnsid-go/blob/main/entity_key_chain.go#L263-L280>)
+## type [EntityKeyReset](<https://github.com/dnsid-ai/dnsid-go/blob/main/entity_key_chain.go#L277-L294>)
 
 EntityKeyReset is a prepared signing\-key chain replacement: a pending new chain root, its master certificate, and the master\-signed ENTITY\_KEY\_RESET event. Record the event in the lifecycle log of every affected DNSid first, then commit with [IdentityManager.CommitEntityKeyReset](<https://docs.dnsid.ai/reference/go/dnsid#IdentityManager.CommitEntityKeyReset>) and republish the ek JWKS.
 
@@ -62,7 +62,7 @@ type EntityKeyReset struct {
 ```
 
 <a name="EntityKeyRotation"></a>
-## type [EntityKeyRotation](<https://github.com/dnsid-ai/dnsid-go/blob/main/entity_key_chain.go#L141-L157>)
+## type [EntityKeyRotation](<https://github.com/dnsid-ai/dnsid-go/blob/main/entity_key_chain.go#L151-L167>)
 
 EntityKeyRotation is a prepared entity\-key rotation: a pending successor key, the succession certificate issued by the current key, and the signed ENTITY\_KEY\_ROTATION event. Record the event in the lifecycle log of every affected DNSid first, then commit with [IdentityManager.CommitEntityKeyRotation](<https://docs.dnsid.ai/reference/go/dnsid#IdentityManager.CommitEntityKeyRotation>) and republish the ek JWKS.
 

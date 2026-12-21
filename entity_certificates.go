@@ -77,7 +77,9 @@ func decodeCertificateSegment(segment string, limit int, what string) ([]byte, e
 	if segment == "" {
 		return nil, fmt.Errorf("dnsid: certificate %s is empty", what)
 	}
-	if strings.ContainsAny(segment, "=+/") {
+	// Go's base64 decoder skips CR and LF even in strict mode; reject them
+	// explicitly so only the RFC 7515 unpadded base64url alphabet is accepted.
+	if strings.ContainsAny(segment, "=+/\r\n") {
 		return nil, fmt.Errorf("dnsid: certificate %s is not unpadded base64url", what)
 	}
 	decoded, err := base64.RawURLEncoding.Strict().DecodeString(segment)
@@ -350,7 +352,11 @@ func buildMasterCertificate(master KeyProvider, masterKid string, chainRoot jwk.
 	if err != nil {
 		return "", NewArgumentError("dnsid: master key thumbprint", err)
 	}
-	rootJSON, err := json.Marshal(chainRoot)
+	rootPublic, err := chainRoot.PublicKey()
+	if err != nil {
+		return "", fmt.Errorf("dnsid: deriving chain-root public key: %w", err)
+	}
+	rootJSON, err := json.Marshal(rootPublic)
 	if err != nil {
 		return "", fmt.Errorf("dnsid: encoding chain-root key: %w", err)
 	}
@@ -374,7 +380,11 @@ func buildSuccessionCertificate(entity KeyProvider, predecessorKid string, succe
 	if err != nil {
 		return "", NewArgumentError("dnsid: predecessor key thumbprint", err)
 	}
-	successorJSON, err := json.Marshal(successor)
+	successorPublic, err := successor.PublicKey()
+	if err != nil {
+		return "", fmt.Errorf("dnsid: deriving successor public key: %w", err)
+	}
+	successorJSON, err := json.Marshal(successorPublic)
 	if err != nil {
 		return "", fmt.Errorf("dnsid: encoding successor key: %w", err)
 	}

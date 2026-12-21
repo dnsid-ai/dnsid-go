@@ -2,6 +2,7 @@ package dnsid
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
@@ -31,6 +32,15 @@ type entityKeyChainState struct {
 
 func (s *entityKeyChainState) root() *entityChainEntry    { return &s.entries[0] }
 func (s *entityKeyChainState) current() *entityChainEntry { return &s.entries[len(s.entries)-1] }
+
+// snapshot returns a copy of the chain state that is safe to read after
+// entityChainMu is released: commits replace the manager's state and entries
+// slice instead of mutating what earlier snapshots still reference.
+func (s *entityKeyChainState) snapshot() *entityKeyChainState {
+	copied := *s
+	copied.entries = append([]entityChainEntry(nil), s.entries...)
+	return &copied
+}
 
 func publicJWKFor(kp KeyProvider, kid, role string) (jwk.Key, string, error) {
 	key := kp.JWK(kid)
@@ -76,14 +86,14 @@ func (m *IdentityManager) ensureEntityKeyChain() (*entityKeyChainState, error) {
 	m.entityChainMu.Lock()
 	defer m.entityChainMu.Unlock()
 	if m.entityChain != nil {
-		return m.entityChain, nil
+		return m.entityChain.snapshot(), nil
 	}
 	chain, err := m.establishEntityKeyChainLocked(time.Now().Truncate(time.Second))
 	if err != nil {
 		return nil, err
 	}
 	m.entityChain = chain
-	return chain, nil
+	return chain.snapshot(), nil
 }
 
 func (m *IdentityManager) establishEntityKeyChainLocked(issuedAt time.Time) (*entityKeyChainState, error) {
@@ -242,13 +252,17 @@ func (m *IdentityManager) CommitEntityKeyRotation(rotation *EntityKeyRotation) e
 	if err := m.entityKeys.Activate(rotation.NewKid); err != nil {
 		return NewArgumentError("dnsid: activating successor entity key", err)
 	}
-	chain.entries = append(chain.entries, entityChainEntry{
+	// Copy-on-write: snapshots handed out by ensureEntityKeyChain may still be
+	// read concurrently, so never mutate the entries slice in place.
+	next := chain.snapshot()
+	next.entries = append(next.entries, entityChainEntry{
 		kid:         rotation.NewKid,
 		key:         rotation.NewKey,
 		thumbprint:  rotation.NewThumbprint,
 		certCompact: rotation.SuccessionCertificate,
 		issuedAt:    rotation.Event.Timestamp,
 	})
+	m.entityChain = next
 	// The predecessor's public key stays served from the chain state; its
 	// private key is no longer needed.
 	_ = m.entityKeys.Supersede(rotation.previousKid)
@@ -398,6 +412,138 @@ func (m *IdentityManager) CommitEntityKeyReset(reset *EntityKeyReset) error {
 		}},
 	}
 	return nil
+}
+
+// RestoreEntityKeyChain rebuilds the publisher's in-memory signing-key chain
+// from this identity's recorded lifecycle events, for process restarts. The
+// chain state otherwise lives only in memory: without restoring it, the first
+// publication after a restart would lazily establish a NEW chain rooted at the
+// provider's active key, diverging from the recorded chain and failing
+// verification wherever the lifecycle log is consulted. events must include
+// the identity's ISSUANCE and every recorded ENTITY_KEY_ROTATION and
+// ENTITY_KEY_RESET (an EntityKeyEventProvider's EntityKeyEvents result
+// together with the ISSUANCE, or a full RebuildHistory slice). The restored
+// chain's current key must be the entity key provider's active key, and the
+// recorded master key must match the master key provider when one is
+// configured. It fails if a chain is already established.
+func (m *IdentityManager) RestoreEntityKeyChain(events []dnsidlog.LogEvent) error {
+	if m == nil {
+		return NewArgumentError("dnsid: nil IdentityManager", nil)
+	}
+	if err := m.requireLocalIdentity(); err != nil {
+		return err
+	}
+	if m.entityKeys == nil {
+		return NewArgumentError("dnsid: entity KeyProvider is required to restore a signing-key chain", nil)
+	}
+	governanceID := m.identity.GovernanceID
+	resolution, err := dnsidlog.ResolveEntityKeyChain(events, governanceID, issuanceChainRootFor(events, governanceID))
+	if err != nil {
+		return NewArgumentError("dnsid: recorded entity-key events do not resolve to a chain", err)
+	}
+	if resolution.Root == "" {
+		return NewArgumentError("dnsid: no recorded signing-key chain to restore", nil)
+	}
+	currentKid, err := activeSigningKid(m.entityKeys)
+	if err != nil {
+		return NewArgumentError("dnsid: invalid entity KeyProvider", err)
+	}
+	_, activeThumb, err := publicJWKFor(m.entityKeys, currentKid, "entity")
+	if err != nil {
+		return err
+	}
+	if activeThumb != resolution.CurrentThumbprint() {
+		return NewArgumentError("dnsid: entity KeyProvider's active key is not the recorded current record-signing key", nil)
+	}
+	masterKid, masterKey, masterThumb := recordedMasterKey(events, governanceID)
+	if masterKey == nil {
+		return NewArgumentError("dnsid: recorded events carry no master key to restore", nil)
+	}
+	if m.masterKeys != nil {
+		providerKid, err := activeSigningKid(m.masterKeys)
+		if err != nil {
+			return NewArgumentError("dnsid: invalid master KeyProvider", err)
+		}
+		_, providerThumb, err := publicJWKFor(m.masterKeys, providerKid, "master")
+		if err != nil {
+			return err
+		}
+		if providerThumb != masterThumb {
+			return NewArgumentError("dnsid: master KeyProvider does not hold the recorded master key", nil)
+		}
+		masterKid = providerKid
+	}
+	entries := make([]entityChainEntry, 0, len(resolution.Thumbprints))
+	for i, thumbprint := range resolution.Thumbprints {
+		key, cert, issuedAt, kid := recordedChainEntry(events, governanceID, thumbprint)
+		if key == nil || cert == "" {
+			return NewArgumentError(fmt.Sprintf("dnsid: recorded events carry no key material or certificate for chain member %q", thumbprint), nil)
+		}
+		if i == len(resolution.Thumbprints)-1 {
+			// The current key signs: bind it to the provider's kid.
+			kid = currentKid
+		}
+		entries = append(entries, entityChainEntry{
+			kid:         kid,
+			key:         key,
+			thumbprint:  thumbprint,
+			certCompact: cert,
+			issuedAt:    issuedAt,
+		})
+	}
+	m.entityChainMu.Lock()
+	defer m.entityChainMu.Unlock()
+	if m.entityChain != nil {
+		return NewArgumentError("dnsid: entity key chain is already established", nil)
+	}
+	m.entityChain = &entityKeyChainState{
+		masterKid:        masterKid,
+		masterKey:        masterKey,
+		masterThumbprint: masterThumb,
+		entries:          entries,
+	}
+	return nil
+}
+
+// recordedMasterKey returns the newest recorded master key for a governance
+// identifier: from the latest ENTITY_KEY_RESET, else the latest ISSUANCE.
+func recordedMasterKey(events []dnsidlog.LogEvent, governanceID string) (kid string, key jwk.Key, thumbprint string) {
+	for i := len(events) - 1; i >= 0; i-- {
+		event := events[i]
+		if !strings.EqualFold(event.GovernanceID, governanceID) || event.MasterPublicKey == nil {
+			continue
+		}
+		if event.Type == dnsidlog.LogEventEntityKeyReset || event.Type == dnsidlog.LogEventIssuance {
+			return event.MasterKid, event.MasterPublicKey, event.MasterThumbprint
+		}
+	}
+	return "", nil, ""
+}
+
+// recordedChainEntry locates one chain member's recorded key material,
+// certificate, recording time, and kid. The newest recording wins.
+func recordedChainEntry(events []dnsidlog.LogEvent, governanceID, thumbprint string) (key jwk.Key, cert string, issuedAt time.Time, kid string) {
+	for i := len(events) - 1; i >= 0; i-- {
+		event := events[i]
+		if !strings.EqualFold(event.GovernanceID, governanceID) {
+			continue
+		}
+		switch event.Type {
+		case dnsidlog.LogEventEntityKeyRotation:
+			if event.NewEntityThumbprint == thumbprint && event.NewEntityPublicKey != nil && event.SuccessionCertificate != "" {
+				return event.NewEntityPublicKey, event.SuccessionCertificate, event.Timestamp, event.NewEntityKid
+			}
+		case dnsidlog.LogEventEntityKeyReset:
+			if event.NewEntityThumbprint == thumbprint && event.NewEntityPublicKey != nil && event.MasterCertificate != "" {
+				return event.NewEntityPublicKey, event.MasterCertificate, event.Timestamp, event.NewEntityKid
+			}
+		case dnsidlog.LogEventIssuance:
+			if event.ChainRootThumbprint == thumbprint && event.InitialEntityThumbprint == thumbprint && event.InitialEntityPublicKey != nil && event.MasterCertificate != "" {
+				return event.InitialEntityPublicKey, event.MasterCertificate, event.Timestamp, event.InitialEntityKid
+			}
+		}
+	}
+	return nil, "", time.Time{}, ""
 }
 
 // servedEntityKeyJWK clones a public key for ek publication, stamping its

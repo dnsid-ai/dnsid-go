@@ -77,6 +77,15 @@ func (s *servedEntityKeys) locate(thumbprint string) *servedEntityKey {
 	return key
 }
 
+// signingKeys returns the served record-signing keys: the current key and
+// every superseded key, master excluded.
+func (s *servedEntityKeys) signingKeys() []*servedEntityKey {
+	keys := make([]*servedEntityKey, 0, len(s.superseded)+1)
+	keys = append(keys, s.current)
+	keys = append(keys, s.superseded...)
+	return keys
+}
+
 // thumbprints returns the set of all served key thumbprints, master
 // included.
 func (s *servedEntityKeys) thumbprints() map[string]bool {

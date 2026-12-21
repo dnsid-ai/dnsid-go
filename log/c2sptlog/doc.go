@@ -10,10 +10,12 @@
 // ENTITY_KEY_RESET), the master-signed REVOCATION path, or the extended
 // ISSUANCE fields (the accountable entity master public key material and the
 // chain-root master certificate). Its event envelope is frozen; writing an
-// entity-key event is rejected, extended ISSUANCE fields are not serialized,
-// and sg verification under record-signing keys absent from the live ek
-// endpoint fails closed because chain status cannot be established through
-// this method. A revision of this method covering them is planned (see
+// entity-key event is rejected, an ISSUANCE carrying the extended entity-key
+// fields is rejected rather than silently reduced (draft 01 publishers must
+// record ISSUANCE through a method that can carry the master anchor), and sg
+// verification under record-signing keys absent from the live ek endpoint
+// fails closed because chain status cannot be established through this
+// method. A revision of this method covering them is planned (see
 // SDKConformance KnownDeviations).
 //
 // The log method is "c2sp-tlog". An identity record references a stream with

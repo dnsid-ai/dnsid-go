@@ -13,6 +13,8 @@ type failingSigningProvider struct {
 
 func (p failingSigningProvider) Sign([]byte) (*KeySignature, error) { return nil, p.err }
 
+func (p failingSigningProvider) SignKey(string, []byte) (*KeySignature, error) { return nil, p.err }
+
 func TestSignRecordWithKeyProviderPreservesSigningError(t *testing.T) {
 	cause := errors.New("signer unavailable")
 	kp := failingSigningProvider{KeyProvider: GenerateES256KeyProvider(), err: cause}

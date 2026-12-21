@@ -668,6 +668,20 @@ func signRecordWithKeyProvider(r *TXTRecord, kp KeyProvider, chainRootThumbprint
 	if kp == nil {
 		return "", NewArgumentError("dnsid: nil KeyProvider", nil)
 	}
+	kid, err := activeSigningKid(kp)
+	if err != nil {
+		return "", NewArgumentError("dnsid: invalid KeyProvider", err)
+	}
+	return signRecordWithChainKey(r, kp, kid, chainRootThumbprint)
+}
+
+// signRecordWithChainKey is signRecordWithKeyProvider pinned to one signing
+// key by kid, so a concurrent rotation or reset commit cannot swap the key
+// between chain-state snapshot and signing: the stale kid fails closed.
+func signRecordWithChainKey(r *TXTRecord, kp KeyProvider, kid, chainRootThumbprint string) (string, error) {
+	if kp == nil {
+		return "", NewArgumentError("dnsid: nil KeyProvider", nil)
+	}
 	if err := r.validateRequiredTags(false); err != nil {
 		return "", err
 	}
@@ -676,9 +690,9 @@ func signRecordWithKeyProvider(r *TXTRecord, kp KeyProvider, chainRootThumbprint
 	if err := validateTXTTagSyntax(tags); err != nil {
 		return "", err
 	}
-	signingKey := kp.JWK()
+	signingKey := kp.JWK(kid)
 	if signingKey == nil {
-		return "", NewArgumentError("dnsid: KeyProvider has no active key", nil)
+		return "", NewArgumentError(fmt.Sprintf("dnsid: record-signing key %q not found", kid), nil)
 	}
 	signingKeyThumbprint, err := (&JWK{key: signingKey}).Thumbprint()
 	if err != nil {
@@ -688,7 +702,7 @@ func signRecordWithKeyProvider(r *TXTRecord, kp KeyProvider, chainRootThumbprint
 	if err != nil {
 		return "", NewArgumentError("dnsid: building signed record input", err)
 	}
-	sig, err := kp.Sign(input)
+	sig, err := kp.SignKey(kid, input)
 	if err != nil {
 		return "", fmt.Errorf("dnsid: record signing failed: %w", err)
 	}

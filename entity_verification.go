@@ -5,12 +5,32 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/dnsid-ai/dnsid-go/internal/httputil"
 	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
 	"github.com/lestrrat-go/jwx/v3/jwk"
 )
+
+// issuanceChainRootFor returns the ISSUANCE-recorded chain-root thumbprint for
+// a governance identifier: the seed for replaying the entity-key events when
+// no ENTITY_KEY_RESET is recorded. The newest matching ISSUANCE wins; an
+// ISSUANCE recorded before the chain-root extension falls back to its initial
+// entity key, which is that identity's chain root.
+func issuanceChainRootFor(events []dnsidlog.LogEvent, governanceID string) string {
+	for i := len(events) - 1; i >= 0; i-- {
+		event := events[i]
+		if event.Type != dnsidlog.LogEventIssuance || !strings.EqualFold(event.GovernanceID, governanceID) {
+			continue
+		}
+		if event.ChainRootThumbprint != "" {
+			return event.ChainRootThumbprint
+		}
+		return event.InitialEntityThumbprint
+	}
+	return ""
+}
 
 // verifiedRecordSignature is the outcome of draft 01 sg verification: the
 // signing key, the validated chain root, the entity key set that verified it,
@@ -172,9 +192,9 @@ func (m *IdentityManager) verifyRecordSignatureFromLog(ctx context.Context, rec 
 	if err := verifyParsedRecordSignature(rec, parsed, key, rootThumb); err != nil {
 		return nil, err
 	}
-	resolution, err := dnsidlog.ResolveEntityKeyChain(events, rec.GovernanceID, "")
+	resolution, err := dnsidlog.ResolveEntityKeyChain(events, rec.GovernanceID, issuanceChainRootFor(events, rec.GovernanceID))
 	if err != nil {
-		return nil, logVerificationError(err)
+		return nil, entityKeyResolutionError(err)
 	}
 	status, replaced := resolution.Status(parsed.thumbprint)
 	result := &verifiedRecordSignature{
@@ -185,6 +205,15 @@ func (m *IdentityManager) verifyRecordSignatureFromLog(ctx context.Context, rec 
 		chainRootThumbprint:  rootThumb,
 		chainStatus:          status,
 		fromLog:              true,
+	}
+	// The log fallback is reached only after the served ek set parsed: keep it
+	// so Key Role Separation and the served-master binding checks still apply.
+	if served, parseErr := parseServedEntityKeys(set); parseErr == nil {
+		result.served = served
+		if served.master.thumbprint == parsed.thumbprint {
+			// The master key must not equal any record-signing key.
+			return nil, ownerSignatureError(ErrOwnerSignatureChainInvalid)
+		}
 	}
 	switch status {
 	case EntityKeyStatusCurrent, EntityKeyStatusSuperseded:
@@ -237,21 +266,53 @@ func recordedEntityKeyMaterial(events []dnsidlog.LogEvent, thumbprint string) (j
 	return nil, ""
 }
 
+// entityKeyResolutionError surfaces a chain-resolution failure with its
+// entity-key verification code (ENTITY_KEY_FORK, ENTITY_KEY_INCONSISTENT)
+// preserved instead of the generic log-error code.
+func entityKeyResolutionError(err error) error {
+	var coded *dnsidlog.VerificationError
+	if errors.As(err, &coded) {
+		switch coded.Code() {
+		case dnsidlog.VerificationCodeEntityKeyFork:
+			return NewVerificationError(VerificationCodeEntityKeyFork, false, coded.Message(), err)
+		case dnsidlog.VerificationCodeEntityKeyInconsistent:
+			return NewVerificationError(VerificationCodeEntityKeyInconsistent, false, coded.Message(), err)
+		}
+	}
+	return logVerificationError(err)
+}
+
 // checkServedChainConsistency applies the chain-consistency and fork checks
 // that run whenever the lifecycle log is consulted: the recorded entity-key
 // events must replay to a single linear chain whose root and current key are
 // consistent with what the ek endpoint served during verification.
 func (v *VerifiedDomain) checkServedChainConsistency(events []dnsidlog.LogEvent, governanceID string) error {
-	resolution, err := dnsidlog.ResolveEntityKeyChain(events, governanceID, "")
+	resolution, err := dnsidlog.ResolveEntityKeyChain(events, governanceID, issuanceChainRootFor(events, governanceID))
 	if err != nil {
-		return logVerificationError(err)
+		return entityKeyResolutionError(err)
 	}
 	if resolution.Root == "" {
-		// No recorded entity-key events to cross-check.
+		// Nothing recorded to cross-check: the log carries neither an ISSUANCE
+		// chain root nor entity-key events for this governance identifier.
 		return nil
 	}
+	// Every signing key served at ek must be a member of the recorded current
+	// chain: a served key with no recorded authorization is a divergence and a
+	// compromise indicator. (The log may be ahead of the endpoint mid-rotation,
+	// never behind it: events are recorded before the JWKS changes.)
+	if v.recordSigningKeySet != nil {
+		if served, parseErr := parseServedEntityKeys(v.recordSigningKeySet.Raw()); parseErr == nil {
+			for _, key := range served.signingKeys() {
+				if status, _ := resolution.Status(key.thumbprint); status == EntityKeyStatusUnknown {
+					return NewVerificationError(VerificationCodeEntityKeyFork, false,
+						"dnsid: served signing-key chain diverges from the recorded entity-key events", nil)
+				}
+			}
+		}
+	}
 	if v.entityKeyFromLog {
-		// Log-resolved keys were already classified against this resolution.
+		// The log-resolved signing key was already classified against this
+		// resolution, and its chain root may legitimately predate a reset.
 		return nil
 	}
 	if v.chainRootThumbprint != resolution.Root {

@@ -974,7 +974,7 @@ const (
 ```
 
 <a name="RegistryRevoker"></a>
-## type [RegistryRevoker](<https://github.com/dnsid-ai/dnsid-go/blob/main/log.go#L490-L492>)
+## type [RegistryRevoker](<https://github.com/dnsid-ai/dnsid-go/blob/main/log.go#L512-L514>)
 
 RegistryRevoker is the registry capability required for managed revocation.
 

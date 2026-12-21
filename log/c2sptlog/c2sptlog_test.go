@@ -1190,7 +1190,11 @@ func TestPrepareAndAppendExactPublicEntry(t *testing.T) {
 	}
 }
 
-func TestIdentityManagerGeneratesPublicIssuanceThroughPreparedValidation(t *testing.T) {
+// Draft 01 ISSUANCE records the master key material and chain-root master
+// certificate, which this frozen method revision's envelope cannot carry:
+// recording a silently reduced event would leave the publisher believing the
+// master anchor was recorded. The write must fail closed.
+func TestIdentityManagerPublicIssuanceFailsClosedOnExtendedEntityKeyFields(t *testing.T) {
 	appender := &memoryAppender{}
 	registry := dnsidlog.NewLogRegistry()
 	if err := Register(registry, WithAppender(appender)); err != nil {
@@ -1207,21 +1211,13 @@ func TestIdentityManagerGeneratesPublicIssuanceThroughPreparedValidation(t *test
 	if err != nil {
 		t.Fatalf("NewIdentityManager: %v", err)
 	}
-	ref, err := manager.GenerateIssuanceEvent(context.Background())
-	if err != nil {
-		t.Fatalf("GenerateIssuanceEvent: %v", err)
+	if _, err := manager.GenerateIssuanceEvent(context.Background()); err == nil {
+		t.Fatal("extended draft 01 ISSUANCE was recorded through the frozen c2sp-tlog envelope")
+	} else if !strings.Contains(err.Error(), "frozen method revision") {
+		t.Fatalf("GenerateIssuanceEvent error = %v, want frozen-revision rejection", err)
 	}
-	if ref != "c2sp-tlog:public:https://tlog.example.com/dnsid#identity-01@0" {
-		t.Fatalf("ref = %q", ref)
-	}
-	if len(appender.entries) != 1 {
-		t.Fatalf("appended entries = %d, want 1", len(appender.entries))
-	}
-	entry := string(appender.entries[0])
-	for _, field := range []string{`"method":"c2sp-tlog"`, `"seq":0`, `"ae":`, `"op":`} {
-		if !strings.Contains(entry, field) {
-			t.Fatalf("generated ISSUANCE missing %s: %s", field, entry)
-		}
+	if len(appender.entries) != 0 {
+		t.Fatalf("appended entries = %d, want none for a rejected write", len(appender.entries))
 	}
 }
 

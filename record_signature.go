@@ -56,7 +56,9 @@ func parseRecordSignatureValue(value string) (*parsedRecordSignature, error) {
 	if sigComponent == "" || thumbprint == "" {
 		return nil, fmt.Errorf("dnsid: sg value has an empty component")
 	}
-	if strings.ContainsAny(sigComponent, "=+/") {
+	// Go's base64 decoder skips CR and LF even in strict mode; reject them
+	// explicitly so only unpadded base64url is accepted.
+	if strings.ContainsAny(sigComponent, "=+/\r\n") {
 		return nil, fmt.Errorf("dnsid: sg signature is not unpadded base64url")
 	}
 	sig, err := base64.RawURLEncoding.Strict().DecodeString(sigComponent)
@@ -72,7 +74,7 @@ func parseRecordSignatureValue(value string) (*parsedRecordSignature, error) {
 // validateThumbprintSyntax checks that a value is a base64url-encoded SHA-256
 // JWK thumbprint (RFC 7638): the unpadded encoding of 32 octets.
 func validateThumbprintSyntax(thumbprint string) error {
-	if strings.ContainsAny(thumbprint, "=+/") {
+	if strings.ContainsAny(thumbprint, "=+/\r\n") {
 		return fmt.Errorf("dnsid: thumbprint is not unpadded base64url")
 	}
 	decoded, err := base64.RawURLEncoding.Strict().DecodeString(thumbprint)

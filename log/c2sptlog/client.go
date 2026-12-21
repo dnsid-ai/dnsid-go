@@ -572,21 +572,36 @@ func verifyBilateralBinding(events []dnsidlog.LogEvent, input dnsidlog.Bilateral
 	if err != nil {
 		return dnsidlog.BilateralBinding{}, fmt.Errorf("dnsid: c2sp-tlog ISSUANCE entity key thumbprint failed: %w", err)
 	}
-	// The ISSUANCE-recorded entity key is the signing-key chain root at
-	// issuance. When the verifier supplies the validated chain root, the
-	// binding compares against it, so record-signing-key rotations do not
-	// break the binding; this method's events do not carry the master key, so
-	// the base specification's master-key comparison is approximated by the
-	// chain root (a known deviation of this frozen method revision).
-	recordKey := input.ChainRootKey
-	if recordKey == nil {
-		recordKey = input.EntityKey
+	var rootThumb, signingThumb string
+	if input.ChainRootKey != nil {
+		if rootThumb, err = thumbprint(input.ChainRootKey); err != nil {
+			return dnsidlog.BilateralBinding{}, fmt.Errorf("dnsid: c2sp-tlog record chain-root key thumbprint failed: %w", err)
+		}
 	}
-	recordEntityThumb, err := thumbprint(recordKey)
-	if err != nil {
-		return dnsidlog.BilateralBinding{}, fmt.Errorf("dnsid: c2sp-tlog record entity key thumbprint failed: %w", err)
+	if input.EntityKey != nil {
+		if signingThumb, err = thumbprint(input.EntityKey); err != nil {
+			return dnsidlog.BilateralBinding{}, fmt.Errorf("dnsid: c2sp-tlog record entity key thumbprint failed: %w", err)
+		}
 	}
-	if entityThumb != recordEntityThumb {
+	if rootThumb == "" && signingThumb == "" {
+		return dnsidlog.BilateralBinding{}, fmt.Errorf("dnsid: c2sp-tlog binding input carries no record-signing key for %s", input.Domain)
+	}
+	matched := false
+	if genesis.ChainRootThumbprint != "" {
+		// The event carries the recorded chain root (a reader that preserves
+		// full events): compare it against the validated chain root directly.
+		matched = genesis.ChainRootThumbprint == rootThumb ||
+			(rootThumb == "" && genesis.ChainRootThumbprint == signingThumb)
+	} else {
+		// This frozen method revision's envelope carries only the record-signing
+		// key current at issuance, not the chain root or master key: the base
+		// specification's master-key comparison is approximated by matching the
+		// recorded key against the validated chain root or the current signing
+		// key (a known deviation; an intermediate chain member recorded by a
+		// post-rotation ISSUANCE cannot be matched).
+		matched = entityThumb == rootThumb || entityThumb == signingThumb
+	}
+	if !matched {
 		return dnsidlog.BilateralBinding{}, fmt.Errorf("dnsid: c2sp-tlog ISSUANCE entity key does not match record ek for %s", input.Domain)
 	}
 	if genesis.MasterPublicKey != nil && input.MasterKey != nil {

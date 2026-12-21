@@ -933,7 +933,7 @@ func (m *IdentityManager) CreateTXTRecord() (*TXTRecord, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err := signRecordWithKeyProvider(rec, m.entityKeys, chain.root().thumbprint); err != nil {
+	if _, err := signRecordWithChainKey(rec, m.entityKeys, chain.current().kid, chain.root().thumbprint); err != nil {
 		return nil, err
 	}
 	return rec, nil
@@ -1281,11 +1281,14 @@ func (m *IdentityManager) verifyReusableDomain(ctx context.Context, normalized s
 	set, jwksCert = sigResult.set, sigResult.tlsCert
 	signingJWK := &JWK{key: sigResult.signingKey}
 	signingKeyThumbprint := sigResult.signingKeyThumbprint
-	// Key Role Separation: every served ek key (master included) must be
+	// Key Role Separation: every served ek key (master included) and the
+	// record-signing key (even when log-resolved and no longer served) must be
 	// distinct from the ku operational key.
 	ekThumbprints := map[string]bool{signingKeyThumbprint: true}
 	if sigResult.served != nil {
-		ekThumbprints = sigResult.served.thumbprints()
+		for thumbprint := range sigResult.served.thumbprints() {
+			ekThumbprints[thumbprint] = true
+		}
 	}
 	type identityResult struct {
 		vd          *VerifiedDomain
