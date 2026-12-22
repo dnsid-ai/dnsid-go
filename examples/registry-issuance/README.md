@@ -4,24 +4,17 @@ One program registers an operational Ed25519 key, countersigns ISSUANCE, submits
 it through the registry, and verifies log inclusion and both lifecycle signatures.
 The registration remains on the server. Use an unused FQDN for each new run.
 
-All example-owned API differences are in the `switch` in [main.go](main.go):
+Both versions use the same call in [main.go](main.go) without a creation
+idempotency key:
 
 ```go
-switch *api {
-case "v1":
-    kid, _ := provider.JWK().KeyID()
-    request.Managed = true
-    issuanceKey = "issuance-" + kid
-    agent, err = client.CreateAgentWithIdempotencyKey(ctx, request, "create-"+kid)
-case "v2":
-    agent, err = client.CreateAgent(ctx, request)
-}
+agent, err := client.CreateAgent(ctx, request)
 ```
 
 The example validates and countersigns the exact bytes in `agent.IssuanceEntry`.
 On v1 it uses the returned `IssuanceIdempotencyKey` when present and calls
-`PrepareIssuance` if creation omitted the entry. Never use the creation key for
-submission. On v2, creation includes the entry and submission uses no key.
+`PrepareIssuance` if creation omitted the entry. On v2, creation includes
+the entry and submission uses no key.
 Submit during `PROVISIONING`; DNS publication follows submission.
 Hosted v1 Live instead waits for authenticated `VERIFIED` and recovers the
 accepted entry at `READY`.

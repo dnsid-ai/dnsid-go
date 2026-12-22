@@ -63,18 +63,13 @@ func run() error {
 	defer cancel()
 
 	request := &dnsid.CreateAgentRequest{Domain: domain, Name: "Go issuance example", PublicKey: provider.JWK()}
-	var agent *dnsid.CreateAgentResponse
 	var issuanceKey string
-	switch *api {
-	case "v1":
+	if *api == "v1" {
 		kid, _ := provider.JWK().KeyID()
 		request.Managed = true
 		issuanceKey = "issuance-" + kid
-		agent, err = client.CreateAgentWithIdempotencyKey(ctx, request, "create-"+kid)
-	case "v2":
-		// V2 is always registry-managed and uses no transport idempotency keys.
-		agent, err = client.CreateAgent(ctx, request)
 	}
+	agent, err := client.CreateAgent(ctx, request)
 	if err != nil {
 		return fmt.Errorf("creating registration (do not blindly retry an uncertain outcome): %w", err)
 	}
