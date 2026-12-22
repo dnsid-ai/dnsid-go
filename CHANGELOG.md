@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.56.0] - 2026-12-22
+
+### Features
+
+- feat: specify compliance branch ([#227](https://github.com/dnsid-ai/dnsid-go/pull/227))
+
+### Documentation
+
+- docs: use one unkeyed registration call for v1 and v2 in the issuance example ([#225](https://github.com/dnsid-ai/dnsid-go/pull/225))
+
 ## [0.55.0] - 2026-12-22
 
 ### Features
