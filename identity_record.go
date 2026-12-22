@@ -660,8 +660,25 @@ func parseTXTRecord(txt string, requireSignature bool) (*TXTRecord, error) {
 	}, nil
 }
 
-// signRecordWithKeyProvider signs r with kp's active key and sets sg=.
-func signRecordWithKeyProvider(r *TXTRecord, kp KeyProvider) (string, error) {
+// signRecordWithKeyProvider signs r with kp's active key and sets sg=. The
+// signature covers the draft 01 signed record input, which binds the
+// signing-key chain root by thumbprint, and the sg value carries the signing
+// key's thumbprint as its second component.
+func signRecordWithKeyProvider(r *TXTRecord, kp KeyProvider, chainRootThumbprint string) (string, error) {
+	if kp == nil {
+		return "", NewArgumentError("dnsid: nil KeyProvider", nil)
+	}
+	kid, err := activeSigningKid(kp)
+	if err != nil {
+		return "", NewArgumentError("dnsid: invalid KeyProvider", err)
+	}
+	return signRecordWithChainKey(r, kp, kid, chainRootThumbprint)
+}
+
+// signRecordWithChainKey is signRecordWithKeyProvider pinned to one signing
+// key by kid, so a concurrent rotation or reset commit cannot swap the key
+// between chain-state snapshot and signing: the stale kid fails closed.
+func signRecordWithChainKey(r *TXTRecord, kp KeyProvider, kid, chainRootThumbprint string) (string, error) {
 	if kp == nil {
 		return "", NewArgumentError("dnsid: nil KeyProvider", nil)
 	}
@@ -673,7 +690,19 @@ func signRecordWithKeyProvider(r *TXTRecord, kp KeyProvider) (string, error) {
 	if err := validateTXTTagSyntax(tags); err != nil {
 		return "", err
 	}
-	sig, err := kp.Sign(r.CanonicalContent())
+	signingKey := kp.JWK(kid)
+	if signingKey == nil {
+		return "", NewArgumentError(fmt.Sprintf("dnsid: record-signing key %q not found", kid), nil)
+	}
+	signingKeyThumbprint, err := (&JWK{key: signingKey}).Thumbprint()
+	if err != nil {
+		return "", NewArgumentError("dnsid: record-signing key thumbprint", err)
+	}
+	input, err := signedRecordInput(r.Version, r.CanonicalContent(), chainRootThumbprint)
+	if err != nil {
+		return "", NewArgumentError("dnsid: building signed record input", err)
+	}
+	sig, err := kp.SignKey(kid, input)
 	if err != nil {
 		return "", fmt.Errorf("dnsid: record signing failed: %w", err)
 	}
@@ -683,11 +712,11 @@ func signRecordWithKeyProvider(r *TXTRecord, kp KeyProvider) (string, error) {
 	if !sig.Alg.Valid() {
 		return "", NewArgumentError(fmt.Sprintf("dnsid: unsupported JOSE alg %q", sig.Alg), nil)
 	}
-	encoded, err := encodeRecordSignatureForProfile(r.Version, sig.Alg, sig.Signature)
+	encoded, err := encodeRecordSignatureForProfile(r.Version, sig.Alg, sig.Signature, signingKeyThumbprint)
 	if err != nil {
 		return "", NewArgumentError("dnsid: encoding record signature", err)
 	}
-	keyAlg, ok := jwkAlg(kp.JWK())
+	keyAlg, ok := jwkAlg(signingKey)
 	if !ok || !keyAlg.Valid() {
 		return "", NewArgumentError("dnsid: draft 01 record-signing key must include alg", nil)
 	}

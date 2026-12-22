@@ -132,8 +132,9 @@ For first publication, use the documented initial-setup route: open the existing
 operational key with `config.OperationalKeyProviderFrom` and inject it as
 `config.Dependencies.KeyProvider`. The caller owns the injected provider's cleanup
 and binding checks; this setup manager does not establish authenticated application
-startup. Client-controlled publication needs the entity key to sign the canonical
-record; registry-managed publication waits for and verifies publication. After
+startup. Client-controlled publication needs the entity key (and the master key,
+via `master_key_path` / `config.Dependencies.MasterKeyProvider`) to sign the
+canonical record; registry-managed publication waits for and verifies publication. After
 publication, construct normally for established application signing. See
 [configuration](config/README.md) for the setup distinction and optional AWS/GCP
 existing-key imports and settings. Cloud configuration opening never generates

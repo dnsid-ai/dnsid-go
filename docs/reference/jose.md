@@ -105,8 +105,8 @@ func (fakeLogReader) RebuildHistory(context.Context, string) ([]dnsidlog.LogEven
 // Example mints a DNSid JWT as agent.example and verifies it as
 // relying-party.example, entirely offline.
 func main() {
-	// The agent's identity: its domain, governing organization, entity
-	// record-signing key, and operational key.
+	// The agent's identity: its domain, governing organization, master key,
+	// entity record-signing key, and operational key.
 	agentKey := dnsid.GenerateES256KeyProvider()
 	issuer, err := dnsid.NewIdentityManager(dnsid.Config{Identity: &dnsid.IdentityConfig{
 		Domain:       "agent.example",
@@ -115,7 +115,7 @@ func main() {
 		StatusURL:    "https://agent.example/.well-known/dnsid/status.json",
 		KeyURL:       "https://agent.example/ku.json",
 		EntityKeyURL: "https://agent.example/ek.json",
-	}}, agentKey, dnsid.WithEntityKeyProvider(dnsid.GenerateES256KeyProvider()))
+	}}, agentKey, dnsid.WithEntityKeyProvider(dnsid.GenerateES256KeyProvider()), dnsid.WithMasterKeyProvider(dnsid.GenerateEd25519KeyProvider()))
 	if err != nil {
 		panic(err)
 	}

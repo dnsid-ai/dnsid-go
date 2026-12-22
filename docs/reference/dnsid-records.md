@@ -27,6 +27,15 @@ func ParseLogRef(lr string) (method, entryRef string, err error)
 
 ParseLogRef splits an lr= log reference of the form "method:entryRef" into its method and entry\-reference parts. It returns a \*ParseError for malformed references or invalid method names.
 
+<a name="VerifyRecordSignatureWithJWKS"></a>
+## func [VerifyRecordSignatureWithJWKS](<https://github.com/dnsid-ai/dnsid-go/blob/main/record_signature.go#L149>)
+
+```go
+func VerifyRecordSignatureWithJWKS(r *TXTRecord, set jwk.Set) error
+```
+
+VerifyRecordSignatureWithJWKS verifies a record's sg value against a served entity key set with no lifecycle\-log fallback: the signing key and every certificate of its chain must be served in the set.
+
 <a name="DNSRecord"></a>
 ## type [DNSRecord](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L298-L303>)
 
@@ -53,7 +62,7 @@ type JWK struct {
 ```
 
 <a name="JWK.Alg"></a>
-### func \(\*JWK\) [Alg](<https://github.com/dnsid-ai/dnsid-go/blob/main/jwks_wrapper.go#L198>)
+### func \(\*JWK\) [Alg](<https://github.com/dnsid-ai/dnsid-go/blob/main/jwks_wrapper.go#L219>)
 
 ```go
 func (k *JWK) Alg() JoseAlg
@@ -62,7 +71,7 @@ func (k *JWK) Alg() JoseAlg
 Alg returns the key's effective signing algorithm, deriving it from kty/crv when the JWK alg member is absent.
 
 <a name="JWK.Kid"></a>
-### func \(\*JWK\) [Kid](<https://github.com/dnsid-ai/dnsid-go/blob/main/jwks_wrapper.go#L187>)
+### func \(\*JWK\) [Kid](<https://github.com/dnsid-ai/dnsid-go/blob/main/jwks_wrapper.go#L208>)
 
 ```go
 func (k *JWK) Kid() string
@@ -71,7 +80,7 @@ func (k *JWK) Kid() string
 Kid returns the key's kid value, or empty string if unset.
 
 <a name="JWK.Raw"></a>
-### func \(\*JWK\) [Raw](<https://github.com/dnsid-ai/dnsid-go/blob/main/jwks_wrapper.go#L258>)
+### func \(\*JWK\) [Raw](<https://github.com/dnsid-ai/dnsid-go/blob/main/jwks_wrapper.go#L279>)
 
 ```go
 func (k *JWK) Raw() jwk.Key
@@ -80,7 +89,7 @@ func (k *JWK) Raw() jwk.Key
 Raw returns the underlying jwk.Key.
 
 <a name="JWK.SignatureAlg"></a>
-### func \(\*JWK\) [SignatureAlg](<https://github.com/dnsid-ai/dnsid-go/blob/main/jwks_wrapper.go#L215>)
+### func \(\*JWK\) [SignatureAlg](<https://github.com/dnsid-ai/dnsid-go/blob/main/jwks_wrapper.go#L236>)
 
 ```go
 func (k *JWK) SignatureAlg(profile string) (JoseAlg, error)
@@ -89,7 +98,7 @@ func (k *JWK) SignatureAlg(profile string) (JoseAlg, error)
 SignatureAlg returns the signing algorithm allowed by the selected identity\-record profile. Unlike [JWK.Alg](<#JWK.Alg>), draft profiles require an explicit alg member that is consistent with the key type. An empty profile selects [DefaultPublishProfile](<https://docs.dnsid.ai/reference/go/dnsid#DefaultPublishProfile>).
 
 <a name="JWK.Thumbprint"></a>
-### func \(\*JWK\) [Thumbprint](<https://github.com/dnsid-ai/dnsid-go/blob/main/jwks_wrapper.go#L173>)
+### func \(\*JWK\) [Thumbprint](<https://github.com/dnsid-ai/dnsid-go/blob/main/jwks_wrapper.go#L194>)
 
 ```go
 func (k *JWK) Thumbprint() (string, error)
@@ -98,7 +107,7 @@ func (k *JWK) Thumbprint() (string, error)
 Thumbprint returns the RFC 7638 SHA\-256 thumbprint of this key, base64url\-unpadded encoded.
 
 <a name="JWK.Use"></a>
-### func \(\*JWK\) [Use](<https://github.com/dnsid-ai/dnsid-go/blob/main/jwks_wrapper.go#L239>)
+### func \(\*JWK\) [Use](<https://github.com/dnsid-ai/dnsid-go/blob/main/jwks_wrapper.go#L260>)
 
 ```go
 func (k *JWK) Use() string
@@ -163,7 +172,7 @@ func (j *JWKS) KeyByID(kid string) *JWK
 KeyByID returns the key with the given kid, or nil if not found. This is an unfiltered lookup; the returned key may have use=enc or any other use value. Callers that want a signing\-eligible key should filter the result against SigningKeys\(\) or check Use\(\) themselves.
 
 <a name="JWKS.Raw"></a>
-### func \(\*JWKS\) [Raw](<https://github.com/dnsid-ai/dnsid-go/blob/main/jwks_wrapper.go#L249>)
+### func \(\*JWKS\) [Raw](<https://github.com/dnsid-ai/dnsid-go/blob/main/jwks_wrapper.go#L270>)
 
 ```go
 func (j *JWKS) Raw() jwk.Set

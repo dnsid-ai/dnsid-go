@@ -21,7 +21,7 @@ func TestConstruct_ConfigSelectedRejectsMissingOrCorruptPublication(t *testing.T
 	}
 	identity := &dnsid.IdentityConfig{Domain: "agent.example.com", GovernanceID: "example.com", LogRef: "algorand:ADDR", StatusURL: "https://agent.example.com/status.json", KeyURL: "https://agent.example.com/ku.json", EntityKeyURL: "https://example.com/ek.json", PolicyFlags: []dnsid.PolicyFlag{"logchk"}}
 	owner := dnsid.GenerateES256KeyProvider()
-	established, err := dnsid.NewIdentityManager(dnsid.Config{Identity: identity}, key, dnsid.WithEntityKeyProvider(owner))
+	established, err := dnsid.NewIdentityManager(dnsid.Config{Identity: identity}, key, dnsid.WithEntityKeyProvider(owner), dnsid.WithMasterKeyProvider(dnsid.GenerateEd25519KeyProvider()))
 	if err != nil {
 		t.Fatal(err)
 	}

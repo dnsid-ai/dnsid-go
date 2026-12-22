@@ -43,7 +43,7 @@ Loaders parse; constructors default. Each Load function returns only the fields 
 
 
 <a name="Construct"></a>
-## func [Construct](<https://github.com/dnsid-ai/dnsid-go/blob/main/config/config.go#L376>)
+## func [Construct](<https://github.com/dnsid-ai/dnsid-go/blob/main/config/config.go#L394>)
 
 ```go
 func Construct(ctx context.Context, loaded Loaded, deps Dependencies) (*dnsid.IdentityManager, error)
@@ -52,7 +52,7 @@ func Construct(ctx context.Context, loaded Loaded, deps Dependencies) (*dnsid.Id
 Construct builds an IdentityManager from a merged Loaded and the caller's dependencies. Caller dependencies win: LogRegistry is built from LogTrust only when deps.LogRegistry is nil, and key providers are built from KeySource only when Dnsid.Identity is present and the corresponding provider is nil. loaded.Dnsid is validated first so invalid configuration never triggers a key\-file read or policy fetch; dnsid.NewIdentityManager then applies every default and validation. Configuration\-selected operational keys must match fresh, verified local publication before return; missing or invalid publication fails closed. Initial setup can inject its operational provider and is responsible for its own binding checks.
 
 <a name="IdentityManagerFromDnsid"></a>
-## func [IdentityManagerFromDnsid](<https://github.com/dnsid-ai/dnsid-go/blob/main/config/config.go#L546>)
+## func [IdentityManagerFromDnsid](<https://github.com/dnsid-ai/dnsid-go/blob/main/config/config.go#L574>)
 
 ```go
 func IdentityManagerFromDnsid(ctx context.Context, dir string, overlay dnsid.Config, deps Dependencies) (*dnsid.IdentityManager, error)
@@ -61,7 +61,7 @@ func IdentityManagerFromDnsid(ctx context.Context, dir string, overlay dnsid.Con
 IdentityManagerFromDnsid is Construct\(Merge\(LoadCliDirectory\(dir\), \{Dnsid: overlay\}\), deps\). An empty dir reads \~/.dnsid.
 
 <a name="IdentityManagerFromEnvironment"></a>
-## func [IdentityManagerFromEnvironment](<https://github.com/dnsid-ai/dnsid-go/blob/main/config/config.go#L536>)
+## func [IdentityManagerFromEnvironment](<https://github.com/dnsid-ai/dnsid-go/blob/main/config/config.go#L564>)
 
 ```go
 func IdentityManagerFromEnvironment(ctx context.Context, getenv func(string) string, overlay dnsid.Config, deps Dependencies) (*dnsid.IdentityManager, error)
@@ -70,7 +70,7 @@ func IdentityManagerFromEnvironment(ctx context.Context, getenv func(string) str
 IdentityManagerFromEnvironment is Construct\(Merge\(LoadEnvironment\(getenv\), \{Dnsid: overlay\}\), deps\). A nil getenv reads the process environment. With no DNSID\_DOMAIN the result is a verification\-only manager; under \`dnsid local run\`, DNSID\_CONFIG\_DIR supplies the key files.
 
 <a name="LogRegistryFromTrust"></a>
-## func [LogRegistryFromTrust](<https://github.com/dnsid-ai/dnsid-go/blob/main/config/config.go#L487>)
+## func [LogRegistryFromTrust](<https://github.com/dnsid-ai/dnsid-go/blob/main/config/config.go#L515>)
 
 ```go
 func LogRegistryFromTrust(ctx context.Context, t LogTrust, transport dnsid.TransportConfig) (*dnsidlog.LogRegistry, error)
@@ -97,7 +97,7 @@ func RegisterKeyProviderFactory(name string, factory KeyProviderFactory)
 RegisterKeyProviderFactory links an optional provider package's factory. Packages call this in init; importing the module alone does not link it.
 
 <a name="RegistryClientFromEnvironment"></a>
-## func [RegistryClientFromEnvironment](<https://github.com/dnsid-ai/dnsid-go/blob/main/config/config.go#L558>)
+## func [RegistryClientFromEnvironment](<https://github.com/dnsid-ai/dnsid-go/blob/main/config/config.go#L586>)
 
 ```go
 func RegistryClientFromEnvironment(getenv func(string) string, opts ...dnsid.RegistryClientOption) (*dnsid.HTTPRegistryClient, error)
@@ -124,7 +124,7 @@ func WarnLocalKeys()
 WarnLocalKeys explains the custody limit of the development file provider.
 
 <a name="Dependencies"></a>
-## type [Dependencies](<https://github.com/dnsid-ai/dnsid-go/blob/main/config/config.go#L93-L101>)
+## type [Dependencies](<https://github.com/dnsid-ai/dnsid-go/blob/main/config/config.go#L98-L107>)
 
 Dependencies are the caller\-supplied runtime dependencies for Construct. Explicit fields let Construct skip loaded values displaced by the caller.
 
@@ -132,6 +132,7 @@ Dependencies are the caller\-supplied runtime dependencies for Construct. Explic
 type Dependencies struct {
     KeyProvider       dnsid.KeyProvider
     EntityKeyProvider dnsid.KeyProvider
+    MasterKeyProvider dnsid.KeyProvider
     LogRegistry       *dnsidlog.LogRegistry
     DNSResolver       dnsid.DNSResolver
     HTTPSFetcher      dnsid.HTTPSFetcher
@@ -153,7 +154,7 @@ type KeyProviderFactory struct {
 ```
 
 <a name="KeySource"></a>
-## type [KeySource](<https://github.com/dnsid-ai/dnsid-go/blob/main/config/config.go#L73-L85>)
+## type [KeySource](<https://github.com/dnsid-ai/dnsid-go/blob/main/config/config.go#L73-L90>)
 
 KeySource selects an operational provider and non\-secret settings. Missing Provider selects file. CLI/key\-store paths cannot combine with cloud selection or KeyRef. EntityKeyPath independently supplies an entity key.
 
@@ -165,9 +166,14 @@ type KeySource struct {
     // CliDirectory is a DNSid CLI identity directory holding private.jwk or
     // <domain>/private.jwk.
     CliDirectory string `json:"cliDirectory,omitempty"`
-    // EntityKeyPath is the accountable-entity key file. LoadCliDirectory
-    // resolves config.json entity_key_path against the directory.
+    // EntityKeyPath is the accountable-entity record-signing key file.
+    // LoadCliDirectory resolves config.json entity_key_path against the
+    // directory.
     EntityKeyPath string `json:"entityKeyPath,omitempty"`
+    // MasterKeyPath is the accountable-entity master key file, required for
+    // draft 01 publishing. LoadCliDirectory resolves config.json
+    // master_key_path against the directory.
+    MasterKeyPath string `json:"masterKeyPath,omitempty"`
     // KeyStorePath is a local key store file readable by dnsid.NewLocalKeyProvider.
     KeyStorePath string `json:"keyStorePath,omitempty"`
 }
@@ -188,7 +194,7 @@ type Loaded struct {
 ```
 
 <a name="LoadCliDirectory"></a>
-### func [LoadCliDirectory](<https://github.com/dnsid-ai/dnsid-go/blob/main/config/config.go#L203>)
+### func [LoadCliDirectory](<https://github.com/dnsid-ai/dnsid-go/blob/main/config/config.go#L210>)
 
 ```go
 func LoadCliDirectory(dir string) (Loaded, error)
@@ -217,7 +223,7 @@ func LoadDocument(document map[string]any, source ...string) (Loaded, error)
 LoadDocument validates a decoded JSON object using the same rules as LoadDeploymentFile. The optional source label is only used in errors. Check for duplicate members when decoding, before building the map.
 
 <a name="LoadEnvironment"></a>
-### func [LoadEnvironment](<https://github.com/dnsid-ai/dnsid-go/blob/main/config/config.go#L111>)
+### func [LoadEnvironment](<https://github.com/dnsid-ai/dnsid-go/blob/main/config/config.go#L117>)
 
 ```go
 func LoadEnvironment(getenv func(string) string) (Loaded, error)
@@ -226,7 +232,7 @@ func LoadEnvironment(getenv func(string) string) (Loaded, error)
 LoadEnvironment reads the DNSID\_\* variables defined by the SDK environment schema. A nil getenv reads the process environment. Values are trimmed; unset, empty, or whitespace\-only variables are absent. Unknown DNSID\_\* variables are ignored. DNSID\_DNSSEC\_MODE outside auto/validated/required is an \*dnsid.ArgumentError; DNSID\_LOG\_POLICY\_FILE and DNSID\_LOG\_TRUST\_PROFILE\_FILE are read and parsed here. DNSID\_API\_KEY is a secret, not loaded configuration; RegistryClientFromEnvironment reads it directly without placing it in Loaded.
 
 <a name="Merge"></a>
-### func [Merge](<https://github.com/dnsid-ai/dnsid-go/blob/main/config/config.go#L278>)
+### func [Merge](<https://github.com/dnsid-ai/dnsid-go/blob/main/config/config.go#L291>)
 
 ```go
 func Merge(base, overlay Loaded) Loaded

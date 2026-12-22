@@ -87,7 +87,10 @@ func TestFirstSetup_GCPManagerConsumer(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg := dnsid.Config{Identity: &dnsid.IdentityConfig{Domain: "agent.example.com", GovernanceID: "example.com", StatusURL: "https://agent.example.com/status", KeyURL: "https://agent.example.com/jwks", EntityKeyURL: "https://example.com/entity-jwks", LogRef: "c2sp-tlog:public:https://log.example.com#issuance_AAAAAAAAAAAAAAAAAAAAAA"}}
-	manager, err := dnsid.NewIdentityManager(cfg, p, dnsid.WithEntityKeyProvider(entity))
+	// PR36: publishing-capable managers need a distinct master key; the same
+	// caller-held master is reused on reopen so the chain identity is stable.
+	master := dnsid.GenerateEd25519KeyProvider()
+	manager, err := dnsid.NewIdentityManager(cfg, p, dnsid.WithEntityKeyProvider(entity), dnsid.WithMasterKeyProvider(master))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -119,8 +122,58 @@ func TestFirstSetup_GCPManagerConsumer(t *testing.T) {
 		sum := sha256.Sum256([]byte(fmt.Sprintf(`{"crv":"Ed25519","kty":"OKP","x":"%s"}`, k["x"])))
 		return base64.RawURLEncoding.EncodeToString(sum[:])
 	}
+	// PR36 chained ek set: the master key plus exactly one current
+	// record-signing key (the caller's entity key), each role-marked, the
+	// current key carrying its master-issued chain certificate.
+	checkEntity := func(set *dnsid.JWKS, want ed25519.PublicKey, wantKid string) string {
+		t.Helper()
+		if set == nil {
+			t.Fatal("missing manager entity JWKS")
+		}
+		raw, e := json.Marshal(set.Raw())
+		if e != nil {
+			t.Fatal(e)
+		}
+		var doc struct {
+			Keys []map[string]any `json:"keys"`
+		}
+		if e = json.Unmarshal(raw, &doc); e != nil {
+			t.Fatal(e)
+		}
+		if len(doc.Keys) != 2 {
+			t.Fatalf("expected master + current entity keys: %s", raw)
+		}
+		var current, masterKey map[string]any
+		for _, k := range doc.Keys {
+			if _, ok := k["d"]; ok {
+				t.Fatal("private JWKS field")
+			}
+			switch k["dnsid_role"] {
+			case "current":
+				current = k
+			case "master":
+				masterKey = k
+			default:
+				t.Fatalf("unexpected dnsid_role: %s", raw)
+			}
+		}
+		if current == nil || masterKey == nil {
+			t.Fatalf("missing chained ek roles: %s", raw)
+		}
+		if current["kty"] != "OKP" || current["crv"] != "Ed25519" || current["alg"] != "EdDSA" || current["kid"] != wantKid || current["x"] != base64.RawURLEncoding.EncodeToString(want) {
+			t.Fatalf("wrong current entity JWK: %s", raw)
+		}
+		if cert, ok := current["dnsid_cert"].(string); !ok || cert == "" {
+			t.Fatalf("current entity key missing chain certificate: %s", raw)
+		}
+		if masterKey["x"] == current["x"] || masterKey["kid"] == current["kid"] || masterKey["kid"] == kid {
+			t.Fatal("master key not distinct from entity/operational custody")
+		}
+		sum := sha256.Sum256([]byte(fmt.Sprintf(`{"crv":"Ed25519","kty":"OKP","x":"%s"}`, current["x"])))
+		return base64.RawURLEncoding.EncodeToString(sum[:])
+	}
 	operationalThumb := check(manager.GetKeySet(), pub, kid)
-	entityThumb := check(manager.GetEntityKeySet(), entityPublic, firstThumb(entityPublic))
+	entityThumb := checkEntity(manager.GetEntityKeySet(), entityPublic, firstThumb(entityPublic))
 	if operationalThumb != kid || entityThumb == kid {
 		t.Fatal("manager custody binding incorrect")
 	}
@@ -131,11 +184,11 @@ func TestFirstSetup_GCPManagerConsumer(t *testing.T) {
 	firstJWK(t, reopened.JWK(), kid, pub)
 	sig, err = reopened.Sign(payload)
 	firstSignature(t, sig, err, kid, payload, pub)
-	again, err := dnsid.NewIdentityManager(cfg, reopened, dnsid.WithEntityKeyProvider(entity))
+	again, err := dnsid.NewIdentityManager(cfg, reopened, dnsid.WithEntityKeyProvider(entity), dnsid.WithMasterKeyProvider(master))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if check(again.GetKeySet(), pub, kid) != operationalThumb || check(again.GetEntityKeySet(), entityPublic, firstThumb(entityPublic)) != entityThumb {
+	if check(again.GetKeySet(), pub, kid) != operationalThumb || checkEntity(again.GetEntityKeySet(), entityPublic, firstThumb(entityPublic)) != entityThumb {
 		t.Fatal("reopen changed setup identity")
 	}
 	if err = p.Close(); err != nil {

@@ -141,7 +141,7 @@ func TestIdentityManagerPublishClientControlledRecordSignsRegistryCanonical(t *t
 	kp := GenerateES256KeyProvider()
 	entityKP := GenerateES256KeyProvider()
 	cfg := IdentityConfig{Domain: "agent.example.com", GovernanceID: "example.com", LogRef: "algorand:ADDR", StatusURL: "https://agent.example.com/status.json", KeyURL: "https://agent.example.com/ku.json", EntityKeyURL: "https://example.com/ek.json"}
-	manager, err := NewIdentityManager(Config{Identity: &cfg}, kp, WithEntityKeyProvider(entityKP))
+	manager, err := NewIdentityManager(Config{Identity: &cfg}, kp, WithEntityKeyProvider(entityKP), WithMasterKeyProvider(GenerateEd25519KeyProvider()))
 	if err != nil {
 		t.Fatalf("NewIdentityManager: %v", err)
 	}
@@ -163,9 +163,9 @@ func TestIdentityManagerPublishClientControlledRecordSignsRegistryCanonical(t *t
 	if err != nil {
 		t.Fatalf("ParseTXTRecord published: %v", err)
 	}
-	set := jwkSet(t, entityKP.JWK())
-	if err := verifyRecordSignatureWithJWKS(parsed, set); err != nil {
-		t.Fatalf("verifyRecordSignatureWithJWKS: %v", err)
+	set := manager.GetEntityKeySet().Raw()
+	if err := VerifyRecordSignatureWithJWKS(parsed, set); err != nil {
+		t.Fatalf("VerifyRecordSignatureWithJWKS: %v", err)
 	}
 }
 
@@ -173,7 +173,7 @@ func TestIdentityManagerPublishClientControlledRecordSignsRegistryExtensions(t *
 	opKP := GenerateEd25519KeyProvider()
 	entityKP := GenerateEd25519KeyProvider()
 	cfg := IdentityConfig{Domain: "agent.example.com", GovernanceID: "example.com", LogRef: "algorand:ADDR", StatusURL: "https://agent.example.com/status.json", KeyURL: "https://agent.example.com/ku.json", EntityKeyURL: "https://example.com/ek.json"}
-	manager, err := NewIdentityManager(Config{Identity: &cfg}, opKP, WithEntityKeyProvider(entityKP))
+	manager, err := NewIdentityManager(Config{Identity: &cfg}, opKP, WithEntityKeyProvider(entityKP), WithMasterKeyProvider(GenerateEd25519KeyProvider()))
 	if err != nil {
 		t.Fatalf("NewIdentityManager: %v", err)
 	}
@@ -193,7 +193,7 @@ func TestIdentityManagerPublishClientControlledRecordSignsRegistryExtensions(t *
 	if parsed.UnknownTags["exp"] != "1782864000" {
 		t.Fatalf("exp extension = %q, want registry value", parsed.UnknownTags["exp"])
 	}
-	if err := verifyRecordSignatureWithJWKS(parsed, jwkSet(t, entityKP.JWK())); err != nil {
+	if err := VerifyRecordSignatureWithJWKS(parsed, manager.GetEntityKeySet().Raw()); err != nil {
 		t.Fatalf("registry extension was not covered by signature: %v", err)
 	}
 }
@@ -246,7 +246,7 @@ func TestIdentityManagerPublishClientControlledRecordRejectsMismatches(t *testin
 	kp := GenerateEd25519KeyProvider()
 	entityKP := GenerateEd25519KeyProvider()
 	cfg := IdentityConfig{Domain: "agent.example.com", GovernanceID: "example.com", LogRef: "algorand:ADDR", StatusURL: "https://agent.example.com/status.json", KeyURL: "https://agent.example.com/ku.json", EntityKeyURL: "https://example.com/ek.json"}
-	manager, err := NewIdentityManager(Config{Identity: &cfg}, kp, WithEntityKeyProvider(entityKP))
+	manager, err := NewIdentityManager(Config{Identity: &cfg}, kp, WithEntityKeyProvider(entityKP), WithMasterKeyProvider(GenerateEd25519KeyProvider()))
 	if err != nil {
 		t.Fatalf("NewIdentityManager: %v", err)
 	}
@@ -319,17 +319,16 @@ func TestIdentityManagerAwaitRegistryManagedPublicationRejectsVerificationOnlyPr
 		KeyURL:       "https://agent.example.com/ku.json",
 		EntityKeyURL: "https://keys.example.com/ek.json",
 	}
-	publisher, err := NewIdentityManager(Config{Identity: &config}, operational, WithEntityKeyProvider(entity))
+	publisher, err := NewIdentityManager(Config{Identity: &config}, operational, WithEntityKeyProvider(entity), WithMasterKeyProvider(GenerateEd25519KeyProvider()))
 	if err != nil {
 		t.Fatalf("NewIdentityManager publisher: %v", err)
 	}
 	record := mustBuildUnsignedTXTRecord(t, publisher)
 	record.Version = identityRecordDNSid1
-	if _, err := signRecordWithKeyProvider(record, entity); err != nil {
-		t.Fatalf("signRecordWithKeyProvider: %v", err)
-	}
+	chain := newTestEntityChain(t, entity, record.GovernanceID)
+	chain.signTestRecord(t, record, entity)
 
-	ekJSON, err := json.Marshal(NewJWKS(jwkSet(t, entity.JWK())).Raw())
+	ekJSON, err := json.Marshal(NewJWKS(chain.set).Raw())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1502,7 +1501,7 @@ func TestIdentityManagerPublishClientControlledRecord_TwoKeyUsesEntityKey(t *tes
 		KeyURL:       "https://agent.example.com/ku.json",
 		EntityKeyURL: "https://example.com/ek.json",
 	}
-	manager, err := NewIdentityManager(Config{Identity: &cfg}, opKP, WithEntityKeyProvider(entityKP))
+	manager, err := NewIdentityManager(Config{Identity: &cfg}, opKP, WithEntityKeyProvider(entityKP), WithMasterKeyProvider(GenerateEd25519KeyProvider()))
 	if err != nil {
 		t.Fatalf("NewIdentityManager: %v", err)
 	}
@@ -1531,8 +1530,8 @@ func TestIdentityManagerPublishClientControlledRecord_TwoKeyUsesEntityKey(t *tes
 	if err != nil {
 		t.Fatalf("ParseTXTRecord: %v", err)
 	}
-	ekSet := jwkSet(t, entityKP.JWK())
-	if err := verifyRecordSignatureWithJWKS(parsed, ekSet); err != nil {
+	ekSet := manager.GetEntityKeySet().Raw()
+	if err := VerifyRecordSignatureWithJWKS(parsed, ekSet); err != nil {
 		t.Fatalf("signature not valid with entity key: %v", err)
 	}
 
@@ -1558,7 +1557,7 @@ func TestIdentityManagerPublishClientControlledRecord_TwoKeyDelegatedGovernance(
 		KeyURL:       "https://agent.otherdomain.example/ku.json",
 		EntityKeyURL: "https://governance.example.com/ek.json",
 	}
-	manager, err := NewIdentityManager(Config{Identity: &cfg}, opKP, WithEntityKeyProvider(entityKP))
+	manager, err := NewIdentityManager(Config{Identity: &cfg}, opKP, WithEntityKeyProvider(entityKP), WithMasterKeyProvider(GenerateEd25519KeyProvider()))
 	if err != nil {
 		t.Fatalf("NewIdentityManager: %v", err)
 	}

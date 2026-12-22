@@ -395,11 +395,11 @@ func TestGovernanceID_UsesDNSLengthLimitInRootPackage(t *testing.T) {
 			KeyURL:       "https://agent.identity.example/ku.json",
 			EntityKeyURL: ek,
 		}
-		if err := validatePublicationConfig(cfg, GenerateES256KeyProvider(), GenerateES256KeyProvider()); err != nil {
+		if err := validatePublicationConfig(cfg, GenerateES256KeyProvider(), GenerateES256KeyProvider(), GenerateEd25519KeyProvider()); err != nil {
 			t.Fatalf("validatePublicationConfig with 250-octet gi: %v", err)
 		}
 		cfg.GovernanceID = tooLong
-		if err := validatePublicationConfig(cfg, GenerateES256KeyProvider(), GenerateES256KeyProvider()); err == nil {
+		if err := validatePublicationConfig(cfg, GenerateES256KeyProvider(), GenerateES256KeyProvider(), GenerateEd25519KeyProvider()); err == nil {
 			t.Fatal("validatePublicationConfig accepted a 254-octet gi")
 		}
 	})

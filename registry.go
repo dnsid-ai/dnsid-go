@@ -1716,7 +1716,23 @@ func (m *IdentityManager) publishClientControlledRecord(ctx context.Context, cli
 		return nil, NewValidationError("dnsid: registry canonical content does not match local unsigned DNSid record", nil)
 	}
 
-	sig, err := signingKeys.Sign([]byte(canonicalResponse.Canonical))
+	chain, err := m.ensureEntityKeyChain()
+	if err != nil {
+		return nil, err
+	}
+	signingKey := signingKeys.JWK(signingKid)
+	if signingKey == nil {
+		return nil, NewArgumentError(fmt.Sprintf("dnsid: record-signing key %q not found", signingKid), nil)
+	}
+	signingThumb, err := (&JWK{key: signingKey}).Thumbprint()
+	if err != nil {
+		return nil, NewArgumentError("dnsid: record-signing key thumbprint", err)
+	}
+	input, err := signedRecordInput(registryRecord.Version, []byte(canonicalResponse.Canonical), chain.root().thumbprint)
+	if err != nil {
+		return nil, NewArgumentError("dnsid: building signed record input", err)
+	}
+	sig, err := signingKeys.Sign(input)
 	if err != nil {
 		return nil, fmt.Errorf("dnsid: registry record signing failed: %w", err)
 	}
@@ -1729,11 +1745,11 @@ func (m *IdentityManager) publishClientControlledRecord(ctx context.Context, cli
 	if !sig.Alg.Valid() {
 		return nil, NewValidationError(fmt.Sprintf("dnsid: unsupported JOSE alg %q", sig.Alg), nil)
 	}
-	keyAlg, ok := jwkAlg(signingKeys.JWK(signingKid))
+	keyAlg, ok := jwkAlg(signingKey)
 	if !ok || keyAlg != sig.Alg {
 		return nil, NewValidationError(fmt.Sprintf("dnsid: draft 01 signature alg %q does not match record-signing key alg %q", sig.Alg, keyAlg), nil)
 	}
-	encoded, err := encodeRecordSignatureForProfile(expected.Version, sig.Alg, sig.Signature)
+	encoded, err := encodeRecordSignatureForProfile(expected.Version, sig.Alg, sig.Signature, signingThumb)
 	if err != nil {
 		return nil, err
 	}

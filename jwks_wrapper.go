@@ -161,11 +161,32 @@ func (j *JWKS) currentProfileSigningKey(profile, role string) (*JWK, error) {
 	if err := validateJWKSet(j.set); err != nil {
 		return nil, NewValidationError(fmt.Sprintf("jwks: invalid %s key set", role), err)
 	}
+	// A record-signing (ek) set carrying dnsid_role markers is the draft 01
+	// chained form: the master key, one current key, and any superseded keys.
+	// The current record-signing key is the one marked current.
+	if role == "record-signing" && jwkSetCarriesRoles(j.set) {
+		served, err := parseServedEntityKeys(j.set)
+		if err != nil {
+			return nil, NewValidationError(fmt.Sprintf("jwks: invalid %s key set", role), err)
+		}
+		return &JWK{key: served.current.key}, nil
+	}
 	key, err := singleDraft01SigningKey(j.set)
 	if err != nil {
 		return nil, NewValidationError(fmt.Sprintf("jwks: invalid %s key set", role), err)
 	}
 	return &JWK{key: key}, nil
+}
+
+// jwkSetCarriesRoles reports whether any key in the set carries the DNSid
+// role member that marks the draft 01 chained ek key set.
+func jwkSetCarriesRoles(set jwk.Set) bool {
+	for i := range set.Len() {
+		if key, ok := set.Key(i); ok && key != nil && key.Has(JWKParamDNSidRole) {
+			return true
+		}
+	}
+	return false
 }
 
 // Thumbprint returns the RFC 7638 SHA-256 thumbprint of this key,

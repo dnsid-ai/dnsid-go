@@ -108,7 +108,7 @@ func TestLogTrust_LoaderAndConstructDoNotDefaultToManaged(t *testing.T) {
 			LogRef:       "c2sp-tlog:public:https://log.dnsid.ai#issuance_AAAAAAAAAAAAAAAAAAAAAA",
 		},
 	}
-	author, err := dnsid.NewIdentityManager(pubCfg, dnsid.GenerateEd25519KeyProvider(), dnsid.WithEntityKeyProvider(dnsid.GenerateES256KeyProvider()))
+	author, err := dnsid.NewIdentityManager(pubCfg, dnsid.GenerateEd25519KeyProvider(), dnsid.WithEntityKeyProvider(dnsid.GenerateES256KeyProvider()), dnsid.WithMasterKeyProvider(dnsid.GenerateES256KeyProvider()))
 	if err != nil {
 		t.Fatal(err)
 	}

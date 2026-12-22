@@ -45,6 +45,7 @@ SafeDialerTransport dnsid
 SDKConformanceMetadata dnsid
 Tags dnsid
 AgentState dnsid
+EntityKeyChainStatus dnsid
 AgentStatus dnsid
 DNSResolver dnsid
 DNSSECMode dnsid
@@ -76,7 +77,10 @@ JoseAlg dnsid-records
 PolicyFlag dnsid-records
 TXTRecord dnsid-records
 TXTRecordRData dnsid-records
+VerifyRecordSignatureWithJWKS dnsid-records
 SignLogEventWithKey dnsid-keys
+EntityKeyRotation dnsid-keys
+EntityKeyReset dnsid-keys
 KeyAge dnsid-keys
 KeyProvider dnsid-keys
 KeySignature dnsid-keys

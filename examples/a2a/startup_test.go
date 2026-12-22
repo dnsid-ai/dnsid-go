@@ -227,7 +227,7 @@ func newStartupFixture(t *testing.T) *startupFixture {
 	f.base = srv.URL
 	public := strings.Replace(srv.URL, "127.0.0.1", "example.com", 1)
 	id := &dnsid.IdentityConfig{Domain: "example.com", GovernanceID: "example.com", LogRef: "algorand:ADDR", KeyURL: public + "/.well-known/jwks.json", EntityKeyURL: public + "/ek", StatusURL: public + "/status"}
-	m, err := dnsid.NewIdentityManager(dnsid.Config{Identity: id}, kp, dnsid.WithEntityKeyProvider(owner))
+	m, err := dnsid.NewIdentityManager(dnsid.Config{Identity: id}, kp, dnsid.WithEntityKeyProvider(owner), dnsid.WithMasterKeyProvider(dnsid.GenerateEd25519KeyProvider()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -236,9 +236,10 @@ func newStartupFixture(t *testing.T) *startupFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Draft-01 sg is bare base64url; do not manufacture an alg: prefix.
-	if strings.ContainsAny(rec.Signature, ":=") {
-		t.Fatal("owner record signature is not draft-01 bare base64url")
+	// Draft-01 sg is <unpadded-b64url-signature>:<RFC7638-thumbprint-of-signing-key>.
+	sigPart, thumbPart, found := strings.Cut(rec.Signature, ":")
+	if !found || sigPart == "" || thumbPart == "" || strings.ContainsAny(sigPart, "=+/") || strings.ContainsAny(thumbPart, "=+/") {
+		t.Fatalf("owner record signature is not draft-01 signature:thumbprint format: %q", rec.Signature)
 	}
 	ca := filepath.Join(dir, "ca.pem")
 	if err := os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw}), 0600); err != nil {

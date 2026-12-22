@@ -77,15 +77,20 @@ type KeySource struct {
 	// CliDirectory is a DNSid CLI identity directory holding private.jwk or
 	// <domain>/private.jwk.
 	CliDirectory string `json:"cliDirectory,omitempty"`
-	// EntityKeyPath is the accountable-entity key file. LoadCliDirectory
-	// resolves config.json entity_key_path against the directory.
+	// EntityKeyPath is the accountable-entity record-signing key file.
+	// LoadCliDirectory resolves config.json entity_key_path against the
+	// directory.
 	EntityKeyPath string `json:"entityKeyPath,omitempty"`
+	// MasterKeyPath is the accountable-entity master key file, required for
+	// draft 01 publishing. LoadCliDirectory resolves config.json
+	// master_key_path against the directory.
+	MasterKeyPath string `json:"masterKeyPath,omitempty"`
 	// KeyStorePath is a local key store file readable by dnsid.NewLocalKeyProvider.
 	KeyStorePath string `json:"keyStorePath,omitempty"`
 }
 
 func (k KeySource) isZero() bool {
-	return k.Provider == "" && k.KeyRef == "" && len(k.Settings) == 0 && k.CliDirectory == "" && k.EntityKeyPath == "" && k.KeyStorePath == ""
+	return k.Provider == "" && k.KeyRef == "" && len(k.Settings) == 0 && k.CliDirectory == "" && k.EntityKeyPath == "" && k.MasterKeyPath == "" && k.KeyStorePath == ""
 }
 
 // Dependencies are the caller-supplied runtime dependencies for Construct.
@@ -93,6 +98,7 @@ func (k KeySource) isZero() bool {
 type Dependencies struct {
 	KeyProvider       dnsid.KeyProvider
 	EntityKeyProvider dnsid.KeyProvider
+	MasterKeyProvider dnsid.KeyProvider
 	LogRegistry       *dnsidlog.LogRegistry
 	DNSResolver       dnsid.DNSResolver
 	HTTPSFetcher      dnsid.HTTPSFetcher
@@ -183,6 +189,7 @@ type cliConfig struct {
 	KeyURL          string `json:"ku_url"`
 	EntityKeyURL    string `json:"ek_url"`
 	EntityKeyPath   string `json:"entity_key_path"`
+	MasterKeyPath   string `json:"master_key_path"`
 	LogRef          string `json:"log_ref"`
 	CapabilitiesURL string `json:"capabilities_url"`
 	PublishProfile  string `json:"publish_profile"`
@@ -243,6 +250,12 @@ func LoadCliDirectory(dir string) (Loaded, error) {
 			p = filepath.Join(configDir, p)
 		}
 		l.KeySource.EntityKeyPath = p
+	}
+	if p := strings.TrimSpace(cfg.MasterKeyPath); p != "" {
+		if !filepath.IsAbs(p) {
+			p = filepath.Join(configDir, p)
+		}
+		l.KeySource.MasterKeyPath = p
 	}
 	return l, nil
 }
@@ -309,11 +322,16 @@ func Merge(base, overlay Loaded) Loaded {
 	}
 	if overlay.KeySource.Provider != "" || overlay.KeySource.KeyRef != "" || overlay.KeySource.Settings != nil || overlay.KeySource.CliDirectory != "" || overlay.KeySource.KeyStorePath != "" {
 		entityKeyPath := base.KeySource.EntityKeyPath
+		masterKeyPath := base.KeySource.MasterKeyPath
 		base.KeySource = overlay.KeySource
 		base.KeySource.EntityKeyPath = entityKeyPath
+		base.KeySource.MasterKeyPath = masterKeyPath
 	}
 	if overlay.KeySource.EntityKeyPath != "" {
 		base.KeySource.EntityKeyPath = overlay.KeySource.EntityKeyPath
+	}
+	if overlay.KeySource.MasterKeyPath != "" {
+		base.KeySource.MasterKeyPath = overlay.KeySource.MasterKeyPath
 	}
 	return base
 }
@@ -417,6 +435,13 @@ func Construct(ctx context.Context, loaded Loaded, deps Dependencies) (*dnsid.Id
 			}
 			deps.EntityKeyProvider = kp
 		}
+		if deps.MasterKeyProvider == nil && loaded.KeySource.MasterKeyPath != "" {
+			kp, err := dnsid.NewLocalKeyProvider(loaded.KeySource.MasterKeyPath)
+			if err != nil {
+				return nil, err
+			}
+			deps.MasterKeyProvider = kp
+		}
 	}
 	var opts []dnsid.IdentityManagerOption
 	if deps.DNSResolver != nil {
@@ -436,6 +461,9 @@ func Construct(ctx context.Context, loaded Loaded, deps Dependencies) (*dnsid.Id
 	}
 	if deps.EntityKeyProvider != nil {
 		opts = append(opts, dnsid.WithEntityKeyProvider(deps.EntityKeyProvider))
+	}
+	if deps.MasterKeyProvider != nil {
+		opts = append(opts, dnsid.WithMasterKeyProvider(deps.MasterKeyProvider))
 	}
 	manager, err := dnsid.NewIdentityManager(loaded.Dnsid, deps.KeyProvider, opts...)
 	if err != nil {

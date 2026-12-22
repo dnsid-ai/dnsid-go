@@ -27,13 +27,18 @@ func ParseLogRef(lr string) (method, entryRef string, err error) {
 type LogSignerRole string
 
 // The lifecycle-event signer roles: the accountable entity signature, the
-// operational countersignature on ISSUANCE, and the previous- and
-// new-operational signatures on KEY_ROTATION.
+// operational countersignature on ISSUANCE, the previous- and
+// new-operational signatures on KEY_ROTATION, the previous record-signing-key
+// signature on ENTITY_KEY_ROTATION, and the master-key signature on
+// ENTITY_KEY_RESET (and, alternatively to the entity signature, on
+// REVOCATION).
 const (
 	LogSignerEntity                      LogSignerRole = "entity"
 	LogSignerOperationalCountersignature LogSignerRole = "operational_countersignature"
 	LogSignerPreviousOperational         LogSignerRole = "previous_operational"
 	LogSignerNewOperational              LogSignerRole = "new_operational"
+	LogSignerPreviousEntity              LogSignerRole = "previous_entity"
+	LogSignerMaster                      LogSignerRole = "master"
 )
 
 // LogEventCanonicalizer produces the exact bytes covered by lifecycle-event
@@ -65,8 +70,10 @@ func (m *IdentityManager) SignLogEvent(event dnsidlog.LogEvent, role LogSignerRo
 	}
 	var kp KeyProvider
 	switch role {
-	case LogSignerEntity:
+	case LogSignerEntity, LogSignerPreviousEntity:
 		kp = m.entityKeys
+	case LogSignerMaster:
+		kp = m.masterKeys
 	case LogSignerOperationalCountersignature, LogSignerPreviousOperational, LogSignerNewOperational:
 		kp = m.keys
 	default:
@@ -91,6 +98,7 @@ func SignLogEventWithKey(event dnsidlog.LogEvent, role LogSignerRole, kp KeyProv
 	}
 	var expected jwk.Key
 	var kid string
+	var fallbackThumb string
 	useNamedKey := false
 	switch role {
 	case LogSignerEntity:
@@ -99,8 +107,14 @@ func SignLogEventWithKey(event dnsidlog.LogEvent, role LogSignerRole, kp KeyProv
 		expected = event.InitialOperationalPublicKey
 	case LogSignerPreviousOperational:
 		kid, useNamedKey = event.PreviousOperationalKid, true
+		fallbackThumb = event.PreviousOperationalThumbprint
 	case LogSignerNewOperational:
 		expected, kid, useNamedKey = event.NewOperationalPublicKey, event.NewOperationalKid, true
+	case LogSignerPreviousEntity:
+		kid, useNamedKey = event.PreviousEntityKid, true
+		fallbackThumb = event.PreviousEntityThumbprint
+	case LogSignerMaster:
+		expected, kid, useNamedKey = event.MasterPublicKey, event.MasterKid, true
 	default:
 		return event, NewArgumentError(fmt.Sprintf("dnsid: unsupported log signer role %q", role), nil)
 	}
@@ -116,7 +130,7 @@ func SignLogEventWithKey(event dnsidlog.LogEvent, role LogSignerRole, kp KeyProv
 	} else if kid == "" {
 		return event, NewArgumentError(fmt.Sprintf("dnsid: log signer role %q has no event kid", role), nil)
 	}
-	if expected == nil && role != LogSignerPreviousOperational {
+	if expected == nil && role != LogSignerPreviousOperational && role != LogSignerPreviousEntity {
 		return event, NewArgumentError(fmt.Sprintf("dnsid: log signer role %q has no event public key", role), nil)
 	}
 	key := kp.JWK(kid)
@@ -127,7 +141,7 @@ func SignLogEventWithKey(event dnsidlog.LogEvent, role LogSignerRole, kp KeyProv
 	if err != nil {
 		return event, NewArgumentError(fmt.Sprintf("dnsid: computing log signer role %q key thumbprint", role), err)
 	}
-	expectedThumb := event.PreviousOperationalThumbprint
+	expectedThumb := fallbackThumb
 	if expected != nil {
 		expectedThumb, err = (&JWK{key: expected}).Thumbprint()
 		if err != nil {
@@ -154,6 +168,12 @@ func SignLogEventWithKey(event dnsidlog.LogEvent, role LogSignerRole, kp KeyProv
 	case LogSignerNewOperational:
 		event.NewOperationalKid = kid
 		event.NewOperationalSignature = ""
+	case LogSignerPreviousEntity:
+		event.PreviousEntityKid = kid
+		event.PreviousEntitySignature = ""
+	case LogSignerMaster:
+		event.MasterKid = kid
+		event.MasterSignature = ""
 	}
 	canonical, err := canonicalizer.Canonical(event)
 	if err != nil {
@@ -184,6 +204,10 @@ func SignLogEventWithKey(event dnsidlog.LogEvent, role LogSignerRole, kp KeyProv
 		event.PreviousOperationalSignature = encoded
 	case LogSignerNewOperational:
 		event.NewOperationalSignature = encoded
+	case LogSignerPreviousEntity:
+		event.PreviousEntitySignature = encoded
+	case LogSignerMaster:
+		event.MasterSignature = encoded
 	}
 	return event, nil
 }
@@ -192,16 +216,28 @@ func validateLifecycleEvent(event dnsidlog.LogEvent) error {
 	if event.Type == dnsidlog.LogEventRevocation && !dnsidlog.ValidRevocationReason(event.Reason) {
 		return NewArgumentError(fmt.Sprintf("dnsid: invalid REVOCATION reason %q", event.Reason), nil)
 	}
+	// Writer-side strictness: a recorded ENTITY_KEY_RESET carries one of the
+	// registered reason codes (verifiers treat unrecognized reasons as
+	// keyCompromise, but this SDK never writes one).
+	if event.Type == dnsidlog.LogEventEntityKeyReset && !dnsidlog.ValidEntityKeyResetReason(event.Reason) {
+		return NewArgumentError(fmt.Sprintf("dnsid: invalid ENTITY_KEY_RESET reason %q", event.Reason), nil)
+	}
 	return nil
 }
 
 // RequiredLogSignatures returns the base draft-01 signer roles for event.
+// REVOCATION reports the entity role; a master-key signature is accepted in
+// its place ([IdentityManager.WriteSignedEvent]).
 func RequiredLogSignatures(event dnsidlog.LogEvent) ([]LogSignerRole, error) {
 	switch event.Type {
 	case dnsidlog.LogEventIssuance:
 		return []LogSignerRole{LogSignerEntity, LogSignerOperationalCountersignature}, nil
 	case dnsidlog.LogEventKeyRotation:
 		return []LogSignerRole{LogSignerPreviousOperational}, nil
+	case dnsidlog.LogEventEntityKeyRotation:
+		return []LogSignerRole{LogSignerPreviousEntity}, nil
+	case dnsidlog.LogEventEntityKeyReset:
+		return []LogSignerRole{LogSignerMaster}, nil
 	case dnsidlog.LogEventRevocation, dnsidlog.LogEventRetirement, dnsidlog.LogEventMigration, dnsidlog.LogEventDelegation:
 		return []LogSignerRole{LogSignerEntity}, nil
 	default:
@@ -219,6 +255,10 @@ func logSignaturePresent(event dnsidlog.LogEvent, role LogSignerRole) bool {
 		return event.PreviousOperationalKid != "" && event.PreviousOperationalSignature != ""
 	case LogSignerNewOperational:
 		return event.NewOperationalKid != "" && event.NewOperationalSignature != ""
+	case LogSignerPreviousEntity:
+		return event.PreviousEntityKid != "" && event.PreviousEntitySignature != ""
+	case LogSignerMaster:
+		return event.MasterKid != "" && event.MasterSignature != ""
 	default:
 		return false
 	}
@@ -246,7 +286,33 @@ func (m *IdentityManager) WriteSignedEvent(ctx context.Context, event dnsidlog.L
 		if event.PreviousOperationalKid == "" || event.PreviousOperationalSignature == "" {
 			return "", NewArgumentError("dnsid: KEY_ROTATION requires a previous-operational signature", nil)
 		}
-	case dnsidlog.LogEventRevocation, dnsidlog.LogEventRetirement, dnsidlog.LogEventMigration, dnsidlog.LogEventDelegation:
+	case dnsidlog.LogEventEntityKeyRotation:
+		if event.GovernanceID == "" || event.NewEntityPublicKey == nil || event.SuccessionCertificate == "" || event.ChainRootThumbprint == "" {
+			return "", NewArgumentError("dnsid: ENTITY_KEY_ROTATION requires the governance identifier, successor key, succession certificate, and chain-root thumbprint", nil)
+		}
+		if !logSignaturePresent(event, LogSignerPreviousEntity) {
+			return "", NewArgumentError("dnsid: ENTITY_KEY_ROTATION requires a previous record-signing-key signature", nil)
+		}
+		if err := requireEventCertificateIat(event.SuccessionCertificate, CertificateTypeSuccession, event.Timestamp); err != nil {
+			return "", err
+		}
+	case dnsidlog.LogEventEntityKeyReset:
+		if event.GovernanceID == "" || event.NewEntityPublicKey == nil || event.MasterCertificate == "" {
+			return "", NewArgumentError("dnsid: ENTITY_KEY_RESET requires the governance identifier, new chain-root key, and its master certificate", nil)
+		}
+		if !logSignaturePresent(event, LogSignerMaster) {
+			return "", NewArgumentError("dnsid: ENTITY_KEY_RESET requires a master-key signature", nil)
+		}
+		if err := requireEventCertificateIat(event.MasterCertificate, CertificateTypeMaster, event.Timestamp); err != nil {
+			return "", err
+		}
+	case dnsidlog.LogEventRevocation:
+		// REVOCATION is signed by the current record-signing key, or
+		// alternatively by the master key.
+		if !logSignaturePresent(event, LogSignerEntity) && !logSignaturePresent(event, LogSignerMaster) {
+			return "", NewArgumentError("dnsid: REVOCATION requires an accountable-entity or master-key signature", nil)
+		}
+	case dnsidlog.LogEventRetirement, dnsidlog.LogEventMigration, dnsidlog.LogEventDelegation:
 		if event.InitialEntityKid == "" || event.InitialEntitySignature == "" {
 			return "", NewArgumentError(fmt.Sprintf("dnsid: %s requires an accountable-entity signature", event.Type), nil)
 		}
@@ -258,6 +324,22 @@ func (m *IdentityManager) WriteSignedEvent(ctx context.Context, event dnsidlog.L
 		return "", err
 	}
 	return log.WriteEvent(ctx, event)
+}
+
+// requireEventCertificateIat enforces the draft 01 rule that an entity-key
+// event's timestamp equals the embedded certificate's iat.
+func requireEventCertificateIat(compact, wantTyp string, timestamp time.Time) error {
+	cert, err := parseEntityKeyCertificate(compact)
+	if err != nil {
+		return NewArgumentError("dnsid: entity-key event carries an invalid certificate", err)
+	}
+	if cert.typ != wantTyp {
+		return NewArgumentError(fmt.Sprintf("dnsid: entity-key event certificate type %q does not match the event", cert.typ), nil)
+	}
+	if !timestamp.Equal(cert.issuedAt) {
+		return NewArgumentError("dnsid: entity-key event timestamp must equal the certificate's iat", nil)
+	}
+	return nil
 }
 
 // GenerateIssuanceEvent builds a draft 01 ISSUANCE event, signs it with the
@@ -283,38 +365,57 @@ func (m *IdentityManager) GenerateIssuanceEvent(ctx context.Context) (dnsidlog.L
 		return "", NewArgumentError("dnsid: computing operational key thumbprint", err)
 	}
 
-	event := dnsidlog.LogEvent{
-		Type:                         dnsidlog.LogEventIssuance,
-		Domain:                       m.identity.Domain,
-		Timestamp:                    time.Now().Truncate(time.Second),
-		InitialOperationalKid:        opKid,
-		InitialOperationalPublicKey:  opPubKey,
-		InitialOperationalThumbprint: opThumb,
-		GovernanceID:                 m.identity.GovernanceID,
-	}
-
 	if m.entityKeys == nil {
 		return "", NewArgumentError("dnsid: DNSid1 issuance requires an entity KeyProvider", nil)
 	}
-	// Include the entity key and produce the DNSid1 dual signatures.
-	// The operational key was snapshotted above; use it consistently for
-	// both the event record and countersignature.
-	ekKid, err := activeSigningKid(m.entityKeys)
+	// Snapshot the signing-key chain: ISSUANCE records the master key and the
+	// chain root's master certificate, and is signed by the current
+	// record-signing key.
+	chain, err := m.ensureEntityKeyChain()
 	if err != nil {
-		return "", NewArgumentError("dnsid: invalid entity KeyProvider", err)
+		return "", err
 	}
+	current := chain.current()
+	ekKid := current.kid
 	ekPubKey := m.entityKeys.JWK(ekKid)
 	if ekPubKey == nil {
 		return "", NewArgumentError(fmt.Sprintf("dnsid: entity key %q not found", ekKid), nil)
 	}
-	// Enforce DNSid1 ek≠ku distinctness: the endpoints require different
-	// key material for entity and operational keys.
-	ekThumb, err := (&JWK{key: ekPubKey}).Thumbprint()
-	if err != nil {
-		return "", NewArgumentError("dnsid: computing entity key thumbprint", err)
+	ekThumb := current.thumbprint
+
+	// For a chain that has not rotated, the ISSUANCE records the chain root's
+	// master certificate as that key's authorizing event: its timestamp equals
+	// the certificate's iat.
+	timestamp := time.Now().Truncate(time.Second)
+	if len(chain.entries) == 1 {
+		timestamp = chain.root().issuedAt
 	}
+
+	event := dnsidlog.LogEvent{
+		Type:                         dnsidlog.LogEventIssuance,
+		Domain:                       m.identity.Domain,
+		Timestamp:                    timestamp,
+		InitialOperationalKid:        opKid,
+		InitialOperationalPublicKey:  opPubKey,
+		InitialOperationalThumbprint: opThumb,
+		GovernanceID:                 m.identity.GovernanceID,
+		MasterKid:                    chain.masterKid,
+		MasterPublicKey:              chain.masterKey,
+		MasterThumbprint:             chain.masterThumbprint,
+		MasterCertificate:            chain.root().certCompact,
+		ChainRootThumbprint:          chain.root().thumbprint,
+	}
+
+	// Key Role Separation: the master key, record-signing key, and
+	// operational key are pairwise distinct by thumbprint.
 	if ekThumb == opThumb {
 		return "", NewArgumentError(fmt.Sprintf("dnsid: entity key and operational key must be distinct (same thumbprint %q)", opThumb), nil)
+	}
+	if chain.masterThumbprint == opThumb {
+		return "", NewArgumentError(fmt.Sprintf("dnsid: master key and operational key must be distinct (same thumbprint %q)", opThumb), nil)
+	}
+	if chain.masterThumbprint == ekThumb {
+		return "", NewArgumentError(fmt.Sprintf("dnsid: master key and record-signing key must be distinct (same thumbprint %q)", ekThumb), nil)
 	}
 	event.InitialEntityKid = ekKid
 	event.InitialEntityPublicKey = ekPubKey
@@ -461,7 +562,25 @@ func (v *VerifiedDomain) VerifyLogEvidence(ctx context.Context, at time.Time) (e
 	if err != nil {
 		return dnsidlog.LoggedStateEvidence{}, logVerificationError(err)
 	}
+	if err := v.consultEntityKeyConsistency(ctx); err != nil {
+		return dnsidlog.LoggedStateEvidence{}, err
+	}
 	return evidence, nil
+}
+
+// consultEntityKeyConsistency applies the entity-key chain-consistency and
+// fork checks that draft 01 requires whenever the lifecycle log is consulted,
+// when the bound log method provides entity-key events.
+func (v *VerifiedDomain) consultEntityKeyConsistency(ctx context.Context) error {
+	provider, ok := v.logReader.(dnsidlog.EntityKeyEventProvider)
+	if !ok || v.record == nil {
+		return nil
+	}
+	events, err := provider.EntityKeyEvents(ctx, v.record.GovernanceID)
+	if err != nil {
+		return logVerificationError(err)
+	}
+	return v.checkServedChainConsistency(events, v.record.GovernanceID)
 }
 
 // VerifyLogEvidence performs an operation-time complete-history and
@@ -481,6 +600,9 @@ func (m *IdentityManager) LoadDomainLog(ctx context.Context, vd *VerifiedDomain)
 	events, err := vd.logReader.RebuildHistory(ctx, vd.domain)
 	if err != nil {
 		return nil, logVerificationError(err)
+	}
+	if err := vd.consultEntityKeyConsistency(ctx); err != nil {
+		return nil, err
 	}
 	return dnsidlog.NewDomainLog(vd.domain, events), nil
 }

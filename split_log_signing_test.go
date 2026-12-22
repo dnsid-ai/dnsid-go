@@ -15,7 +15,7 @@ import (
 type splitWriteLog struct{ testWriteLog }
 
 func (l *splitWriteLog) Canonical(event dnsidlog.LogEvent) ([]byte, error) {
-	return []byte(fmt.Sprintf("%s:%s:%s", event.Type, event.Domain, event.GovernanceID)), nil
+	return fmt.Appendf([]byte{}, "%s:%s:%s", event.Type, event.Domain, event.GovernanceID), nil
 }
 
 func TestSplitLogSigning_Issuance(t *testing.T) {

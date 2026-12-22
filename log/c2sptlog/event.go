@@ -264,6 +264,14 @@ func payloadFromEventWithChain(event dnsidlog.LogEvent, includeSigs bool, ref *R
 	}
 	switch event.Type {
 	case dnsidlog.LogEventIssuance:
+		if event.MasterPublicKey != nil || event.MasterCertificate != "" || event.MasterKid != "" ||
+			event.MasterThumbprint != "" || event.ChainRootThumbprint != "" {
+			// This frozen method revision's envelope cannot carry the extended
+			// ISSUANCE entity-key fields; dropping them silently would record a
+			// reduced event while the publisher believes the master anchor was
+			// recorded. Fail closed instead.
+			return nil, fmt.Errorf("dnsid: c2sp-tlog cannot record the extended ISSUANCE entity-key fields (frozen method revision)")
+		}
 		if event.GovernanceID != "" {
 			payload["gi"] = event.GovernanceID
 		}
