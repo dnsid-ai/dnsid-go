@@ -1,0 +1,33 @@
+{
+  "commitment": {
+    "ek": {
+      "alg": "EdDSA",
+      "crv": "Ed25519",
+      "kid": "ae-test-1",
+      "kty": "OKP",
+      "x": "iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w"
+    },
+    "extension.example": {
+      "lr": "nested",
+      "sigs": true,
+      "stream_id": "included"
+    },
+    "fqdn": "agent.example",
+    "gi": "example.com",
+    "kind": "dnsid.lifecycle",
+    "ku": {
+      "alg": "EdDSA",
+      "crv": "Ed25519",
+      "kid": "op-test-1",
+      "kty": "OKP",
+      "x": "gTl3Dqh9F19Wo1Rmw0x-zMuNipG07jeiXfYPW4_Js5Q"
+    },
+    "log_origin": "dnsid-ledger:8080/log",
+    "method": "c2sp-tlog",
+    "seq": 0,
+    "ts": 1782172800,
+    "type": "ISSUANCE",
+    "v": 1
+  },
+  "stream_id": "ykDA6je377PJIeEXqCwkyn8Myf6Furn0WtvAN_FM_tQ"
+}

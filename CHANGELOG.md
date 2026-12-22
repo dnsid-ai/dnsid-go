@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.55.0] - 2026-12-22
+
+### Features
+
+- feat!: remove Known Foundry and its deployment configuration ([#219](https://github.com/dnsid-ai/dnsid-go/pull/219))
+- feat: add opt-in C2SP issuance commitments for preparation, admission and replay ([#224](https://github.com/dnsid-ai/dnsid-go/pull/224))
+
 ## [0.54.0] - 2026-12-16
 
 ### Features

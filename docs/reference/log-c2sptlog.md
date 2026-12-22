@@ -48,6 +48,7 @@ See https://docs.dnsid.ai for protocol guides and account setup.
 - [Variables](<#variables>)
 - [func Canonical\(event dnsidlog.LogEvent\) \(\[\]byte, error\)](<#Canonical>)
 - [func CanonicalFromEntry\(entry \[\]byte\) \(canonicalResult \[\]byte, errResult error\)](<#CanonicalFromEntry>)
+- [func DeriveStreamID\(issuance \[\]byte\) \(string, error\)](<#DeriveStreamID>)
 - [func EntryBytes\(event dnsidlog.LogEvent\) \(\[\]byte, error\)](<#EntryBytes>)
 - [func EventID\(signedBytes \[\]byte\) string](<#EventID>)
 - [func GenerateStreamID\(\) \(string, error\)](<#GenerateStreamID>)
@@ -55,7 +56,9 @@ See https://docs.dnsid.ai for protocol guides and account setup.
 - [func LogEventFromEntry\(entry \[\]byte\) \(eventResult dnsidlog.LogEvent, errResult error\)](<#LogEventFromEntry>)
 - [func NewDnsidManagedVerificationRegistry\(ctx context.Context, config DnsidManagedVerificationConfig\) \(\*dnsidlog.LogRegistry, error\)](<#NewDnsidManagedVerificationRegistry>)
 - [func NewVerificationRegistry\(ctx context.Context, config VerificationRegistryConfig\) \(\*dnsidlog.LogRegistry, error\)](<#NewVerificationRegistry>)
+- [func ParseCommittedIssuance\(entry \[\]byte\) \(\*Client, \*PreparedEvent, error\)](<#ParseCommittedIssuance>)
 - [func ParsePreparedIssuance\(entry \[\]byte\) \(\*Client, \*PreparedEvent, error\)](<#ParsePreparedIssuance>)
+- [func PrepareCommittedIssuance\(scope, logPrefix string, event dnsidlog.LogEvent\) \(\*Client, \*PreparedEvent, error\)](<#PrepareCommittedIssuance>)
 - [func Register\(registry \*dnsidlog.LogRegistry, opts ...Option\) error](<#Register>)
 - [type Appender](<#Appender>)
 - [type ApplicationSigningController](<#ApplicationSigningController>)
@@ -77,6 +80,7 @@ See https://docs.dnsid.ai for protocol guides and account setup.
   - [func \(c \*Client\) CanonicalWithChain\(event dnsidlog.LogEvent, chain Chain\) \(\[\]byte, error\)](<#Client.CanonicalWithChain>)
   - [func \(c \*Client\) ChainForWrite\(ctx context.Context, event dnsidlog.LogEvent\) \(Chain, error\)](<#Client.ChainForWrite>)
   - [func \(c \*Client\) CheckAppend\(ctx context.Context, history \[\]\[\]byte, candidate \[\]byte\) \(StreamHead, error\)](<#Client.CheckAppend>)
+  - [func \(c \*Client\) CheckCommittedAppend\(ctx context.Context, history \[\]\[\]byte, candidate \[\]byte\) \(StreamHead, error\)](<#Client.CheckCommittedAppend>)
   - [func \(c \*Client\) EntryBytes\(event dnsidlog.LogEvent\) \(\[\]byte, error\)](<#Client.EntryBytes>)
   - [func \(c \*Client\) EntryBytesWithChain\(event dnsidlog.LogEvent, chain Chain\) \(\[\]byte, error\)](<#Client.EntryBytesWithChain>)
   - [func \(c \*Client\) KeyTimestamp\(ctx context.Context, domain, keyThumbprint string\) \(timestamp time.Time, err error\)](<#Client.KeyTimestamp>)
@@ -86,6 +90,7 @@ See https://docs.dnsid.ai for protocol guides and account setup.
   - [func \(c \*Client\) PrepareEventWithChain\(event dnsidlog.LogEvent, chain Chain\) \(\*PreparedEvent, error\)](<#Client.PrepareEventWithChain>)
   - [func \(c \*Client\) PreparedEntryBytes\(ctx context.Context, prepared \*PreparedEvent\) \(result \[\]byte, err error\)](<#Client.PreparedEntryBytes>)
   - [func \(c \*Client\) ReadEvent\(ctx context.Context, ref dnsidlog.LogRef\) \(dnsidlog.LogEvent, error\)](<#Client.ReadEvent>)
+  - [func \(c \*Client\) RebuildCommittedHistory\(ctx context.Context, domain string\) \(\[\]dnsidlog.LogEvent, error\)](<#Client.RebuildCommittedHistory>)
   - [func \(c \*Client\) RebuildHistory\(ctx context.Context, domain string\) \(\[\]dnsidlog.LogEvent, error\)](<#Client.RebuildHistory>)
   - [func \(c \*Client\) RebuildHistoryThrough\(ctx context.Context, domain string, finalRef dnsidlog.LogRef\) \(result MigrationVerificationResult, err error\)](<#Client.RebuildHistoryThrough>)
   - [func \(c \*Client\) SignPreparedEvent\(ctx context.Context, prepared \*PreparedEvent, role SignerRole, kp dnsid.KeyProvider\) \(\*PreparedEvent, error\)](<#Client.SignPreparedEvent>)
@@ -281,6 +286,15 @@ func CanonicalFromEntry(entry []byte) (canonicalResult []byte, errResult error)
 
 CanonicalFromEntry recovers the signed bytes from stored entry bytes by stripping the signatures and re\-canonicalizing. It returns an error if entry is empty, oversized, or not canonical JCS.
 
+<a name="DeriveStreamID"></a>
+## func [DeriveStreamID](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/commitment.go#L15>)
+
+```go
+func DeriveStreamID(issuance []byte) (string, error)
+```
+
+DeriveStreamID computes the proposed v1 stream commitment from a canonical ISSUANCE object. Only top\-level sigs, stream\_id and lr are excluded. This computes an identifier; it does not verify signatures or lifecycle fields.
+
 <a name="EntryBytes"></a>
 ## func [EntryBytes](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/event.go#L103>)
 
@@ -348,6 +362,15 @@ NewVerificationRegistry creates a LogRegistry ready for verification of c2sp\-tl
 
 PolicyURL is trusted configuration, not discovery. Applications must not derive it from an unverified identity record or from the log prefix itself. Advanced deployments with private transports or custom stream sources should compose ParsePolicy, NewScanSource, and Register directly.
 
+<a name="ParseCommittedIssuance"></a>
+## func [ParseCommittedIssuance](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/commitment.go#L87>)
+
+```go
+func ParseCommittedIssuance(entry []byte) (*Client, *PreparedEvent, error)
+```
+
+ParseCommittedIssuance applies ParsePreparedIssuance and additionally checks the stream commitment before countersigning. The same trust checks apply.
+
 <a name="ParsePreparedIssuance"></a>
 ## func [ParsePreparedIssuance](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/prepared.go#L149>)
 
@@ -358,6 +381,15 @@ func ParsePreparedIssuance(entry []byte) (*Client, *PreparedEvent, error)
 ParsePreparedIssuance strictly parses a canonical ISSUANCE entry and returns its bound client and prepared event. It derives the reference from the signed lr, validates the genesis context and every signature already present, and preserves unknown signed fields. It does not modify entry or perform network I/O. The returned client has no Source or Appender.
 
 Callers must independently check the expected domain, governance identity, entity key, and local operational key before countersigning. The signed lr does not establish trust in the log. For rotation and other later events, use Client.ParsePreparedEvent with the identity's verified reference instead.
+
+<a name="PrepareCommittedIssuance"></a>
+## func [PrepareCommittedIssuance](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/commitment.go#L46>)
+
+```go
+func PrepareCommittedIssuance(scope, logPrefix string, event dnsidlog.LogEvent) (*Client, *PreparedEvent, error)
+```
+
+PrepareCommittedIssuance binds an unsigned ISSUANCE to its derived stream before either party signs. The returned client has no Source or Appender. Commitments are opt\-in per operation: use ParseCommittedIssuance for countersigning, CheckCommittedAppend for admission and RebuildCommittedHistory for replay. Other Client methods retain their existing stream\-ID rules.
 
 <a name="Register"></a>
 ## func [Register](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/client.go#L388>)
@@ -593,6 +625,15 @@ CheckAppend reports whether candidate, appended after history, is applied as the
 
 Errors are \*dnsid.ParseError or \*dnsid.ValidationError for malformed entries or entries for another stream, and \*dnsid.VerificationError otherwise: VerificationCodeSignatureInvalid when the candidate is not authorized by the stream's keys, VerificationCodeChainContinuity for a stale or unknown predecessor, VerificationCodeTerminalState, VerificationCodeDuplicateIssuance, or VerificationCodeKeyContinuity for an invalid transition, and VerificationCodeInvalidEvidence for other invalid candidates. History that does not replay cleanly is an error.
 
+<a name="Client.CheckCommittedAppend"></a>
+### func \(\*Client\) [CheckCommittedAppend](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/commitment.go#L100>)
+
+```go
+func (c *Client) CheckCommittedAppend(ctx context.Context, history [][]byte, candidate []byte) (StreamHead, error)
+```
+
+CheckCommittedAppend applies CheckAppend and requires the stream's first entry to be an ISSUANCE whose commitment matches the client's stream ID.
+
 <a name="Client.EntryBytes"></a>
 ### func \(\*Client\) [EntryBytes](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/client.go#L420>)
 
@@ -673,6 +714,15 @@ func (c *Client) ReadEvent(ctx context.Context, ref dnsidlog.LogRef) (dnsidlog.L
 ```
 
 ReadEvent reads and verifies the single event addressed by a final event reference \<lr\>@\<index\>. The entry's inclusion proof must verify, its index must match the reference, and the entry must appear in the domain's verified lifecycle history; otherwise an error is returned.
+
+<a name="Client.RebuildCommittedHistory"></a>
+### func \(\*Client\) [RebuildCommittedHistory](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/commitment.go#L118>)
+
+```go
+func (c *Client) RebuildCommittedHistory(ctx context.Context, domain string) ([]dnsidlog.LogEvent, error)
+```
+
+RebuildCommittedHistory applies RebuildHistory and checks the first accepted event's original signed bytes, including extensions absent from LogEvent. Empty histories stay empty. Migration genesis is not supported.
 
 <a name="Client.RebuildHistory"></a>
 ### func \(\*Client\) [RebuildHistory](<https://github.com/dnsid-ai/dnsid-go/blob/main/log/c2sptlog/client.go#L1069>)
