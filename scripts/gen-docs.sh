@@ -100,7 +100,10 @@ PublicationConfig dnsid-registry
 EventListOptions dnsid-registry
 EventListResponse dnsid-registry
 HTTPRegistryClient dnsid-registry
+OrganizationGovernanceDomainVerification dnsid-registry
 OrganizationOnboardingResponse dnsid-registry
+OrganizationOnboardingStep dnsid-registry
+IsEKDelegationPending dnsid-registry
 IdentityRecordRequest dnsid-registry
 IdentityRecordResponse dnsid-registry
 KeyRotationPreparationRequest dnsid-registry

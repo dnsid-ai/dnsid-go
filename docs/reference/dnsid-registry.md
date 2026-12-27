@@ -9,6 +9,15 @@ description: "HTTPRegistryClient, publication workflows, and registry request/re
 
 Part of the root package `github.com/dnsid-ai/dnsid-go` — see [Core: IdentityManager](https://docs.dnsid.ai/reference/go/dnsid) for the package overview.
 
+<a name="IsEKDelegationPending"></a>
+## func [IsEKDelegationPending](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L1097>)
+
+```go
+func IsEKDelegationPending(err error) bool
+```
+
+IsEKDelegationPending reports whether err is CheckEKDelegation's 409: the CNAME has not been observed as required yet. Callers that wait for the CNAME keep polling on it; the error message carries the server's reason.
+
 <a name="AgentDetail"></a>
 ## type [AgentDetail](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L249-L276>)
 
@@ -46,7 +55,7 @@ type AgentDetail struct {
 ```
 
 <a name="WaitForRegistryStatus"></a>
-### func [WaitForRegistryStatus](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L1389>)
+### func [WaitForRegistryStatus](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L1493>)
 
 ```go
 func WaitForRegistryStatus(ctx context.Context, client RegistryStatusReader, fqdn string, targetStatuses []string, opts *WaitForStatusOptions) (*AgentDetail, error)
@@ -263,7 +272,7 @@ func (c *HTTPRegistryClient) API() RegistryAPI
 API returns the selected management contract.
 
 <a name="HTTPRegistryClient.CancelAgent"></a>
-### func \(\*HTTPRegistryClient\) [CancelAgent](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L1084>)
+### func \(\*HTTPRegistryClient\) [CancelAgent](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L1188>)
 
 ```go
 func (c *HTTPRegistryClient) CancelAgent(ctx context.Context, fqdn string, agentID ...string) (*LifecycleResponse, error)
@@ -280,8 +289,17 @@ func (c *HTTPRegistryClient) CanonicalRecordContent(ctx context.Context, domain,
 
 CanonicalRecordContent fetches the registry\-prepared unsigned canonical TXT content for domain, targeted at the given record\-signing kid.
 
+<a name="HTTPRegistryClient.CheckEKDelegation"></a>
+### func \(\*HTTPRegistryClient\) [CheckEKDelegation](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L1087>)
+
+```go
+func (c *HTTPRegistryClient) CheckEKDelegation(ctx context.Context) (*OrganizationOnboardingResponse, error)
+```
+
+CheckEKDelegation re\-probes the dnsid.\<governance domain\> CNAME \(org admin only\) and returns the refreshed onboarding state. While the CNAME is not satisfied the server answers 409 with a reason such as cname\_missing or cname\_mismatch; IsEKDelegationPending reports that case.
+
 <a name="HTTPRegistryClient.ConfirmReady"></a>
-### func \(\*HTTPRegistryClient\) [ConfirmReady](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L1134>)
+### func \(\*HTTPRegistryClient\) [ConfirmReady](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L1238>)
 
 ```go
 func (c *HTTPRegistryClient) ConfirmReady(ctx context.Context, fqdn string) (*LifecycleResponse, error)
@@ -317,7 +335,7 @@ func (c *HTTPRegistryClient) CreateLiveAgent(ctx context.Context, req *LiveAgent
 CreateLiveAgent creates a managed Live identity \(201/202\) or validates named convergence \(200\). Pass "" for a single attempt without a replay key. For retries reuse the original key and request. Never bind a rejected response.
 
 <a name="HTTPRegistryClient.GetAgentEvents"></a>
-### func \(\*HTTPRegistryClient\) [GetAgentEvents](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L1041>)
+### func \(\*HTTPRegistryClient\) [GetAgentEvents](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L1145>)
 
 ```go
 func (c *HTTPRegistryClient) GetAgentEvents(ctx context.Context, fqdn string, opts *EventListOptions) (*EventListResponse, error)
@@ -334,8 +352,17 @@ func (c *HTTPRegistryClient) GetAgentStatus(ctx context.Context, fqdn string) (*
 
 GetAgentStatus returns the registry's detailed view of the agent at fqdn, including workflow status, DNS publication state, and any workflow error.
 
+<a name="HTTPRegistryClient.GetGovernanceDomainVerification"></a>
+### func \(\*HTTPRegistryClient\) [GetGovernanceDomainVerification](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L1063>)
+
+```go
+func (c *HTTPRegistryClient) GetGovernanceDomainVerification(ctx context.Context) (*OrganizationGovernanceDomainVerification, error)
+```
+
+GetGovernanceDomainVerification reads the governance domain's TXT verification state live from the identity provider without restarting verification. It is the repeatable TXT check and is safe to poll: the identity provider keeps checking DNS on its own after SetGovernanceDomain. The server answers 409 when no governance domain is selected.
+
 <a name="HTTPRegistryClient.GetIdentityRecord"></a>
-### func \(\*HTTPRegistryClient\) [GetIdentityRecord](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L1326>)
+### func \(\*HTTPRegistryClient\) [GetIdentityRecord](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L1430>)
 
 ```go
 func (c *HTTPRegistryClient) GetIdentityRecord(ctx context.Context, fqdn string, req *IdentityRecordRequest) (*IdentityRecordResponse, error)
@@ -344,7 +371,7 @@ func (c *HTTPRegistryClient) GetIdentityRecord(ctx context.Context, fqdn string,
 GetIdentityRecord fetches the registry\-prepared canonical identity record content for fqdn, targeted at the signing kid named in req.
 
 <a name="HTTPRegistryClient.GetOrganizationOnboarding"></a>
-### func \(\*HTTPRegistryClient\) [GetOrganizationOnboarding](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L987>)
+### func \(\*HTTPRegistryClient\) [GetOrganizationOnboarding](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L1029>)
 
 ```go
 func (c *HTTPRegistryClient) GetOrganizationOnboarding(ctx context.Context) (*OrganizationOnboardingResponse, error)
@@ -353,7 +380,7 @@ func (c *HTTPRegistryClient) GetOrganizationOnboarding(ctx context.Context) (*Or
 GetOrganizationOnboarding reads the authenticated organization's onboarding state using the client transport and caller deadline. It never falls back to anonymous access or creates an agent.
 
 <a name="HTTPRegistryClient.GetRegistration"></a>
-### func \(\*HTTPRegistryClient\) [GetRegistration](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L1002>)
+### func \(\*HTTPRegistryClient\) [GetRegistration](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L1106>)
 
 ```go
 func (c *HTTPRegistryClient) GetRegistration(ctx context.Context, fqdn string) (*AgentRegistration, error)
@@ -371,7 +398,7 @@ func (c *HTTPRegistryClient) ListAgents(ctx context.Context, opts *ListAgentsOpt
 ListAgents lists registrations. A nil opts requests the first page with the server's default limit; use the response's NextCursor to page. V2 defaults to registrations that have not ended; IDs are stream IDs. A short v2 page may still have NextCursor; continue until it is empty. V2 leaves Environment and UpdatedAt unset because its contract has neither field.
 
 <a name="HTTPRegistryClient.ListExpiringAgents"></a>
-### func \(\*HTTPRegistryClient\) [ListExpiringAgents](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L1343>)
+### func \(\*HTTPRegistryClient\) [ListExpiringAgents](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L1447>)
 
 ```go
 func (c *HTTPRegistryClient) ListExpiringAgents(ctx context.Context) (*OperationsAgentListResponse, error)
@@ -380,7 +407,7 @@ func (c *HTTPRegistryClient) ListExpiringAgents(ctx context.Context) (*Operation
 ListExpiringAgents lists agents whose identity records are approaching expiry.
 
 <a name="HTTPRegistryClient.ListFlaggedAgents"></a>
-### func \(\*HTTPRegistryClient\) [ListFlaggedAgents](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L1352>)
+### func \(\*HTTPRegistryClient\) [ListFlaggedAgents](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L1456>)
 
 ```go
 func (c *HTTPRegistryClient) ListFlaggedAgents(ctx context.Context) (*OperationsAgentListResponse, error)
@@ -389,7 +416,7 @@ func (c *HTTPRegistryClient) ListFlaggedAgents(ctx context.Context) (*Operations
 ListFlaggedAgents lists agents the registry has flagged for operator attention.
 
 <a name="HTTPRegistryClient.ListPendingAgents"></a>
-### func \(\*HTTPRegistryClient\) [ListPendingAgents](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L1361>)
+### func \(\*HTTPRegistryClient\) [ListPendingAgents](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L1465>)
 
 ```go
 func (c *HTTPRegistryClient) ListPendingAgents(ctx context.Context) (*OperationsAgentListResponse, error)
@@ -398,7 +425,7 @@ func (c *HTTPRegistryClient) ListPendingAgents(ctx context.Context) (*Operations
 ListPendingAgents lists agents whose registration workflows have not yet completed.
 
 <a name="HTTPRegistryClient.PrepareIssuance"></a>
-### func \(\*HTTPRegistryClient\) [PrepareIssuance](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L1259>)
+### func \(\*HTTPRegistryClient\) [PrepareIssuance](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L1363>)
 
 ```go
 func (c *HTTPRegistryClient) PrepareIssuance(ctx context.Context, fqdn, idempotencyKey string) (*PreparedRegistryEvent, error)
@@ -407,7 +434,7 @@ func (c *HTTPRegistryClient) PrepareIssuance(ctx context.Context, fqdn, idempote
 PrepareIssuance asks the registry to prepare a transparency\-log ISSUANCE event for fqdn. The returned entry bytes are untrusted: parse and validate them against a strict parse of the entry's signed lr before signing. On v1, the idempotency key must be 1 to 200 bytes without surrounding whitespace and retries reuse it. V2 accepts an empty key as omission and ignores any supplied key without validating or sending it. Managed coordinators retain their existing IdempotencyKey and exact signed bytes on both APIs.
 
 <a name="HTTPRegistryClient.PrepareKeyRotation"></a>
-### func \(\*HTTPRegistryClient\) [PrepareKeyRotation](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L1276>)
+### func \(\*HTTPRegistryClient\) [PrepareKeyRotation](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L1380>)
 
 ```go
 func (c *HTTPRegistryClient) PrepareKeyRotation(ctx context.Context, fqdn string, req *KeyRotationPreparationRequest, idempotencyKey string) (*PreparedRegistryEvent, error)
@@ -443,7 +470,7 @@ func (c *HTTPRegistryClient) RegistryTarget() RegistryConfig
 RegistryTarget returns the canonical URL and resolved management contract. Credentials are deliberately excluded.
 
 <a name="HTTPRegistryClient.RejectAgent"></a>
-### func \(\*HTTPRegistryClient\) [RejectAgent](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L1116>)
+### func \(\*HTTPRegistryClient\) [RejectAgent](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L1220>)
 
 ```go
 func (c *HTTPRegistryClient) RejectAgent(ctx context.Context, fqdn string) (*LifecycleResponse, error)
@@ -451,8 +478,17 @@ func (c *HTTPRegistryClient) RejectAgent(ctx context.Context, fqdn string) (*Lif
 
 RejectAgent marks the registration workflow for fqdn as rejected.
 
+<a name="HTTPRegistryClient.RestartGovernanceDomainVerification"></a>
+### func \(\*HTTPRegistryClient\) [RestartGovernanceDomainVerification](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L1076>)
+
+```go
+func (c *HTTPRegistryClient) RestartGovernanceDomainVerification(ctx context.Context) (*OrganizationOnboardingResponse, error)
+```
+
+RestartGovernanceDomainVerification starts or restarts the identity provider's TXT verification \(org admin only, rate limited\) and returns the refreshed onboarding state. The TXT token may change, so publish the new GI.TXTRecord afterwards. It is an explicit admin action, for example after the state becomes "failed"; do not call it to re\-check a pending proof: poll GetGovernanceDomainVerification instead.
+
 <a name="HTTPRegistryClient.RetireAgent"></a>
-### func \(\*HTTPRegistryClient\) [RetireAgent](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L1075>)
+### func \(\*HTTPRegistryClient\) [RetireAgent](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L1179>)
 
 ```go
 func (c *HTTPRegistryClient) RetireAgent(ctx context.Context, fqdn string, req *RetireAgentRequest) (*LifecycleResponse, error)
@@ -461,7 +497,7 @@ func (c *HTTPRegistryClient) RetireAgent(ctx context.Context, fqdn string, req *
 RetireAgent retires the saved immutable agent identity.
 
 <a name="HTTPRegistryClient.RevokeAgent"></a>
-### func \(\*HTTPRegistryClient\) [RevokeAgent](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L1064>)
+### func \(\*HTTPRegistryClient\) [RevokeAgent](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L1168>)
 
 ```go
 func (c *HTTPRegistryClient) RevokeAgent(ctx context.Context, fqdn string, req *RevokeAgentRequest) (*LifecycleResponse, error)
@@ -478,8 +514,17 @@ func (c *HTTPRegistryClient) SetAuthToken(token string) error
 
 SetAuthToken updates the Bearer token on an existing client \(e.g. after refresh\). It returns an error if the client is configured for plaintext HTTP on a non\-loopback host without WithInsecureHTTP.
 
+<a name="HTTPRegistryClient.SetGovernanceDomain"></a>
+### func \(\*HTTPRegistryClient\) [SetGovernanceDomain](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L1045>)
+
+```go
+func (c *HTTPRegistryClient) SetGovernanceDomain(ctx context.Context, domain string) (*OrganizationOnboardingResponse, error)
+```
+
+SetGovernanceDomain selects the authenticated organization's governance domain \(org admin only\) and returns the refreshed onboarding state, whose GI carries the TXT record to publish. Re\-sending the current domain is a no\-op while its association is valid. The server refuses a change once a Live\-tier name is anchored to the current domain.
+
 <a name="HTTPRegistryClient.SubmitPreparedEvent"></a>
-### func \(\*HTTPRegistryClient\) [SubmitPreparedEvent](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L1304>)
+### func \(\*HTTPRegistryClient\) [SubmitPreparedEvent](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L1408>)
 
 ```go
 func (c *HTTPRegistryClient) SubmitPreparedEvent(ctx context.Context, fqdn string, entryBytes []byte, idempotencyKey string, search SubmissionSearch) (*SubmissionResult, error)
@@ -488,7 +533,7 @@ func (c *HTTPRegistryClient) SubmitPreparedEvent(ctx context.Context, fqdn strin
 SubmitPreparedEvent submits exact signed bytes. For v2 it reads the registration first and sends only bytes the server has not taken; search, which may be nil, resolves bytes that a later entry or registration passed. V1 requires a valid idempotency key; v2 accepts an empty key as omission and ignores supplied keys without validating or sending them. Managed workflows retain their existing IdempotencyKey and exact bytes on both APIs.
 
 <a name="HTTPRegistryClient.SubmitSignature"></a>
-### func \(\*HTTPRegistryClient\) [SubmitSignature](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L1334>)
+### func \(\*HTTPRegistryClient\) [SubmitSignature](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L1438>)
 
 ```go
 func (c *HTTPRegistryClient) SubmitSignature(ctx context.Context, fqdn string, req *SignatureRequest) (*SignatureResponse, error)
@@ -506,7 +551,7 @@ func (c *HTTPRegistryClient) UnregisterAgent(ctx context.Context, fqdn string) e
 UnregisterAgent removes the agent at fqdn. It is best\-effort for registry compatibility: an already\-absent agent or a registry without DELETE support is treated as a successful no\-op.
 
 <a name="HTTPRegistryClient.VerifyAgent"></a>
-### func \(\*HTTPRegistryClient\) [VerifyAgent](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L1125>)
+### func \(\*HTTPRegistryClient\) [VerifyAgent](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L1229>)
 
 ```go
 func (c *HTTPRegistryClient) VerifyAgent(ctx context.Context, fqdn string) (*LifecycleResponse, error)
@@ -515,7 +560,7 @@ func (c *HTTPRegistryClient) VerifyAgent(ctx context.Context, fqdn string) (*Lif
 VerifyAgent asks the registry to run its verification step for fqdn and advance the registration workflow.
 
 <a name="HTTPRegistryClient.VerifyDomainRemote"></a>
-### func \(\*HTTPRegistryClient\) [VerifyDomainRemote](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L1371>)
+### func \(\*HTTPRegistryClient\) [VerifyDomainRemote](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L1475>)
 
 ```go
 func (c *HTTPRegistryClient) VerifyDomainRemote(ctx context.Context, req *VerifyDomainRequest) (*VerifyDomainResponse, error)
@@ -524,7 +569,7 @@ func (c *HTTPRegistryClient) VerifyDomainRemote(ctx context.Context, req *Verify
 VerifyDomainRemote asks the registry to check a domain's DNSid state from its vantage point. It complements, but does not replace, local IdentityManager.VerifyDomain verification.
 
 <a name="HTTPRegistryClient.WaitForStatus"></a>
-### func \(\*HTTPRegistryClient\) [WaitForStatus](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L1380>)
+### func \(\*HTTPRegistryClient\) [WaitForStatus](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L1484>)
 
 ```go
 func (c *HTTPRegistryClient) WaitForStatus(ctx context.Context, fqdn string, targetStatuses []string, opts *WaitForStatusOptions) (*AgentDetail, error)
@@ -660,8 +705,34 @@ type OperationsAgentListResponse struct {
 }
 ```
 
+<a name="OrganizationGovernanceDomainVerification"></a>
+## type [OrganizationGovernanceDomainVerification](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L975-L983>)
+
+OrganizationGovernanceDomainVerification is the identity provider's live verification state for the governance domain: the TXT record to publish and whether DNSid's DNS\-proof gate passes. State "verified" alone is not enough; GateAuthorized is the server's verdict.
+
+```go
+type OrganizationGovernanceDomainVerification struct {
+    Domain               string `json:"domain"`
+    State                string `json:"state"`
+    VerificationToken    string `json:"verification_token,omitempty"`
+    VerificationStrategy string `json:"verification_strategy,omitempty"`
+    VerificationPrefix   string `json:"verification_prefix,omitempty"`
+    GateAuthorized       bool   `json:"gate_authorized"`
+    GateReason           string `json:"gate_reason,omitempty"`
+}
+```
+
+<a name="OrganizationGovernanceDomainVerification.TXTRecord"></a>
+### func \(\*OrganizationGovernanceDomainVerification\) [TXTRecord](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L988>)
+
+```go
+func (v *OrganizationGovernanceDomainVerification) TXTRecord() (name, value string, ok bool)
+```
+
+TXTRecord returns the owner name and value of the TXT record that proves control of the governance domain. ok is false until the server has issued a verification token.
+
 <a name="OrganizationOnboardingResponse"></a>
-## type [OrganizationOnboardingResponse](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L947-L962>)
+## type [OrganizationOnboardingResponse](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L947-L969>)
 
 OrganizationOnboardingResponse contains authenticated account bindings and live proof/delegation readiness, not an entity\-key URL or trust root.
 
@@ -672,26 +743,45 @@ type OrganizationOnboardingResponse struct {
     // An absent gi can mean governance onboarding has not started.
     MissingRequiredFields bool   `json:"-"`
     OrganizationID        string `json:"org_id"`
-    GovernanceDomain      string `json:"governance_domain"`
-    GI                    *struct {
-        Domain         string `json:"domain"`
-        State          string `json:"state"`
-        GateAuthorized bool   `json:"gate_authorized"`
-    }   `json:"gi"`
-    EK  struct {
-        Status string `json:"status"`
+    Name                  string `json:"name,omitempty"`
+    // LifecycleState is "onboarding", "active", or another server state.
+    LifecycleState   string                                    `json:"lifecycle_state,omitempty"`
+    GovernanceDomain string                                    `json:"governance_domain"`
+    GI               *OrganizationGovernanceDomainVerification `json:"gi"`
+    EK               struct {
+        // CNAMEHost is dnsid.<governance domain>; it must be a CNAME to ExpectedTarget.
+        CNAMEHost      string `json:"cname_host,omitempty"`
+        ExpectedTarget string `json:"expected_target,omitempty"`
+        Status         string `json:"status"`
     }   `json:"ek"`
+    // EKHost and EntityKey are the steps after both proofs; the server
+    // completes them and then activates the organization.
+    EKHost                   OrganizationOnboardingStep `json:"ek_host"`
+    EntityKey                OrganizationOnboardingStep `json:"entity_key"`
+    GovernanceDomainEditable bool                       `json:"governance_domain_editable"`
 }
 ```
 
 <a name="OrganizationOnboardingResponse.UnmarshalJSON"></a>
-### func \(\*OrganizationOnboardingResponse\) [UnmarshalJSON](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L965>)
+### func \(\*OrganizationOnboardingResponse\) [UnmarshalJSON](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L1007>)
 
 ```go
 func (r *OrganizationOnboardingResponse) UnmarshalJSON(data []byte) error
 ```
 
 UnmarshalJSON retains required\-field presence while ignoring server extensions.
+
+<a name="OrganizationOnboardingStep"></a>
+## type [OrganizationOnboardingStep](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L1001-L1004>)
+
+OrganizationOnboardingStep is the state of one server\-completed onboarding step: "done", "pending", or "failed", with a reason when not done.
+
+```go
+type OrganizationOnboardingStep struct {
+    State  string `json:"state"`
+    Reason string `json:"reason,omitempty"`
+}
+```
 
 <a name="PreparedRegistryEvent"></a>
 ## type [PreparedRegistryEvent](<https://github.com/dnsid-ai/dnsid-go/blob/main/registry.go#L60-L62>)

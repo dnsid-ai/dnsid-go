@@ -950,15 +950,57 @@ type OrganizationOnboardingResponse struct {
 	// An absent gi can mean governance onboarding has not started.
 	MissingRequiredFields bool   `json:"-"`
 	OrganizationID        string `json:"org_id"`
-	GovernanceDomain      string `json:"governance_domain"`
-	GI                    *struct {
-		Domain         string `json:"domain"`
-		State          string `json:"state"`
-		GateAuthorized bool   `json:"gate_authorized"`
-	} `json:"gi"`
-	EK struct {
-		Status string `json:"status"`
+	Name                  string `json:"name,omitempty"`
+	// LifecycleState is "onboarding", "active", or another server state.
+	LifecycleState   string                                    `json:"lifecycle_state,omitempty"`
+	GovernanceDomain string                                    `json:"governance_domain"`
+	GI               *OrganizationGovernanceDomainVerification `json:"gi"`
+	EK               struct {
+		// CNAMEHost is dnsid.<governance domain>; it must be a CNAME to ExpectedTarget.
+		CNAMEHost      string `json:"cname_host,omitempty"`
+		ExpectedTarget string `json:"expected_target,omitempty"`
+		Status         string `json:"status"`
 	} `json:"ek"`
+	// EKHost and EntityKey are the steps after both proofs; the server
+	// completes them and then activates the organization.
+	EKHost                   OrganizationOnboardingStep `json:"ek_host"`
+	EntityKey                OrganizationOnboardingStep `json:"entity_key"`
+	GovernanceDomainEditable bool                       `json:"governance_domain_editable"`
+}
+
+// OrganizationGovernanceDomainVerification is the identity provider's live
+// verification state for the governance domain: the TXT record to publish and
+// whether DNSid's DNS-proof gate passes. State "verified" alone is not enough;
+// GateAuthorized is the server's verdict.
+type OrganizationGovernanceDomainVerification struct {
+	Domain               string `json:"domain"`
+	State                string `json:"state"`
+	VerificationToken    string `json:"verification_token,omitempty"`
+	VerificationStrategy string `json:"verification_strategy,omitempty"`
+	VerificationPrefix   string `json:"verification_prefix,omitempty"`
+	GateAuthorized       bool   `json:"gate_authorized"`
+	GateReason           string `json:"gate_reason,omitempty"`
+}
+
+// TXTRecord returns the owner name and value of the TXT record that proves
+// control of the governance domain. ok is false until the server has issued a
+// verification token.
+func (v *OrganizationGovernanceDomainVerification) TXTRecord() (name, value string, ok bool) {
+	if v == nil || v.Domain == "" || v.VerificationToken == "" {
+		return "", "", false
+	}
+	name = v.Domain
+	if v.VerificationPrefix != "" {
+		name = v.VerificationPrefix + "." + name
+	}
+	return name, "verification_token=" + v.VerificationToken, true
+}
+
+// OrganizationOnboardingStep is the state of one server-completed onboarding
+// step: "done", "pending", or "failed", with a reason when not done.
+type OrganizationOnboardingStep struct {
+	State  string `json:"state"`
+	Reason string `json:"reason,omitempty"`
 }
 
 // UnmarshalJSON retains required-field presence while ignoring server extensions.
@@ -993,6 +1035,68 @@ func (c *HTTPRegistryClient) GetOrganizationOnboarding(ctx context.Context) (*Or
 		return nil, err
 	}
 	return &response, nil
+}
+
+// SetGovernanceDomain selects the authenticated organization's governance
+// domain (org admin only) and returns the refreshed onboarding state, whose GI
+// carries the TXT record to publish. Re-sending the current domain is a no-op
+// while its association is valid. The server refuses a change once a Live-tier
+// name is anchored to the current domain.
+func (c *HTTPRegistryClient) SetGovernanceDomain(ctx context.Context, domain string) (*OrganizationOnboardingResponse, error) {
+	if c.api == RegistryAPIV2 {
+		return nil, c.unsupported("SetGovernanceDomain")
+	}
+	if strings.TrimSpace(domain) == "" || domain != strings.TrimSpace(domain) {
+		return nil, NewArgumentError("dnsid: governance domain is required and must not have surrounding whitespace", nil)
+	}
+	body := struct {
+		Domain string `json:"domain"`
+	}{Domain: domain}
+	return registryJSON[OrganizationOnboardingResponse](c, ctx, http.MethodPut, "/org/governance-domain", body)
+}
+
+// GetGovernanceDomainVerification reads the governance domain's TXT
+// verification state live from the identity provider without restarting
+// verification. It is the repeatable TXT check and is safe to poll: the
+// identity provider keeps checking DNS on its own after SetGovernanceDomain.
+// The server answers 409 when no governance domain is selected.
+func (c *HTTPRegistryClient) GetGovernanceDomainVerification(ctx context.Context) (*OrganizationGovernanceDomainVerification, error) {
+	if c.api == RegistryAPIV2 {
+		return nil, c.unsupported("GetGovernanceDomainVerification")
+	}
+	return registryJSON[OrganizationGovernanceDomainVerification](c, ctx, http.MethodGet, "/org/governance-domain/verification", nil)
+}
+
+// RestartGovernanceDomainVerification starts or restarts the identity
+// provider's TXT verification (org admin only, rate limited) and returns the
+// refreshed onboarding state. The TXT token may change, so publish the new
+// GI.TXTRecord afterwards. It is an explicit admin action, for example after
+// the state becomes "failed"; do not call it to re-check a pending proof:
+// poll GetGovernanceDomainVerification instead.
+func (c *HTTPRegistryClient) RestartGovernanceDomainVerification(ctx context.Context) (*OrganizationOnboardingResponse, error) {
+	if c.api == RegistryAPIV2 {
+		return nil, c.unsupported("RestartGovernanceDomainVerification")
+	}
+	return registryJSON[OrganizationOnboardingResponse](c, ctx, http.MethodPost, "/org/governance-domain/verification", nil)
+}
+
+// CheckEKDelegation re-probes the dnsid.<governance domain> CNAME (org admin
+// only) and returns the refreshed onboarding state. While the CNAME is not
+// satisfied the server answers 409 with a reason such as cname_missing or
+// cname_mismatch; IsEKDelegationPending reports that case.
+func (c *HTTPRegistryClient) CheckEKDelegation(ctx context.Context) (*OrganizationOnboardingResponse, error) {
+	if c.api == RegistryAPIV2 {
+		return nil, c.unsupported("CheckEKDelegation")
+	}
+	return registryJSON[OrganizationOnboardingResponse](c, ctx, http.MethodPost, "/org/ek-delegation/check", nil)
+}
+
+// IsEKDelegationPending reports whether err is CheckEKDelegation's 409: the
+// CNAME has not been observed as required yet. Callers that wait for the
+// CNAME keep polling on it; the error message carries the server's reason.
+func IsEKDelegationPending(err error) bool {
+	var api *RegistryAPIError
+	return errors.As(err, &api) && api.StatusCode == http.StatusConflict
 }
 
 // GetRegistration returns normalized registry workflow state for fqdn,

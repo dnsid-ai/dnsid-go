@@ -56,6 +56,10 @@ func TestRegistryAPIV2_UnsupportedCallsDoNotSendRequests(t *testing.T) {
 	operations := []func() error{
 		func() error { _, e := c.CreateLiveAgent(ctx, nil, "key"); return e },
 		func() error { _, e := c.GetOrganizationOnboarding(ctx); return e },
+		func() error { _, e := c.SetGovernanceDomain(ctx, "gov.example"); return e },
+		func() error { _, e := c.GetGovernanceDomainVerification(ctx); return e },
+		func() error { _, e := c.RestartGovernanceDomainVerification(ctx); return e },
+		func() error { _, e := c.CheckEKDelegation(ctx); return e },
 		func() error { _, e := c.GetIdentityRecord(ctx, "agent.example.test", nil); return e },
 		func() error { _, e := c.SubmitSignature(ctx, "agent.example.test", nil); return e },
 
