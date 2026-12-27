@@ -1056,8 +1056,10 @@ func (c *HTTPRegistryClient) SetGovernanceDomain(ctx context.Context, domain str
 }
 
 // GetGovernanceDomainVerification reads the governance domain's TXT
-// verification state without triggering a check. The server answers 409 when
-// no governance domain is selected.
+// verification state live from the identity provider without restarting
+// verification. It is the repeatable TXT check and is safe to poll: the
+// identity provider keeps checking DNS on its own after SetGovernanceDomain.
+// The server answers 409 when no governance domain is selected.
 func (c *HTTPRegistryClient) GetGovernanceDomainVerification(ctx context.Context) (*OrganizationGovernanceDomainVerification, error) {
 	if c.api == RegistryAPIV2 {
 		return nil, c.unsupported("GetGovernanceDomainVerification")
@@ -1065,24 +1067,36 @@ func (c *HTTPRegistryClient) GetGovernanceDomainVerification(ctx context.Context
 	return registryJSON[OrganizationGovernanceDomainVerification](c, ctx, http.MethodGet, "/org/governance-domain/verification", nil)
 }
 
-// CheckGovernanceDomain asks the identity provider to verify the published TXT
-// record (org admin only, rate limited) and returns the refreshed onboarding
-// state. A check can issue a new token: compare GI.TXTRecord with what was
-// published before treating a pending result as final.
-func (c *HTTPRegistryClient) CheckGovernanceDomain(ctx context.Context) (*OrganizationOnboardingResponse, error) {
+// RestartGovernanceDomainVerification starts or restarts the identity
+// provider's TXT verification (org admin only, rate limited) and returns the
+// refreshed onboarding state. The TXT token may change, so publish the new
+// GI.TXTRecord afterwards. It is an explicit admin action, for example after
+// the state becomes "failed"; do not call it to re-check a pending proof:
+// poll GetGovernanceDomainVerification instead.
+func (c *HTTPRegistryClient) RestartGovernanceDomainVerification(ctx context.Context) (*OrganizationOnboardingResponse, error) {
 	if c.api == RegistryAPIV2 {
-		return nil, c.unsupported("CheckGovernanceDomain")
+		return nil, c.unsupported("RestartGovernanceDomainVerification")
 	}
-	return registryJSON[OrganizationOnboardingResponse](c, ctx, http.MethodPost, "/org/governance-domain/check", nil)
+	return registryJSON[OrganizationOnboardingResponse](c, ctx, http.MethodPost, "/org/governance-domain/verification", nil)
 }
 
 // CheckEKDelegation re-probes the dnsid.<governance domain> CNAME (org admin
-// only) and returns the refreshed onboarding state.
+// only) and returns the refreshed onboarding state. While the CNAME is not
+// satisfied the server answers 409 with a reason such as cname_missing or
+// cname_mismatch; IsEKDelegationPending reports that case.
 func (c *HTTPRegistryClient) CheckEKDelegation(ctx context.Context) (*OrganizationOnboardingResponse, error) {
 	if c.api == RegistryAPIV2 {
 		return nil, c.unsupported("CheckEKDelegation")
 	}
 	return registryJSON[OrganizationOnboardingResponse](c, ctx, http.MethodPost, "/org/ek-delegation/check", nil)
+}
+
+// IsEKDelegationPending reports whether err is CheckEKDelegation's 409: the
+// CNAME has not been observed as required yet. Callers that wait for the
+// CNAME keep polling on it; the error message carries the server's reason.
+func IsEKDelegationPending(err error) bool {
+	var api *RegistryAPIError
+	return errors.As(err, &api) && api.StatusCode == http.StatusConflict
 }
 
 // GetRegistration returns normalized registry workflow state for fqdn,

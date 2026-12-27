@@ -103,6 +103,7 @@ HTTPRegistryClient dnsid-registry
 OrganizationGovernanceDomainVerification dnsid-registry
 OrganizationOnboardingResponse dnsid-registry
 OrganizationOnboardingStep dnsid-registry
+IsEKDelegationPending dnsid-registry
 IdentityRecordRequest dnsid-registry
 IdentityRecordResponse dnsid-registry
 KeyRotationPreparationRequest dnsid-registry

@@ -121,7 +121,7 @@ func TestHTTPRegistryClient_OnboardingChecksUseTheirEndpoints(t *testing.T) {
 	if err != nil || !verification.GateAuthorized || verification.State != "verified" {
 		t.Fatalf("verification: %#v %v", verification, err)
 	}
-	if _, err := client.CheckGovernanceDomain(ctx); err != nil {
+	if _, err := client.RestartGovernanceDomainVerification(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := client.CheckEKDelegation(ctx); err != nil {
@@ -129,7 +129,7 @@ func TestHTTPRegistryClient_OnboardingChecksUseTheirEndpoints(t *testing.T) {
 	}
 	want := []string{
 		"GET /api/v1/org/governance-domain/verification ",
-		"POST /api/v1/org/governance-domain/check ",
+		"POST /api/v1/org/governance-domain/verification ",
 		"POST /api/v1/org/ek-delegation/check ",
 	}
 	if strings.Join(got, "|") != strings.Join(want, "|") {
@@ -171,5 +171,34 @@ func TestOrganizationGovernanceDomainVerification_TXTRecord(t *testing.T) {
 		if name != test.name || val != test.val || ok != test.ok {
 			t.Fatalf("%#v: got %q %q %v", test.in, name, val, ok)
 		}
+	}
+}
+
+func TestIsEKDelegationPending(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/api/v1/org/ek-delegation/check" {
+			w.WriteHeader(http.StatusConflict)
+			_, _ = w.Write([]byte(`{"error":"CONFLICT","message":"CNAME delegation: cname_missing"}`))
+			return
+		}
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte(`{"error":"FORBIDDEN","message":"org admin required"}`))
+	}))
+	defer server.Close()
+	client, err := NewRegistryClientWithOptions(server.URL, WithRegistryHTTPClient(server.Client()), WithAuthToken("token"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = client.CheckEKDelegation(context.Background())
+	if !IsEKDelegationPending(err) {
+		t.Fatalf("409 should be pending, got %v", err)
+	}
+	_, err = client.RestartGovernanceDomainVerification(context.Background())
+	if err == nil || IsEKDelegationPending(err) {
+		t.Fatalf("403 must not be pending, got %v", err)
+	}
+	if IsEKDelegationPending(nil) || IsEKDelegationPending(errors.New("dial tcp: refused")) {
+		t.Fatal("nil and transport errors are not pending")
 	}
 }
